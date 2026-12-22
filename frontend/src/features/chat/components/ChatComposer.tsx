@@ -1,7 +1,7 @@
 /** Chat composer: unlocked textarea, shortcuts (Enter/Esc/ArrowUp), ContextRing, and morphing Send/Stop button. */
 
 import { memo, useRef, type RefObject } from "react";
-import { useFlipVertical } from "../../../shared/hooks/useFlipVertical";
+import { useFlipVertical } from "./useFlipVertical";
 import { IconSend, IconStop } from "../../../shared/ui/icons";
 import type { ContextEstimate } from "../lib/contextEstimate";
 import { ContextRing } from "./ContextRing";

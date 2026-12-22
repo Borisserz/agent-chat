@@ -1,7 +1,7 @@
-/** Shared theme switcher cards with Obsidian Linear Pro live previews. */
+/** Theme switcher cards with Obsidian Linear Pro live previews. */
 
 import type { ThemePreference } from "../../core/theme";
-import { useTheme } from "../hooks/useTheme";
+import { useTheme } from "./useTheme";
 
 const OPTIONS: Array<{ id: ThemePreference; label: string; hint: string }> = [
   { id: "light", label: "Светлая", hint: "Чистый фон и стальной графит" },

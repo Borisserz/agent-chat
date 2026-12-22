@@ -3,7 +3,7 @@
 import { Fragment, useRef } from "react";
 import { Button } from "../../shared/ui/Button";
 import { DialogShell } from "../../shared/ui/DialogShell";
-import { Kbd } from "../../shared/ui/Kbd";
+import { Kbd } from "./Kbd";
 import {
   HELP_GUIDE_EYEBROW,
   HELP_GUIDE_SECTIONS,

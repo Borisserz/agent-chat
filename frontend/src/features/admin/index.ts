@@ -1,4 +1,1 @@
-export { ArchiveSection } from "./ArchiveSection";
-export { ConnectionSection } from "./ConnectionSection";
-export { GeneralSection } from "./GeneralSection";
-export { UsageSection } from "./UsageSection";
+export type { AdminTabContentProps, AdminTabId } from "./AdminTabContent";

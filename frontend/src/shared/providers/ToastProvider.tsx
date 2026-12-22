@@ -1,9 +1,25 @@
-/** Transient toast state controller with monotonic id, dismiss, and pause-on-hover. */
+/** Root transient toast provider rendering a single ToastBar with pause-on-hover and ref-stable API. */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ToastTone } from "../shared/ui/ToastBar";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ToastBar, type ToastTone } from "../ui/ToastBar";
 
-export function useToast() {
+export type ShowToast = (
+  message: string,
+  tone?: ToastTone,
+  durationMs?: number,
+) => void;
+
+const ToastContext = createContext<ShowToast | null>(null);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<string | null>(null);
   const [toastTone, setToastTone] = useState<ToastTone>("default");
   const [toastId, setToastId] = useState(0);
@@ -41,13 +57,13 @@ export function useToast() {
     [clearTimer],
   );
 
-  const showToast = useCallback(
-    (msg: string, ms = 2200, tone: ToastTone = "default") => {
+  const showToast = useCallback<ShowToast>(
+    (message, tone = "default", durationMs = 2200) => {
       activeRef.current = true;
       setToastId((prev) => prev + 1);
       setToastTone(tone);
-      setToast(msg);
-      scheduleDismiss(ms);
+      setToast(message);
+      scheduleDismiss(durationMs);
     },
     [scheduleDismiss],
   );
@@ -60,19 +76,33 @@ export function useToast() {
   }, [clearTimer]);
 
   const resumeToast = useCallback(() => {
-    if (!activeRef.current || remainingRef.current <= 0 || timerRef.current !== null) return;
+    if (!activeRef.current || remainingRef.current <= 0 || timerRef.current !== null) {
+      return;
+    }
     scheduleDismiss(remainingRef.current);
   }, [scheduleDismiss]);
 
   useEffect(() => () => clearTimer(), [clearTimer]);
 
-  return {
-    toast,
-    toastTone,
-    toastId,
-    showToast,
-    dismissToast,
-    pauseToast,
-    resumeToast,
-  };
+  return (
+    <ToastContext.Provider value={showToast}>
+      {children}
+      <ToastBar
+        toast={toast}
+        toastTone={toastTone}
+        toastId={toastId}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
+    </ToastContext.Provider>
+  );
+}
+
+export function useToast(): ShowToast {
+  const ctx = useContext(ToastContext);
+  if (!ctx) {
+    throw new Error("useToast must be used within ToastProvider");
+  }
+  return ctx;
 }

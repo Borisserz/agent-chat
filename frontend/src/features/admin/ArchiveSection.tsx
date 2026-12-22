@@ -1,6 +1,5 @@
 /** Full-width 3-level drill-down archive workspace delegating state to useAdminArchive. */
 
-import type { ToastTone } from "../../shared/ui/ToastBar";
 import { ArchiveChatsTable } from "./ArchiveChatsTable";
 import { ArchiveTranscript } from "./ArchiveTranscript";
 import { ArchiveUsersTable } from "./ArchiveUsersTable";
@@ -9,11 +8,10 @@ import { useAdminArchive } from "./useAdminArchive";
 type Props = {
   onError: (value: string | null) => void;
   initialUserId?: string | null;
-  onToast?: (message: string, ms?: number, tone?: ToastTone) => void;
 };
 
-export function ArchiveSection({ onError, initialUserId = null, onToast }: Props) {
-  const archive = useAdminArchive(onError, { initialUserId, onToast });
+export function ArchiveSection({ onError, initialUserId = null }: Props) {
+  const archive = useAdminArchive(onError, { initialUserId });
 
   if (archive.selectedUser && archive.selectedChatId) {
     return (

@@ -11,8 +11,11 @@ import { apiJson, apiStream, apiStreamOrNoContent, jsonInit } from "./client";
 
 export const chatApi = {
   list: () => apiJson<ChatPublic[]>("/api/chats"),
-  search: (query: string) =>
-    apiJson<ChatSearchHit[]>(`/api/chats/search?q=${encodeURIComponent(query)}`),
+  search: (query: string, signal?: AbortSignal) =>
+    apiJson<ChatSearchHit[]>(
+      `/api/chats/search?q=${encodeURIComponent(query)}`,
+      signal ? { signal } : undefined,
+    ),
   create: (title?: string) =>
     apiJson<ChatPublic>("/api/chats", jsonInit("POST", title ? { title } : {})),
   get: (chatId: string) =>

@@ -12,6 +12,8 @@ import type { ChatMsg } from "../../../types/chat";
 import type { PublicConfig } from "../../../types/system";
 import { createChatStreamStore } from "../lib/chatStreamStore";
 
+import type { ShowToast } from "../../../shared/providers/ToastProvider";
+
 type Deps = {
   msgs: ChatMsg[];
   setMsgs: Dispatch<SetStateAction<ChatMsg[]>>;
@@ -21,7 +23,7 @@ type Deps = {
   refreshHistory: () => Promise<unknown>;
   setChat: Dispatch<SetStateAction<string>>;
   config: PublicConfig;
-  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+  showToast: ShowToast;
 };
 
 export function useChatSession(deps: Deps) {
@@ -47,7 +49,7 @@ export function useChatSession(deps: Deps) {
         depsRef.current.persistChatTurn(chatId, titleSource),
       refreshHistory: () => depsRef.current.refreshHistory(),
       getMessageMaxLength: () => depsRef.current.config.message_max_length,
-      showToast: (message, ms, tone) => depsRef.current.showToast(message, ms, tone),
+      showToast: (message, tone, durationMs) => depsRef.current.showToast(message, tone, durationMs),
     });
   }
 

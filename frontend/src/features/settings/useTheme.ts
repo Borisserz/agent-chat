@@ -1,4 +1,4 @@
-/** Reactive theme preference hook synced across Settings, Admin, and browser tabs. */
+/** Reactive theme preference hook synced across Settings and browser tabs. */
 
 import { useCallback, useEffect, useState } from "react";
 import {

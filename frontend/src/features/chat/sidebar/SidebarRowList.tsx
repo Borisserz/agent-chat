@@ -1,32 +1,23 @@
-/** Shared list wrapper rendering memoized SidebarRow items from grouped handlers. */
+/** Shared list wrapper rendering memoized SidebarRow items from SidebarActionsContext. */
 
 import { memo } from "react";
-import type { HistoryFolder, HistoryItem } from "../../../types/chat";
-import { SidebarRow, type ChatRowHandlers } from "./SidebarRow";
-
-export type { ChatRowHandlers };
+import type { HistoryItem } from "../../../types/chat";
+import { useSidebarActions } from "./SidebarActionsContext";
+import { SidebarRow } from "./SidebarRow";
 
 type Props = {
   items: HistoryItem[];
-  folders: HistoryFolder[];
-  activeChatId?: string | null;
-  handlers: ChatRowHandlers;
-  generatingChatIds: ReadonlySet<string>;
-  titleMaxLength: number;
   className?: string;
   emptyLabel?: string;
 };
 
 export const SidebarRowList = memo(function SidebarRowList({
   items,
-  folders,
-  activeChatId = null,
-  handlers,
-  generatingChatIds,
-  titleMaxLength,
   className = "hist-flat",
   emptyLabel,
 }: Props) {
+  const { activeChatId, generatingChatIds } = useSidebarActions();
+
   return (
     <ul className={className}>
       {items.length === 0 && emptyLabel ? (
@@ -36,11 +27,8 @@ export const SidebarRowList = memo(function SidebarRowList({
           <SidebarRow
             key={item.id}
             item={item}
-            folders={folders}
             active={item.id === activeChatId}
             generating={generatingChatIds.has(item.id)}
-            titleMaxLength={titleMaxLength}
-            handlers={handlers}
           />
         ))
       )}

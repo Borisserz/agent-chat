@@ -1,9 +1,9 @@
-/** Live backend health probe (`GET /api/health`), fetched lazily when needed. */
+/** Live backend health probe (`GET /api/health`), fetched lazily when Settings opens. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { systemApi } from "../api";
-import { isAbortError } from "../core/errors";
-import type { HealthSnapshot } from "../types/system";
+import { systemApi } from "../../api";
+import { isAbortError } from "../../core/errors";
+import type { HealthSnapshot } from "../../types/system";
 
 export function useHealthStatus(autoProbe = false) {
   const [health, setHealth] = useState<HealthSnapshot | null>(null);

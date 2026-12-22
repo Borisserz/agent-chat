@@ -1,0 +1,286 @@
+/** Single-entry ChatWorkspace shell owning sidebar, transcript, scroll, composer, and shortcuts. */
+
+import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { IconArrowDown, IconHelp, IconPanelLeft, IconPlus } from "../../shared/ui/icons";
+import type { AuthUser } from "../../types/auth";
+import { ChatComposer } from "./components/ChatComposer";
+import { ChatMessages } from "./components/ChatMessages";
+import { GenerationBanner } from "./components/GenerationBanner";
+import { useAutoResize } from "./hooks/useAutoResize";
+import { useChatScroll } from "./hooks/useChatScroll";
+import { useChatWorkspace } from "./hooks/useChatWorkspace";
+import { Sidebar, type SidebarFooterConfig } from "./sidebar/Sidebar";
+import { SidebarActionsProvider } from "./sidebar/SidebarActionsContext";
+
+export type ChatWorkspaceProps = {
+  currentUser: AuthUser | null;
+  releaseVersion: string;
+  releaseUnseen: boolean;
+  onOpenSettings: () => void;
+  onOpenAdmin?: () => void;
+  onOpenHelp: () => void;
+  onOpenRelease: () => void;
+  onSignOut?: () => void;
+};
+
+export function ChatWorkspace({
+  currentUser,
+  releaseVersion,
+  releaseUnseen,
+  onOpenSettings,
+  onOpenAdmin,
+  onOpenHelp,
+  onOpenRelease,
+  onSignOut,
+}: ChatWorkspaceProps) {
+  const chatRef = useRef<HTMLTextAreaElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const stickBottom = useRef(true);
+  const reuseRafRef = useRef<number | null>(null);
+
+  const workspace = useChatWorkspace(currentUser?.id ?? null);
+  const { config } = workspace;
+
+  useEffect(() => {
+    document.title = workspace.chatTitle
+      ? `${workspace.chatTitle} · Agent Chat`
+      : "Agent Chat";
+  }, [workspace.chatTitle]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        event.preventDefault();
+        workspace.toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [workspace.toggleSidebar]);
+
+  useEffect(
+    () => () => {
+      if (reuseRafRef.current !== null) {
+        window.cancelAnimationFrame(reuseRafRef.current);
+        reuseRafRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const composerMultiline = useAutoResize(workspace.draft, chatRef);
+  const { showScrollBottom, scrollToBottom } = useChatScroll({
+    msgs: workspace.msgs,
+    messagesRef,
+    stickBottom,
+  });
+
+  const lastUserMessage = useMemo(() => {
+    for (let i = workspace.msgs.length - 1; i >= 0; i -= 1) {
+      if (workspace.msgs[i].role === "user") return workspace.msgs[i].text;
+    }
+    return undefined;
+  }, [workspace.msgs]);
+
+  const otherBusyId = workspace.otherBusyIds[0] ?? null;
+  const otherBusyItem = useMemo(
+    () => (otherBusyId ? workspace.history.find((h) => h.id === otherBusyId) ?? null : null),
+    [workspace.history, otherBusyId],
+  );
+
+  const handleNewChat = useCallback(() => {
+    workspace.startNewChat();
+    chatRef.current?.focus();
+  }, [workspace.startNewChat]);
+
+  const handleReusePrompt = useCallback(
+    (text: string) => {
+      workspace.setDraft(text);
+      if (reuseRafRef.current !== null) {
+        window.cancelAnimationFrame(reuseRafRef.current);
+      }
+      reuseRafRef.current = window.requestAnimationFrame(() => {
+        reuseRafRef.current = null;
+        chatRef.current?.focus();
+      });
+    },
+    [workspace.setDraft],
+  );
+
+  const generatingSet = useMemo(() => new Set(workspace.busyChatIds), [workspace.busyChatIds]);
+  const sidebarActions = useMemo(
+    () => ({
+      activeChatId: workspace.activeChatId,
+      history: workspace.history,
+      folders: workspace.folders,
+      generatingChatIds: generatingSet,
+      chatHandlers: workspace.chatHandlers,
+      folderHandlers: workspace.folderHandlers,
+      searchQueryMaxLength: config.search_query_max_length,
+      folderNameMaxLength: config.folder_name_max_length,
+      chatTitleMaxLength: config.chat_title_max_length,
+    }),
+    [
+      workspace.activeChatId,
+      workspace.history,
+      workspace.folders,
+      generatingSet,
+      workspace.chatHandlers,
+      workspace.folderHandlers,
+      config.search_query_max_length,
+      config.folder_name_max_length,
+      config.chat_title_max_length,
+    ],
+  );
+
+  const sidebarFooter = useMemo<SidebarFooterConfig>(
+    () => ({
+      currentUser,
+      releaseVersion,
+      releaseUnseen,
+      onOpenRelease,
+      onSettings: onOpenSettings,
+      onAdmin: onOpenAdmin,
+      onSignOut,
+    }),
+    [
+      currentUser,
+      releaseVersion,
+      releaseUnseen,
+      onOpenRelease,
+      onOpenSettings,
+      onOpenAdmin,
+      onSignOut,
+    ],
+  );
+
+  const isEmptyHome = workspace.msgs.length === 0;
+
+  return (
+    <div className="app-shell">
+      {!workspace.sidebarCollapsed ? (
+        <div
+          className="sidebar-scrim"
+          aria-hidden="true"
+          onClick={() => workspace.setSidebarCollapsed(true)}
+        />
+      ) : null}
+
+      <SidebarActionsProvider value={sidebarActions}>
+        <Sidebar
+          collapsed={workspace.sidebarCollapsed}
+          onToggle={workspace.toggleSidebar}
+          onNew={handleNewChat}
+          footer={sidebarFooter}
+        />
+      </SidebarActionsProvider>
+
+      <div className="shell-column">
+        <main
+          className="main chat-main"
+          style={{ "--chat-fill": String(workspace.contextEstimate.ratio) } as CSSProperties}
+        >
+          <div className={`desk chat-desk${isEmptyHome ? " is-empty-home" : ""}`}>
+            <header className="chat-topbar">
+              <div className="chat-topbar-left">
+                {workspace.sidebarCollapsed ? (
+                  <>
+                    <button
+                      type="button"
+                      className="topbar-icon-btn"
+                      onClick={workspace.toggleSidebar}
+                      aria-label="Открыть меню"
+                      title="Открыть меню (⌘\)"
+                    >
+                      <IconPanelLeft size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className="topbar-icon-btn"
+                      onClick={handleNewChat}
+                      aria-label="Новый чат"
+                      title="Новый чат"
+                    >
+                      <IconPlus size={17} />
+                    </button>
+                  </>
+                ) : null}
+                {!isEmptyHome && workspace.chatTitle ? (
+                  <h1 className="chat-topbar-title" title={workspace.chatTitle}>
+                    {workspace.chatTitle}
+                  </h1>
+                ) : null}
+              </div>
+              <div className="chat-topbar-right">
+                <button
+                  type="button"
+                  className="topbar-icon-btn"
+                  title="Справка"
+                  aria-label="Как пользоваться Agent Chat"
+                  onClick={onOpenHelp}
+                >
+                  <IconHelp size={17} />
+                </button>
+              </div>
+            </header>
+
+            <div className="chat-stage">
+              <ChatMessages
+                msgs={workspace.msgs}
+                messagesRef={messagesRef}
+                onReusePrompt={handleReusePrompt}
+                onRetry={handleReusePrompt}
+              />
+
+              {showScrollBottom ? (
+                <div className="scroll-bottom-slot">
+                  <button
+                    type="button"
+                    className={`scroll-bottom-btn${workspace.composerBusy ? " is-streaming-below" : ""}`}
+                    onClick={scrollToBottom}
+                    aria-label="Прокрутить вниз"
+                    title="Прокрутить вниз"
+                  >
+                    <IconArrowDown size={15} />
+                    {workspace.composerBusy ? (
+                      <span className="scroll-bottom-dot" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                </div>
+              ) : null}
+
+              {otherBusyId && !workspace.composerBusy ? (
+                <GenerationBanner
+                  chatTitle={otherBusyItem?.title ?? null}
+                  extraCount={Math.max(0, workspace.otherBusyIds.length - 1)}
+                  onOpen={
+                    otherBusyItem
+                      ? () => workspace.chatHandlers.onOpenHistory(otherBusyItem)
+                      : undefined
+                  }
+                  onStop={() => workspace.stopChat(otherBusyId)}
+                />
+              ) : null}
+
+              <ChatComposer
+                busy={workspace.composerBusy}
+                canSend={workspace.canSend}
+                chat={workspace.draft}
+                chatRef={chatRef}
+                multiline={composerMultiline}
+                maxLength={config.message_max_length}
+                overLimit={workspace.overLimit}
+                contextEstimate={workspace.contextEstimate}
+                showEmptyStage={isEmptyHome && !workspace.composerBusy}
+                lastUserMessage={lastUserMessage}
+                onChatChange={workspace.setDraft}
+                onSend={workspace.send}
+                onStop={workspace.stopActive}
+              />
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

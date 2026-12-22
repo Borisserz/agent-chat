@@ -64,7 +64,7 @@ function makeHarness(overrides?: {
     },
     refreshHistory: async () => [],
     getMessageMaxLength: () => 4000,
-    showToast: (message, _ms, tone) => {
+    showToast: (message, tone) => {
       toasts.push({ message, tone });
     },
   });

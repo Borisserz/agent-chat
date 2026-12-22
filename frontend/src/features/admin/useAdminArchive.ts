@@ -4,20 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
-import type { ToastTone } from "../../shared/ui/ToastBar";
+import { useToast } from "../../shared/providers/ToastProvider";
 import type { AdminChat, AdminChatDetail, AdminUser } from "../../types/admin";
 import type { ArchiveChatFilter } from "./ArchiveChatsTable";
 
 type Options = {
   initialUserId?: string | null;
-  onToast?: (message: string, ms?: number, tone?: ToastTone) => void;
 };
 
 export function useAdminArchive(
   onError: (value: string | null) => void,
   options: Options = {},
 ) {
-  const { initialUserId = null, onToast } = options;
+  const { initialUserId = null } = options;
+  const showToast = useToast();
   const [selectedUserId, setSelectedUserId] = useState<string | null>(initialUserId);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -130,7 +130,7 @@ export function useAdminArchive(
         detailRes.setData((prev) =>
           prev?.id === restored.id ? { ...prev, ...restored } : prev,
         );
-        onToast?.("Чат восстановлен", 2200, "ok");
+        showToast("Чат восстановлен", "ok", 2200);
         try {
           const nextUsers = await adminApi.users();
           if (mountedRef.current) {
@@ -149,7 +149,7 @@ export function useAdminArchive(
         }
       }
     },
-    [chatsRes.setData, detailRes.setData, onError, onToast, restoringId, usersRes.setData],
+    [chatsRes.setData, detailRes.setData, onError, restoringId, showToast, usersRes.setData],
   );
 
   const backToUsers = useCallback(() => {

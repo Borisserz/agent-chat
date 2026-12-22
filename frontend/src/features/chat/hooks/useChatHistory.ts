@@ -12,9 +12,11 @@ import {
 } from "../lib/chatMappers";
 import { clearOpenChat, rememberOpenChat } from "../lib/openChatStorage";
 
+import type { ShowToast } from "../../../shared/providers/ToastProvider";
+
 type Deps = {
   userId: string | null;
-  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+  showToast: ShowToast;
 };
 
 export function useChatHistory({ userId, showToast }: Deps) {
@@ -70,7 +72,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
           setMsgs([]);
           clearOpenChat(userId);
         }
-        showToast(getErrorMessage(err, "Не удалось открыть чат"), 3200, "warn");
+        showToast(getErrorMessage(err, "Не удалось открыть чат"), "warn", 3200);
         return null;
       }
     },
@@ -107,7 +109,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
       );
       if (activeChatIdRef.current === chatId) setChatTitle(nextTitle);
       void chatApi.update(chatId, { title: nextTitle }).catch((err) => {
-        showToast(getErrorMessage(err, "Не удалось переименовать чат"), 3200, "warn");
+        showToast(getErrorMessage(err, "Не удалось переименовать чат"), "warn", 3200);
         void refreshHistory().catch(() => {});
       });
     },
@@ -126,7 +128,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
         .update(chatId, { pinned: nextPinned })
         .then(() => refreshHistory())
         .catch((err) => {
-          showToast(getErrorMessage(err, "Не удалось изменить закрепление"), 3200, "warn");
+          showToast(getErrorMessage(err, "Не удалось изменить закрепление"), "warn", 3200);
           void refreshHistory().catch(() => {});
         });
     },
@@ -140,7 +142,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
         prev.map((item) => (item.id === chatId ? { ...item, folderId } : item)),
       );
       void chatApi.update(chatId, { folder_id: folderId }).catch((err) => {
-        showToast(getErrorMessage(err, "Не удалось переместить чат"), 3200, "warn");
+        showToast(getErrorMessage(err, "Не удалось переместить чат"), "warn", 3200);
         void refreshHistory().catch(() => {});
       });
     },
@@ -160,7 +162,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
           }
         })
         .catch((err) => {
-          showToast(getErrorMessage(err, "Не удалось удалить чат"), 3200, "warn");
+          showToast(getErrorMessage(err, "Не удалось удалить чат"), "warn", 3200);
           void refreshHistory().catch(() => {});
         });
     },

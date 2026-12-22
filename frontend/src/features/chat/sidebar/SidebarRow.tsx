@@ -6,18 +6,10 @@ import { formatDateTime } from "../../../core/format";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/icons";
-import type { HistoryFolder, HistoryItem } from "../../../types/chat";
+import type { HistoryItem } from "../../../types/chat";
 import { clampMenuPoint } from "./menuPosition";
+import { useSidebarActions } from "./SidebarActionsContext";
 import { useMenuDismiss } from "./useMenuDismiss";
-
-export type ChatRowHandlers = {
-  onOpenHistory: (item: HistoryItem) => void;
-  onTogglePin: (chatId: string) => void;
-  onRenameChat: (chatId: string, title: string) => void;
-  onMoveToFolder: (chatId: string, folderId: string | null) => void;
-  onDeleteChat: (chatId: string) => void;
-  onStopChat?: (chatId: string) => void;
-};
 
 type RowMenuState = {
   x: number;
@@ -27,23 +19,18 @@ type RowMenuState = {
 
 type Props = {
   item: HistoryItem;
-  folders: HistoryFolder[];
   active?: boolean;
-  handlers: ChatRowHandlers;
   generating: boolean;
-  titleMaxLength: number;
 };
 
 const MENU_MIN_WIDTH = 180;
 
 export const SidebarRow = memo(function SidebarRow({
   item,
-  folders,
   active = false,
-  handlers,
   generating,
-  titleMaxLength,
 }: Props) {
+  const { folders, chatHandlers: handlers, chatTitleMaxLength } = useSidebarActions();
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
@@ -102,7 +89,7 @@ export const SidebarRow = memo(function SidebarRow({
           className="hist-rename"
           value={rename.draft}
           autoFocus
-          maxLength={titleMaxLength}
+          maxLength={chatTitleMaxLength}
           aria-label="Новое название чата"
           onChange={(e) => rename.setDraft(e.target.value)}
           onBlur={rename.commitRename}

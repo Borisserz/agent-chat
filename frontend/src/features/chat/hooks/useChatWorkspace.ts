@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, folderApi } from "../../../api";
+import { useAppConfig } from "../../../shared/providers/AppConfigProvider";
+import { useToast } from "../../../shared/providers/ToastProvider";
 import type { HistoryItem } from "../../../types/chat";
-import type { PublicConfig } from "../../../types/system";
 import { sortFolders, toHistoryFolder, toHistoryItem } from "../lib/chatMappers";
 import {
   buildContextEstimate,
@@ -15,13 +16,9 @@ import { useChatFolders } from "./useChatFolders";
 import { useChatHistory } from "./useChatHistory";
 import { useChatSession } from "./useChatSession";
 
-type Deps = {
-  userId: string | null;
-  config: PublicConfig;
-  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
-};
-
-export function useChatWorkspace({ userId, config, showToast }: Deps) {
+export function useChatWorkspace(userId: string | null) {
+  const { config } = useAppConfig();
+  const showToast = useToast();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 1024,
   );
@@ -171,6 +168,7 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
   );
 
   return {
+    config,
     sidebarCollapsed,
     setSidebarCollapsed,
     toggleSidebar,

@@ -26,7 +26,7 @@ export type ChatStreamStoreDeps = {
   persistChatTurn: (chatId: string, titleSource?: string) => void;
   refreshHistory: () => Promise<unknown>;
   getMessageMaxLength: () => number;
-  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+  showToast: (message: string, tone?: "default" | "warn", durationMs?: number) => void;
 };
 
 function clearStreamingFlags(msgs: ChatMsg[]): ChatMsg[] {
@@ -166,7 +166,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
           error: detail,
         });
         if (deps.getActiveChatId() !== chatId) {
-          deps.showToast(detail, 3200, "warn");
+          deps.showToast(detail, "warn", 3200);
         }
       }
     } finally {
@@ -264,7 +264,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       if (currentId && abortMap.has(currentId)) return;
       const maxLen = deps.getMessageMaxLength();
       if (text.length > maxLen) {
-        deps.showToast(`Сообщение длиннее ${maxLen} символов`, 3200, "warn");
+        deps.showToast(`Сообщение длиннее ${maxLen} символов`, "warn", 3200);
         return;
       }
 
@@ -283,7 +283,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         }
       } catch (err) {
         sending = false;
-        deps.showToast(getErrorMessage(err, "Не удалось создать чат"), 3200, "warn");
+        deps.showToast(getErrorMessage(err, "Не удалось создать чат"), "warn", 3200);
         return;
       }
 
@@ -331,7 +331,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
             }
           }
           const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
-          deps.showToast(detail, 3200, "warn");
+          deps.showToast(detail, "warn", 3200);
           if (isActiveChat) {
             deps.setActiveMsgs(
               previousSnapshot.map((m) =>

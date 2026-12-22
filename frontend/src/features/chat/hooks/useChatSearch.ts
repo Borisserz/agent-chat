@@ -1,7 +1,7 @@
 /** Debounced server-side chat message search with AbortController and error state. */
 
 import { useEffect, useRef, useState } from "react";
-import { apiJson } from "../../../api/client";
+import { chatApi } from "../../../api";
 import { isAbortError } from "../../../core/errors";
 import type { ChatSearchHit } from "../../../types/chat";
 
@@ -27,10 +27,8 @@ export function useChatSearch() {
     setError(false);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void apiJson<ChatSearchHit[]>(
-        `/api/chats/search?q=${encodeURIComponent(trimmed)}`,
-        { signal: controller.signal },
-      )
+      void chatApi
+        .search(trimmed, controller.signal)
         .then((next) => {
           if (seqRef.current === seq) {
             setHits(next);

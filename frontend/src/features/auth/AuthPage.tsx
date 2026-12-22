@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { authApi, systemApi } from "../../api";
+import { authApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
+import { useAppConfig } from "../../shared/providers/AppConfigProvider";
 import { Button } from "../../shared/ui/Button";
 import { IconBrandMark } from "../../shared/ui/icons";
 import { Input, PasswordInput } from "../../shared/ui/Input";
@@ -29,9 +30,9 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
   const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
   const [error, setError] = useState<string | null>(null);
   const [invalidField, setInvalidField] = useState<FieldErrorKey | null>(null);
-  const [signupEnabled, setSignupEnabled] = useState<boolean | null>(null);
+  const { config, loaded } = useAppConfig();
 
-  const canSignup = signupEnabled === true;
+  const canSignup = loaded && config.signup_enabled;
   const isSignup = mode === "signup" && canSignup;
 
   useEffect(() => {
@@ -39,23 +40,10 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
   }, [initialNotice]);
 
   useEffect(() => {
-    let cancelled = false;
-    void systemApi
-      .config()
-      .then((config) => {
-        if (cancelled) return;
-        setSignupEnabled(config.signup_enabled);
-        if (!config.signup_enabled) {
-          setMode("signin");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setSignupEnabled(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (loaded && !config.signup_enabled) {
+      setMode("signin");
+    }
+  }, [loaded, config.signup_enabled]);
 
   const clearFeedback = () => {
     if (error) setError(null);

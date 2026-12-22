@@ -1,41 +1,31 @@
-/** Collapsible sidebar folder group with valid inline rename HTML and delete confirmation. */
+/** Collapsible sidebar folder group consuming SidebarActionsContext. */
 
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconEdit, IconFolder, IconTrash } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
-import { SidebarRowList, type ChatRowHandlers } from "./SidebarRowList";
+import { useSidebarActions } from "./SidebarActionsContext";
+import { SidebarRowList } from "./SidebarRowList";
 
 type Props = {
-  title: string;
+  folder: HistoryFolder;
   items: HistoryItem[];
-  folders: HistoryFolder[];
-  activeChatId?: string | null;
-  handlers: ChatRowHandlers;
   defaultOpen?: boolean;
-  onRename: (name: string) => void;
-  onDelete: () => void;
-  generatingChatIds: ReadonlySet<string>;
-  titleMaxLength: number;
-  nameMaxLength: number;
 };
 
 export const SidebarFolder = memo(function SidebarFolder({
-  title,
+  folder,
   items,
-  folders,
-  activeChatId = null,
-  handlers,
   defaultOpen = false,
-  onRename,
-  onDelete,
-  generatingChatIds,
-  titleMaxLength,
-  nameMaxLength,
 }: Props) {
+  const { folderHandlers, folderNameMaxLength } = useSidebarActions();
   const [open, setOpen] = useState(defaultOpen);
-  const rename = useInlineRename(title, onRename);
+  const onRename = useCallback(
+    (name: string) => folderHandlers.onRenameFolder(folder.id, name),
+    [folderHandlers, folder.id],
+  );
+  const rename = useInlineRename(folder.name, onRename);
   const confirm = useConfirm();
 
   return (
@@ -50,7 +40,7 @@ export const SidebarFolder = memo(function SidebarFolder({
               className="hist-rename"
               value={rename.draft}
               autoFocus
-              maxLength={nameMaxLength}
+              maxLength={folderNameMaxLength}
               aria-label="Новое название папки"
               onChange={(e) => rename.setDraft(e.target.value)}
               onBlur={rename.commitRename}
@@ -71,7 +61,7 @@ export const SidebarFolder = memo(function SidebarFolder({
               <span className="hist-group-ico" aria-hidden="true">
                 <IconFolder size={13} />
               </span>
-              <span className="hist-group-title">{title}</span>
+              <span className="hist-group-title">{folder.name}</span>
               <span className="hist-group-count">{items.length}</span>
             </button>
             <div className="hist-group-tools">
@@ -93,12 +83,12 @@ export const SidebarFolder = memo(function SidebarFolder({
                   const ok = await confirm({
                     title: "Удалить папку?",
                     eyebrow: "Папка",
-                    message: `Удалить папку «${title}»? Все чаты сохранятся в истории.`,
+                    message: `Удалить папку «${folder.name}»? Все чаты сохранятся в истории.`,
                     confirmLabel: "Удалить папку",
                     danger: true,
                   });
                   if (ok) {
-                    onDelete();
+                    folderHandlers.onDeleteFolder(folder.id);
                   }
                 }}
               >
@@ -110,16 +100,7 @@ export const SidebarFolder = memo(function SidebarFolder({
       </div>
       <div className="hist-folder-body" aria-hidden={!open}>
         <div className="hist-folder-inner">
-          <SidebarRowList
-            items={items}
-            folders={folders}
-            activeChatId={activeChatId}
-            handlers={handlers}
-            generatingChatIds={generatingChatIds}
-            titleMaxLength={titleMaxLength}
-            className="hist-list"
-            emptyLabel="Пусто"
-          />
+          <SidebarRowList items={items} className="hist-list" emptyLabel="Пусто" />
         </div>
       </div>
     </section>

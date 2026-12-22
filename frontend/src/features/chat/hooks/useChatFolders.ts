@@ -6,8 +6,10 @@ import { getErrorMessage } from "../../../core/errors";
 import type { HistoryFolder } from "../../../types/chat";
 import { sortFolders, toHistoryFolder } from "../lib/chatMappers";
 
+import type { ShowToast } from "../../../shared/providers/ToastProvider";
+
 type Deps = {
-  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+  showToast: ShowToast;
   onFolderDeleted?: (folderId: string) => void;
 };
 
@@ -28,7 +30,7 @@ export function useChatFolders({ showToast, onFolderDeleted }: Deps) {
           setFolders((prev) => sortFolders([...prev, toHistoryFolder(folder)]));
         })
         .catch((err) => {
-          showToast(getErrorMessage(err, "Не удалось создать папку"), 3200, "warn");
+          showToast(getErrorMessage(err, "Не удалось создать папку"), "warn", 3200);
           void refreshFolders().catch(() => {});
         });
     },
@@ -47,7 +49,7 @@ export function useChatFolders({ showToast, onFolderDeleted }: Deps) {
           );
         })
         .catch((err) => {
-          showToast(getErrorMessage(err, "Не удалось переименовать папку"), 3200, "warn");
+          showToast(getErrorMessage(err, "Не удалось переименовать папку"), "warn", 3200);
           void refreshFolders().catch(() => {});
         });
     },
@@ -63,7 +65,7 @@ export function useChatFolders({ showToast, onFolderDeleted }: Deps) {
           onFolderDeleted?.(id);
         })
         .catch((err) => {
-          showToast(getErrorMessage(err, "Не удалось удалить папку"), 3200, "warn");
+          showToast(getErrorMessage(err, "Не удалось удалить папку"), "warn", 3200);
           void refreshFolders().catch(() => {});
         });
     },
