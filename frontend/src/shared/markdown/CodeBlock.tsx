@@ -104,7 +104,7 @@ export const CodeBlock = memo(function CodeBlock({
             title={wrapped ? "Отключить перенос строк" : "Переносить длинные строки"}
           >
             <IconWrapText size={13} />
-            <span>Перенос</span>
+            <span>Перенос строк</span>
           </button>
           <CopyButton
             text={code}

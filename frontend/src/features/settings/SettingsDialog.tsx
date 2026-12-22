@@ -154,6 +154,7 @@ export function SettingsDialog({
                 health={health}
                 healthError={healthError}
                 healthChecking={checking}
+                isAdmin={isAdmin}
                 onRefresh={handleRefreshHealth}
               />
             ) : null}
