@@ -5,4 +5,3 @@ export {
   releaseIsUnseen,
 } from "./releaseNotes";
 export { ReleaseSheet } from "./ReleaseSheet";
-export { SettingsModal } from "./SettingsModal";

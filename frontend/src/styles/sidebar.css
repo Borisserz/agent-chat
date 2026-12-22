@@ -580,6 +580,28 @@
   background: color-mix(in oklch, var(--danger) 12%, transparent);
 }
 
+.hist-folder-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-in-out),
+    opacity var(--dur-fast) var(--ease-out),
+    visibility var(--dur-base) var(--ease-out);
+}
+
+.hist-group.is-open > .hist-folder-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+}
+
+.hist-folder-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
 .hist-list {
   list-style: none;
   margin: 0.08rem 0 0.25rem 0.65rem;

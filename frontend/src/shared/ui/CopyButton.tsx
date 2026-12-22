@@ -82,8 +82,16 @@ export function CopyButton({
       aria-label={accessibleLabel}
       onClick={() => void handleCopy()}
     >
-      {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-      {!compact ? <span>{copied ? copiedLabel : label}</span> : null}
+      <span className="copy-icon-slot" aria-hidden="true">
+        <IconCopy size={14} className="ico-copy" />
+        <IconCheck size={14} className="ico-check" />
+      </span>
+      {!compact ? (
+        <span className="copy-btn-label">
+          <span className={copied ? "is-hidden" : undefined}>{label}</span>
+          <span className={!copied ? "is-hidden" : undefined}>{copiedLabel}</span>
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -448,37 +448,24 @@
   color: var(--ink);
 }
 
-.settings-theme-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.45rem;
-}
-
-.settings-theme-btn {
-  border: 1px solid var(--border);
-  border-radius: 9px;
+/* Keyboard shortcut chip */
+.ui-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.38rem;
+  padding: 0 0.38rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
   background: var(--surface-2);
-  color: var(--ink-2);
-  min-height: 2.3rem;
-  font-size: 0.84rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.settings-theme-btn:hover:not(.is-active) {
-  background: var(--surface-3);
-  border-color: var(--border-strong);
   color: var(--ink);
-}
-
-.settings-theme-btn.is-active {
-  background: var(--primary);
-  color: var(--on-primary);
-  border-color: var(--primary);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  user-select: none;
 }
 
 /* Desk health list */
@@ -685,6 +672,72 @@
 }
 
 /* ——— Help guide content ——— */
+.help-toc {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.help-toc-btn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 0.76rem;
+  font-weight: 500;
+  padding: 0.25rem 0.68rem;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.help-toc-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.help-shortcuts-list {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  overflow: hidden;
+}
+
+.help-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
+.help-shortcut-row + .help-shortcut-row {
+  border-top: 1px solid var(--rule);
+}
+
+.help-shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.help-shortcut-plus {
+  font-size: 0.72rem;
+  color: var(--muted-2);
+}
+
 .help-block {
   scroll-margin-top: 0.5rem;
 }

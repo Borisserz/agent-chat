@@ -1,12 +1,14 @@
-/** Agent Chat user guide — how to use the desk. */
+/** Agent Chat user guide — table of contents, updated sections, and keyboard shortcuts. */
 
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import { Button } from "../../shared/ui/Button";
 import { DialogShell } from "../../shared/ui/DialogShell";
+import { Kbd } from "../../shared/ui/Kbd";
 import {
   HELP_GUIDE_EYEBROW,
   HELP_GUIDE_SECTIONS,
   HELP_GUIDE_TITLE,
+  HELP_SHORTCUTS,
 } from "./helpGuide";
 
 type Props = {
@@ -16,6 +18,11 @@ type Props = {
 
 export function HelpModal({ open, onClose }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null);
+
+  const jumpTo = (id: string) => {
+    const target = bodyRef.current?.querySelector(`#help-sec-${id}`);
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <DialogShell
@@ -32,6 +39,26 @@ export function HelpModal({ open, onClose }: Props) {
         </Button>
       }
     >
+      <nav className="help-toc" aria-label="Разделы справки">
+        {HELP_GUIDE_SECTIONS.map((sec) => (
+          <button
+            key={sec.id}
+            type="button"
+            className="help-toc-btn"
+            onClick={() => jumpTo(sec.id)}
+          >
+            {sec.title}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="help-toc-btn"
+          onClick={() => jumpTo("shortcuts")}
+        >
+          Клавиши
+        </button>
+      </nav>
+
       {HELP_GUIDE_SECTIONS.map((sec) => (
         <section
           key={sec.id}
@@ -56,6 +83,31 @@ export function HelpModal({ open, onClose }: Props) {
           ) : null}
         </section>
       ))}
+
+      <section
+        id="help-sec-shortcuts"
+        className="help-block"
+        aria-labelledby="help-h-shortcuts"
+      >
+        <h3 className="help-block-title" id="help-h-shortcuts">
+          Горячие клавиши
+        </h3>
+        <ul className="help-shortcuts-list">
+          {HELP_SHORTCUTS.map((sc) => (
+            <li key={sc.label} className="help-shortcut-row">
+              <span className="help-shortcut-label">{sc.label}</span>
+              <span className="help-shortcut-keys">
+                {sc.keys.map((key, idx) => (
+                  <Fragment key={key}>
+                    {idx > 0 ? <span className="help-shortcut-plus">+</span> : null}
+                    <Kbd>{key}</Kbd>
+                  </Fragment>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
     </DialogShell>
   );
 }

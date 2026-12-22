@@ -1,6 +1,7 @@
 /** Chat composer: unlocked textarea, shortcuts (Enter/Esc/ArrowUp), ContextRing, and morphing Send/Stop button. */
 
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
+import { useFlipVertical } from "../../../shared/hooks/useFlipVertical";
 import { IconSend, IconStop } from "../../../shared/ui/icons";
 import type { ContextEstimate } from "../lib/contextEstimate";
 import { ContextRing } from "./ContextRing";
@@ -36,12 +37,16 @@ export function ChatComposer({
   onSend,
   onStop,
 }: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useFlipVertical(wrapRef, showEmptyStage, 220);
+
   const length = chat.trim().length;
   const showCount = length > Math.floor(maxLength * 0.8) || overLimit;
   const isStopMode = Boolean(busy && onStop);
 
   return (
     <div
+      ref={wrapRef}
       className={`composer-wrap${showEmptyStage ? " is-empty-stage" : ""}`}
     >
       <div className="composer-stack">

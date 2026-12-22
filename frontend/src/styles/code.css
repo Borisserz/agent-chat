@@ -35,8 +35,60 @@
 
 .copy-btn.is-copied {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 12%, transparent);
-  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: color-mix(in oklch, var(--ok) 12%, transparent);
+  border-color: color-mix(in oklch, var(--ok) 28%, transparent);
+}
+
+.copy-icon-slot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.copy-icon-slot svg {
+  position: absolute;
+  inset: 0;
+  transition:
+    transform var(--dur-fast) var(--ease-tactile),
+    opacity var(--dur-micro) var(--ease-out);
+}
+
+.copy-btn.is-copied .ico-copy,
+.copy-btn:not(.is-copied) .ico-check {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.copy-btn.is-copied .ico-check path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: check-draw 220ms var(--ease-out) both;
+}
+
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.copy-btn-label {
+  display: grid;
+}
+
+.copy-btn-label > span {
+  grid-area: 1 / 1;
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+
+.copy-btn-label > .is-hidden {
+  opacity: 0;
+  visibility: hidden;
 }
 
 /* Fenced code block card (overflow: clip keeps sticky header working) */

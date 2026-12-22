@@ -240,6 +240,27 @@
   border-radius: 0;
 }
 
+@supports (interpolate-size: allow-keywords) {
+  .msg-intent-fold {
+    interpolate-size: allow-keywords;
+  }
+
+  .msg-intent-fold::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+      block-size var(--dur-base) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out),
+      content-visibility var(--dur-base) allow-discrete;
+  }
+
+  .msg-intent-fold[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+
 /* Assistant message */
 .msg.bot {
   display: flex;

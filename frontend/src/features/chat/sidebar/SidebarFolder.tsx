@@ -108,18 +108,20 @@ export function SidebarFolder({
           </>
         )}
       </div>
-      {open ? (
-        <SidebarRowList
-          items={items}
-          folders={folders}
-          activeChatId={activeChatId}
-          handlers={handlers}
-          generatingChatIds={generatingChatIds}
-          titleMaxLength={titleMaxLength}
-          className="hist-list"
-          emptyLabel="Пусто"
-        />
-      ) : null}
+      <div className="hist-folder-body" aria-hidden={!open}>
+        <div className="hist-folder-inner">
+          <SidebarRowList
+            items={items}
+            folders={folders}
+            activeChatId={activeChatId}
+            handlers={handlers}
+            generatingChatIds={generatingChatIds}
+            titleMaxLength={titleMaxLength}
+            className="hist-list"
+            emptyLabel="Пусто"
+          />
+        </div>
+      </div>
     </section>
   );
 }
