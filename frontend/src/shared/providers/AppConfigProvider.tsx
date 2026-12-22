@@ -38,7 +38,9 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setConfig(next);
       })
       .catch(() => {
-        if (!cancelled) setConfig(DEFAULT_APP_CONFIG);
+        if (!cancelled) {
+          setConfig({ ...DEFAULT_APP_CONFIG, signup_enabled: false });
+        }
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);

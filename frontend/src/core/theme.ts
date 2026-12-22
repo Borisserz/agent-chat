@@ -32,7 +32,7 @@ export function applyTheme(preference: ThemePreference = readThemePreference()):
   return resolved;
 }
 
-export function applyThemeWithTransition(
+function applyThemeWithTransition(
   preference: ThemePreference = readThemePreference(),
 ): void {
   if (typeof document === "undefined") {

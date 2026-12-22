@@ -58,7 +58,7 @@ type EngineFn = (code: string, id: string) => string | null;
 let cachedEngine: EngineFn | null = null;
 let enginePromise: Promise<EngineFn> | null = null;
 
-export function normalizeLanguage(raw?: string): { id: string; label: string } {
+function normalizeLanguage(raw?: string): { id: string; label: string } {
   const token = (raw || "").trim().toLowerCase().split(/[\s{]/)[0] || "";
   if (!token) return { id: "plaintext", label: "code" };
   return Object.hasOwn(ALIAS_MAP, token)
@@ -73,10 +73,15 @@ export function isHighlighterLoaded(): boolean {
 export function loadHighlightEngine(): Promise<EngineFn> {
   if (cachedEngine) return Promise.resolve(cachedEngine);
   if (!enginePromise) {
-    enginePromise = import("./highlightEngine").then((mod) => {
-      cachedEngine = mod.highlightWithEngine;
-      return cachedEngine;
-    });
+    enginePromise = import("./highlightEngine")
+      .then((mod) => {
+        cachedEngine = mod.highlightWithEngine;
+        return cachedEngine;
+      })
+      .catch((err) => {
+        enginePromise = null;
+        throw err;
+      });
   }
   return enginePromise;
 }

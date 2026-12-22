@@ -36,9 +36,11 @@ export const CodeBlock = memo(function CodeBlock({
   useEffect(() => {
     if (engineReady) return;
     let cancelled = false;
-    void loadHighlightEngine().then(() => {
-      if (!cancelled) setEngineReady(true);
-    });
+    void loadHighlightEngine()
+      .then(() => {
+        if (!cancelled) setEngineReady(true);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

@@ -72,7 +72,10 @@ export function SettingsDialog({
   const { health, healthError, checking, refresh } = useHealthStatus(open);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setArchiveUserId(null);
+      return;
+    }
     setTab(isAdminTab(initialTab) && !isAdmin ? "profile" : initialTab);
   }, [open, initialTab, isAdmin]);
 

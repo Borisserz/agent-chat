@@ -1,6 +1,7 @@
 /** Agent Chat — thin composition root wiring ChatWorkspace, SettingsDialog, modals, and lazy Admin. */
 
 import { lazy, Suspense, useCallback, useState } from "react";
+import type { AdminTabContentProps } from "../features/admin";
 import { ChatWorkspace } from "../features/chat";
 import {
   HelpModal,
@@ -39,12 +40,7 @@ export default function App({ currentUser, onSignOut }: AppProps) {
   const handleCloseRelease = useCallback(() => setReleaseOpen(false), []);
 
   const renderAdminTab = useCallback(
-    (props: {
-      tab: "archive" | "usage" | "connection" | "general";
-      initialArchiveUserId: string | null;
-      onInspectUser: (userId: string) => void;
-      onModelSaved: () => void;
-    }) => (
+    (props: AdminTabContentProps) => (
       <Suspense fallback={<SkeletonRows count={4} />}>
         <AdminTabContent {...props} />
       </Suspense>

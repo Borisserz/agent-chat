@@ -42,8 +42,8 @@ React 19 + TypeScript + Vite интерфейс для авторизации, A
 - `src/api/` — HTTP и SSE транспорт по доменам (зеркало `backend/app/api/routers/`): `client.ts` (`apiChecked`, `apiJson`, `apiStream`, `apiStreamOrNoContent`, защита от cross-origin absolute URL), `sse.ts` (строгий `isStreamEvent`, cross-chunk CRLF/CR, раннее завершение на `done`/`error`), `auth.ts`, `system.ts`, `chats.ts`, `folders.ts`, `admin.ts`, `index.ts`.
 - `src/shared/` — переиспользуемые примитивы без доменной логики:
   - `providers/`: `AppConfigProvider.tsx` (единый запрос `/api/config`), `ToastProvider.tsx` (единый `ToastBar` + `useToast`), `index.ts`.
-  - `hooks/`: `useAsyncResource.ts` (`AbortSignal`, сохранение данных при ошибке refresh), `useFocusTrap.ts`, `useInlineRename.ts`, `useModalDialog.ts`, `usePresence.ts`, `index.ts`.
-  - `ui/`: `Badge.tsx`, `Button.tsx`, `ConfirmModal.tsx`, `CopyButton.tsx`, `DialogShell.tsx`, `ErrorBoundary.tsx`, `Input.tsx`, `ModalDialog.tsx`, `Skeleton.tsx`, `ToastBar.tsx`, `icons.tsx`, `index.ts`.
+  - `hooks/`: `useAsyncResource.ts` (`AbortSignal`, сохранение данных при ошибке refresh), `useFocusTrap.ts`, `useInlineRename.ts`, `useModalDialog.ts`, `usePresence.ts`.
+  - `ui/`: `Badge.tsx`, `Button.tsx`, `ConfirmModal.tsx`, `CopyButton.tsx`, `DialogShell.tsx`, `ErrorBoundary.tsx`, `Input.tsx`, `ModalDialog.tsx`, `Skeleton.tsx`, `ToastBar.tsx`, `icons.tsx`.
   - `markdown/`: `MarkdownRenderer.tsx`, `CodeBlock.tsx`, `parser.ts` (на базе `marked` + стриминговая стабилизация), `highlight.ts` + ленивый async-чанк `highlightEngine.ts` (`highlight.js`), `index.ts`.
 - `src/features/` — изолированные вертикальные продуктовые модули:
   - `auth/` — `AuthGate.tsx`, `AuthPage.tsx`, `AuthPage.module.css`, `index.ts`.
@@ -57,7 +57,7 @@ React 19 + TypeScript + Vite интерфейс для авторизации, A
   - `admin/` (lazy-чанк `AdminTabContent.tsx` + ленивый CSS `styles/admin.css`): `AdminTabContent.tsx`, `AdminPrimitives.tsx`, `useAdminArchive.ts`, `useAdminSettings.ts`, `ArchiveSection.tsx`, `ArchiveUsersTable.tsx`, `ArchiveChatsTable.tsx`, `ArchiveTranscript.tsx`, `UsageSection.tsx`, `ConnectionSection.tsx`, `GeneralSection.tsx`, `adminFormat.ts`, `index.ts`.
   - `modals/` — `HelpModal.tsx`, `Kbd.tsx`, `helpGuide.ts`, `ReleaseSheet.tsx`, `releaseNotes.ts`, `index.ts`.
 - `src/app/` — тонкий корень композиции: `App.tsx` (монтирует `ChatWorkspace`, `SettingsDialog`, модалки и lazy `AdminTabContent`).
-- `src/styles/` — `tokens.css`, `shell.css`, `ui.css`, `sidebar.css`, `chat.css`, `code.css`, `composer.css`, `modals.css`, `settings.css`, и ленивый `admin.css`.
+- `src/styles/` — `tokens.css`, `ui.css`, `shell.css`, `sidebar.css`, `chat.css`, `code.css`, `composer.css`, `modals.css`, `settings.css`, и ленивый `admin.css`.
 - `tests/` — `node:test` (`ts-loader.mjs`, `architecture.test.ts`, `client-and-core.test.ts`, `errors.test.ts`, `sse.test.ts`, `markdown.test.ts`, `chat-lib.test.ts`, `chat-stream-store.test.ts`).
 
 ## Ограничения со стороны бэкенда
