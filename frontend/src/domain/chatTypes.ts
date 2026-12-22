@@ -1,0 +1,40 @@
+/** Minimal chat types and API contracts. */
+
+export type ChatMsg = {
+  id: string;
+  role: "user" | "bot";
+  text: string;
+  pending?: boolean;
+  streaming?: boolean;
+  error?: string;
+  createdAt?: number;
+};
+
+export type HealthSnapshot = {
+  ok: boolean;
+  db?: string;
+};
+
+export type ChatHistoryTurn = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ChatSendRequest = {
+  message: string;
+  history: ChatHistoryTurn[];
+  chat_id: string;
+};
+
+export type ChatSendResponse = {
+  reply?: string;
+  content?: string;
+  message?: string;
+};
+
+export function uid(prefix = "m"): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
