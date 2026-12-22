@@ -89,6 +89,28 @@
   text-overflow: ellipsis;
 }
 
+@keyframes msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes empty-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .msg {
   width: min(100%, var(--chat-column));
   max-width: min(100%, var(--chat-column));
@@ -97,6 +119,18 @@
   line-height: 1.65;
   align-self: center;
   color: var(--ink);
+  animation: msg-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) var(--msg-delay, 0ms) both;
+}
+
+.empty-hero {
+  animation: empty-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg,
+  .empty-hero {
+    animation: none;
+  }
 }
 
 .msg.user {
@@ -182,23 +216,6 @@
 .msg:hover .msg-actions,
 .msg:focus-within .msg-actions {
   opacity: 1;
-}
-
-.msg-action {
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted-2);
-  cursor: pointer;
-}
-
-.msg-action:hover {
-  background: var(--surface-2);
-  color: var(--ink);
 }
 
 .msg-body {
@@ -485,60 +502,4 @@
   margin: 0.4rem 0 0;
   color: var(--danger);
   font-size: 0.9rem;
-}
-
-/* Toast pill */
-.app-toast {
-  position: fixed;
-  top: 1.1rem;
-  left: 50%;
-  z-index: 1500;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: min(36rem, calc(100vw - 2rem));
-  padding: 0.65rem 1.15rem;
-  border-radius: 999px;
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--bg-app);
-  background: var(--ink);
-  box-shadow: var(--shadow-lift);
-  animation: app-toast-in 0.28s ease-out;
-}
-
-.app-toast.is-warn {
-  border-radius: 1rem;
-  padding: 0.85rem 1.35rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--ink);
-  background: var(--sheet);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lift);
-  animation: app-toast-warn-in 0.34s ease-out;
-}
-
-@keyframes app-toast-warn-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(-10px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1);
-  }
-}
-
-@keyframes app-toast-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
 }

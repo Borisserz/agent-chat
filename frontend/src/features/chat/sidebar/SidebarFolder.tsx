@@ -1,25 +1,21 @@
 /** Collapsible sidebar folder group with inline rename and delete confirmation. */
 
 import { useState } from "react";
-import type { HistoryFolder, HistoryItem } from "../../../domain/chatHistory";
-import { useConfirm } from "../../../shared/ConfirmModal";
-import { IconChevron, IconFolder } from "../../../shared/icons";
-import { SidebarRow } from "./SidebarRow";
+import { useInlineRename } from "../../../shared/hooks/useInlineRename";
+import { useConfirm } from "../../../shared/ui/ConfirmModal";
+import { IconChevron, IconFolder } from "../../../shared/ui/icons";
+import type { HistoryFolder, HistoryItem } from "../../../types/chat";
+import { SidebarRowList, type ChatRowHandlers } from "./SidebarRowList";
 
 type Props = {
   title: string;
   items: HistoryItem[];
   folders: HistoryFolder[];
+  activeChatId?: string | null;
+  handlers: ChatRowHandlers;
   defaultOpen?: boolean;
-  onOpenHistory: (item: HistoryItem) => void;
-  onTogglePin: (chatId: string) => void;
-  onRenameChat: (chatId: string, title: string) => void;
-  onMoveToFolder: (chatId: string, folderId: string | null) => void;
-  onDeleteChat: (chatId: string) => void;
-  onStopChat?: (chatId: string) => void;
   onRename: (name: string) => void;
   onDelete: () => void;
-  busy: boolean;
   generatingChatIds: string[];
   titleMaxLength: number;
   nameMaxLength: number;
@@ -29,83 +25,65 @@ export function SidebarFolder({
   title,
   items,
   folders,
+  activeChatId = null,
+  handlers,
   defaultOpen = false,
-  onOpenHistory,
-  onTogglePin,
-  onRenameChat,
-  onMoveToFolder,
-  onDeleteChat,
-  onStopChat,
   onRename,
   onDelete,
-  busy,
   generatingChatIds,
   titleMaxLength,
   nameMaxLength,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
-  const [renaming, setRenaming] = useState(false);
-  const [nameDraft, setNameDraft] = useState(title);
+  const rename = useInlineRename(title, onRename);
   const confirm = useConfirm();
 
   return (
-    <section className={`liber-hist-group${open ? " is-open" : ""}`}>
-      <div className="liber-hist-group-head">
+    <section className={`hist-group${open ? " is-open" : ""}`}>
+      <div className="hist-group-head">
         <button
           type="button"
-          className="liber-hist-group-toggle"
+          className="hist-group-toggle"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <span className={`liber-hist-chev${open ? " is-open" : ""}`}>
+          <span className={`hist-chev${open ? " is-open" : ""}`}>
             <IconChevron size={12} />
           </span>
-          <span className="liber-hist-group-ico" aria-hidden>
+          <span className="hist-group-ico" aria-hidden>
             <IconFolder size={13} />
           </span>
-          {renaming ? (
+          {rename.renaming ? (
             <input
-              className="liber-hist-rename"
-              value={nameDraft}
+              className="hist-rename"
+              value={rename.draft}
               autoFocus
               maxLength={nameMaxLength}
               onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onBlur={() => {
-                onRename(nameDraft);
-                setRenaming(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  onRename(nameDraft);
-                  setRenaming(false);
-                }
-                if (e.key === "Escape") setRenaming(false);
-              }}
+              onChange={(e) => rename.setDraft(e.target.value)}
+              onBlur={rename.commitRename}
+              onKeyDown={rename.handleKeyDown}
             />
           ) : (
-            <span className="liber-hist-group-title">{title}</span>
+            <span className="hist-group-title">{title}</span>
           )}
-          <span className="liber-hist-group-count">{items.length}</span>
+          <span className="hist-group-count">{items.length}</span>
         </button>
-        <div className="liber-hist-group-tools">
+        <div className="hist-group-tools">
           <button
             type="button"
-            className="liber-hist-act"
+            className="hist-act"
             title="Переименовать"
             aria-label="Переименовать папку"
-            onClick={() => {
-              setNameDraft(title);
-              setRenaming(true);
-            }}
+            onClick={rename.startRename}
           >
-            <span className="liber-hist-act-glyph" aria-hidden>
+            <span className="hist-act-glyph" aria-hidden>
               Aa
             </span>
           </button>
           <button
             type="button"
-            className="liber-hist-act liber-hist-act-danger"
+            className="hist-act hist-act-danger"
             title="Удалить папку"
             aria-label="Удалить папку"
             onClick={async () => {
@@ -126,28 +104,16 @@ export function SidebarFolder({
         </div>
       </div>
       {open ? (
-        <ul className="liber-hist-list">
-          {items.length === 0 ? (
-            <li className="liber-hist-empty-folder">Пусто</li>
-          ) : (
-            items.map((h) => (
-              <SidebarRow
-                key={h.id}
-                item={h}
-                folders={folders}
-                busy={busy}
-                generating={generatingChatIds.includes(h.id)}
-                titleMaxLength={titleMaxLength}
-                onOpen={() => onOpenHistory(h)}
-                onTogglePin={() => onTogglePin(h.id)}
-                onRename={(nextTitle) => onRenameChat(h.id, nextTitle)}
-                onMoveToFolder={(fid) => onMoveToFolder(h.id, fid)}
-                onDelete={() => onDeleteChat(h.id)}
-                onStop={onStopChat ? () => onStopChat(h.id) : undefined}
-              />
-            ))
-          )}
-        </ul>
+        <SidebarRowList
+          items={items}
+          folders={folders}
+          activeChatId={activeChatId}
+          handlers={handlers}
+          generatingChatIds={generatingChatIds}
+          titleMaxLength={titleMaxLength}
+          className="hist-list"
+          emptyLabel="Пусто"
+        />
       ) : null}
     </section>
   );

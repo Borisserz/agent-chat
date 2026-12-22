@@ -1,37 +1,23 @@
 /** Admin token usage KPIs and proportional live/archived breakdown table. */
 
-import { useEffect, useState } from "react";
 import { adminApi } from "../../api";
-import type { AdminUsage } from "../../domain/admin";
-import { errorText, formatTokens } from "./adminFormat";
+import { formatNumber } from "../../core/format";
+import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
+import type { AdminUsage } from "../../types/admin";
 
 type Props = {
   onError: (value: string | null) => void;
 };
 
 export function UsageSection({ onError }: Props) {
-  const [usage, setUsage] = useState<AdminUsage | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    onError(null);
-    void adminApi
-      .usage()
-      .then((next) => {
-        if (!cancelled) setUsage(next);
-      })
-      .catch((err) => {
-        if (!cancelled) onError(errorText(err, "Не удалось загрузить использование"));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onError]);
+  const { data: usage, loading } = useAsyncResource<AdminUsage>(
+    () => adminApi.usage(),
+    [],
+    {
+      errorFallback: "Не удалось загрузить использование",
+      onError,
+    },
+  );
 
   if (loading) return <p className="admin-empty">Считаю токены…</p>;
   if (!usage) return <p className="admin-empty">Данных пока нет</p>;
@@ -54,15 +40,15 @@ export function UsageSection({ onError }: Props) {
         {cards.map((card) => (
           <article key={card.label} className="admin-stat">
             <p>{card.label}</p>
-            <strong>{formatTokens(card.value)}</strong>
+            <strong>{formatNumber(card.value)}</strong>
             <span>{card.hint}</span>
           </article>
         ))}
       </div>
 
       <p className="admin-note">
-        От провайдера: {formatTokens(usage.provider_tokens)} · оценка по тексту:{" "}
-        {formatTokens(usage.estimated_tokens)}
+        От провайдера: {formatNumber(usage.provider_tokens)} · оценка по тексту:{" "}
+        {formatNumber(usage.estimated_tokens)}
       </p>
 
       <div className="admin-table-wrap">
@@ -108,13 +94,13 @@ export function UsageSection({ onError }: Props) {
                       </div>
                     </td>
                     <td className="is-right admin-td-num">
-                      {formatTokens(user.total_tokens)}
+                      {formatNumber(user.total_tokens)}
                     </td>
                     <td className="is-right admin-td-num admin-td-muted">
-                      {formatTokens(user.live_tokens)}
+                      {formatNumber(user.live_tokens)}
                     </td>
                     <td className="is-right admin-td-num admin-td-muted">
-                      {formatTokens(user.archived_tokens)}
+                      {formatNumber(user.archived_tokens)}
                     </td>
                   </tr>
                 );

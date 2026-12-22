@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { systemApi } from "../api";
-import type { PublicConfig } from "../domain/system";
+import type { PublicConfig } from "../types/system";
 
-export const DEFAULT_APP_CONFIG: PublicConfig = {
+const DEFAULT_APP_CONFIG: PublicConfig = {
   message_max_length: 8000,
   search_query_max_length: 200,
   chat_title_max_length: 120,

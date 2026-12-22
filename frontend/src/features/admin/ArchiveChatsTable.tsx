@@ -1,7 +1,7 @@
 /** Level 2 archive view: user chats table with breadcrumb and status filter. */
 
-import type { AdminChat, AdminUser } from "../../domain/admin";
-import { formatWhen } from "./adminFormat";
+import { formatDateTime } from "../../core/format";
+import type { AdminChat, AdminUser } from "../../types/admin";
 
 export type ArchiveChatFilter = "all" | "active" | "archived";
 
@@ -96,8 +96,8 @@ export function ArchiveChatsTable({
                   </td>
                   <td className="admin-td-muted admin-td-num">
                     {chat.deleted_at
-                      ? `Удалён ${formatWhen(chat.deleted_at)}`
-                      : formatWhen(chat.updated_at)}
+                      ? `Удалён ${formatDateTime(chat.deleted_at)}`
+                      : formatDateTime(chat.updated_at)}
                   </td>
                   <td className="is-right" onClick={(e) => e.stopPropagation()}>
                     <div className="admin-row-actions">

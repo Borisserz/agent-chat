@@ -32,13 +32,6 @@ export default defineConfig(({ mode }) => {
             ) {
               return "vendor-react";
             }
-            if (
-              id.includes("/node_modules/framer-motion/") ||
-              id.includes("/node_modules/motion-dom/") ||
-              id.includes("/node_modules/motion-utils/")
-            ) {
-              return "vendor-motion";
-            }
             if (id.includes("/node_modules/highlight.js/")) {
               return "vendor-highlight";
             }

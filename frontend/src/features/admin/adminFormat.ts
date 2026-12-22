@@ -1,35 +1,4 @@
-/** Pure formatting helpers shared across Admin Panel modules. */
-
-import { ApiError } from "../../api/client";
-
-const tokenFormatter = new Intl.NumberFormat("ru-RU");
-
-export function formatWhen(value: string | null | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-export function formatDateShort(value: string | null | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-export function formatTokens(value: number): string {
-  return tokenFormatter.format(value);
-}
+/** Pure formatting helpers specific to the Admin Panel. */
 
 export function chatCountLabel(count: number): string {
   const n10 = count % 10;
@@ -49,8 +18,4 @@ export function userInitials(name: string, email: string): string {
     return clean.slice(0, 2).toUpperCase();
   }
   return (email.trim().slice(0, 2) || "?").toUpperCase();
-}
-
-export function errorText(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? err.detail : fallback;
 }

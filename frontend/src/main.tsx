@@ -1,10 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./app/App";
-import { AuthGate } from "./features/auth/AuthGate";
-import { ConfirmProvider } from "./shared/ConfirmModal";
-import { ErrorBoundary } from "./shared/ErrorBoundary";
-import { applyTheme, watchSystemTheme } from "./shared/theme";
+import { applyTheme, watchSystemTheme } from "./core/theme";
+import { AuthGate } from "./features/auth";
+import { ConfirmProvider } from "./shared/ui/ConfirmModal";
+import { ErrorBoundary } from "./shared/ui/ErrorBoundary";
 import "./styles/tokens.css";
 import "./styles/shell.css";
 import "./styles/sidebar.css";

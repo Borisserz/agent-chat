@@ -1,6 +1,6 @@
 /* Modals: Settings, Release Notes, Help Guide, Confirm Dialog */
 
-@keyframes lb-fade {
+@keyframes modal-fade {
   from {
     opacity: 0;
   }
@@ -31,7 +31,7 @@
   background: var(--modal-scrim);
   backdrop-filter: blur(10px) saturate(0.92);
   -webkit-backdrop-filter: blur(10px) saturate(0.92);
-  animation: lb-fade 0.2s ease-out;
+  animation: modal-fade 0.2s ease-out;
 }
 
 .settings-modal-sheet {
@@ -236,6 +236,85 @@
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--on-primary) 10%, transparent) inset,
     0 3px 10px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+/* Desk health list (SettingsModal) */
+.desk-health-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.desk-health-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 0.45rem;
+  row-gap: 0.15rem;
+  align-items: baseline;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.desk-health-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  grid-row: 1;
+  align-self: center;
+  background: var(--muted-2);
+}
+
+.desk-health-dot.is-green {
+  background: var(--ok);
+}
+
+.desk-health-dot.is-amber {
+  background: var(--warn);
+}
+
+.desk-health-dot.is-red {
+  background: var(--danger);
+}
+
+.desk-health-label {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--ink);
+}
+
+.desk-health-val {
+  grid-column: 3;
+  grid-row: 1;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.desk-health-val.is-green {
+  color: var(--ok);
+}
+
+.desk-health-val.is-amber {
+  color: var(--warn);
+}
+
+.desk-health-val.is-red {
+  color: var(--danger);
+}
+
+.desk-health-hint {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--muted-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
 }
 
 /* ——— Release sheet ——— */
@@ -443,7 +522,7 @@
   background: var(--modal-scrim);
   backdrop-filter: blur(10px) saturate(0.92);
   -webkit-backdrop-filter: blur(10px) saturate(0.92);
-  animation: lb-fade 0.2s ease-out;
+  animation: modal-fade 0.2s ease-out;
 }
 
 .help-modal-sheet {
@@ -601,7 +680,7 @@
   background: var(--modal-scrim);
   backdrop-filter: blur(12px) saturate(0.95);
   -webkit-backdrop-filter: blur(12px) saturate(0.95);
-  animation: lb-fade 0.18s ease-out;
+  animation: modal-fade 0.18s ease-out;
 }
 
 .confirm-sheet {

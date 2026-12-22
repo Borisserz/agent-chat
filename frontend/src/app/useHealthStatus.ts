@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { systemApi } from "../api";
-import type { HealthSnapshot } from "../domain/system";
+import type { HealthSnapshot } from "../types/system";
 
 export function useHealthStatus() {
   const [health, setHealth] = useState<HealthSnapshot | null>(null);

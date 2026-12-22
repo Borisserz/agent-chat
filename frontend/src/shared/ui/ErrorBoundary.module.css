@@ -1,0 +1,57 @@
+.backdrop {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-app, #f7f8fa);
+  color: var(--ink, #0e1320);
+  font-family: var(--font, system-ui, sans-serif);
+}
+
+.card {
+  max-width: 460px;
+  width: 100%;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--sheet, #ffffff);
+  border: 1px solid var(--border, rgba(14, 19, 32, 0.1));
+  box-shadow: var(--shadow-lift, 0 12px 32px rgba(0, 0, 0, 0.06));
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.description {
+  margin: 0 0 16px;
+  font-size: 14px;
+  opacity: 0.78;
+}
+
+.details {
+  margin-bottom: 16px;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.summary {
+  cursor: pointer;
+}
+
+.pre {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.reloadBtn {
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent, #1e40af);
+  color: var(--on-primary, #ffffff);
+  font-weight: 600;
+  cursor: pointer;
+}

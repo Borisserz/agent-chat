@@ -1,7 +1,7 @@
 /** Transient toast state controller. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ToastTone } from "../shared/ToastBar";
+import type { ToastTone } from "../shared/ui/ToastBar";
 
 export function useToast() {
   const [toast, setToast] = useState<string | null>(null);

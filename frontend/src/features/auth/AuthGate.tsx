@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AUTH_EXPIRED_EVENT, ApiError, authApi } from "../../api";
-import { FEATURES } from "../../config/features";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AUTH_EXPIRED_EVENT, authApi } from "../../api";
+import { FEATURES } from "../../core/config";
+import { ApiError } from "../../core/errors";
+import type { AuthUser } from "../../types/auth";
 import { AuthPage } from "./AuthPage";
-import type { AuthUser } from "./authTypes";
 import styles from "./AuthPage.module.css";
 
 type AuthGateProps = {
@@ -16,6 +17,7 @@ export function AuthGate({ children }: AuthGateProps) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState<boolean>(FEATURES.enableAuth);
   const [notice, setNotice] = useState<string | null>(null);
+  const signingOutRef = useRef(false);
 
   useEffect(() => {
     if (!FEATURES.enableAuth) {
@@ -61,9 +63,16 @@ export function AuthGate({ children }: AuthGateProps) {
   }, []);
 
   const handleSignOut = useCallback(() => {
-    void authApi.signout().catch(() => {});
-    setUser(null);
-    setNotice(null);
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    void authApi
+      .signout()
+      .catch(() => {})
+      .finally(() => {
+        signingOutRef.current = false;
+        setUser(null);
+        setNotice(null);
+      });
   }, []);
 
   if (!FEATURES.enableAuth) {

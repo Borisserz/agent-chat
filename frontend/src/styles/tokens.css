@@ -6,7 +6,6 @@
   --primary-hover: #1e2638;
   --on-primary: #ffffff;
   --secondary: #eceff4;
-  --secondary-hover: #e2e7f0;
 
   /* Earned noble sapphire micro-accents */
   --accent: #1e40af;
@@ -50,7 +49,6 @@
   --rule: rgba(14, 19, 32, 0.08);
   --border-strong: rgba(14, 19, 32, 0.18);
   --modal-scrim: rgba(14, 19, 32, 0.36);
-  --foil: #7a869e;
   --foil-soft: rgba(14, 19, 32, 0.06);
 
   /* Semantic status */
@@ -70,9 +68,6 @@
   --shadow-card:
     0 1px 2px rgba(14, 19, 32, 0.04),
     0 6px 20px rgba(14, 19, 32, 0.05);
-  --shadow:
-    0 1px 2px rgba(14, 19, 32, 0.05),
-    0 10px 26px rgba(14, 19, 32, 0.06);
   --shadow-lift:
     0 4px 12px rgba(14, 19, 32, 0.07),
     0 22px 48px rgba(14, 19, 32, 0.12);
@@ -84,7 +79,6 @@
     0 10px 28px rgba(14, 19, 32, 0.09);
 
   /* Radii & typography */
-  --radius: 14px;
   --radius-sm: 10px;
   --radius-lg: 18px;
 
@@ -95,7 +89,6 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 0.15s;
   --dur-slow: 0.4s;
-  --dur: var(--dur-slow);
 
   --focus-ring:
     0 0 0 2px var(--sheet),
@@ -112,7 +105,6 @@
   --primary-hover: #dce3ee;
   --on-primary: #090b10;
   --secondary: #181c24;
-  --secondary-hover: #202633;
 
   /* Earned noble sapphire micro-accents */
   --accent: #5b8def;
@@ -157,7 +149,6 @@
   --rule: rgba(216, 226, 248, 0.075);
   --border-strong: rgba(216, 226, 248, 0.18);
   --modal-scrim: rgba(6, 8, 14, 0.62);
-  --foil: #8c96aa;
   --foil-soft: rgba(216, 226, 248, 0.08);
 
   /* Semantic status */
@@ -168,9 +159,6 @@
   --shadow-card:
     0 1px 0 rgba(255, 255, 255, 0.03) inset,
     0 8px 24px rgba(0, 0, 0, 0.42);
-  --shadow:
-    0 1px 0 rgba(255, 255, 255, 0.03) inset,
-    0 12px 30px rgba(0, 0, 0, 0.48);
   --shadow-lift:
     0 1px 0 rgba(255, 255, 255, 0.04) inset,
     0 24px 56px rgba(0, 0, 0, 0.65);
@@ -190,7 +178,6 @@
   :root {
     --dur-fast: 0.01ms;
     --dur-slow: 0.01ms;
-    --dur: 0.01ms;
   }
 }
 

@@ -1,44 +1,37 @@
 /** Admin general runtime settings: registration toggle & archive retention days. */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { adminApi } from "../../api";
-import type { AdminSettings } from "../../domain/admin";
-import { errorText } from "./adminFormat";
+import { getErrorMessage } from "../../core/errors";
+import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
+import type { AdminSettings } from "../../types/admin";
 
 type Props = {
   onError: (value: string | null) => void;
 };
 
 export function GeneralSection({ onError }: Props) {
-  const [settings, setSettings] = useState<AdminSettings | null>(null);
-  const [loading, setLoading] = useState(true);
   const [signup, setSignup] = useState(true);
   const [retention, setRetention] = useState(30);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    onError(null);
-    void adminApi
-      .settings()
-      .then((next) => {
-        if (cancelled) return;
-        setSettings(next);
+  const {
+    data: settings,
+    setData: setSettings,
+    loading,
+  } = useAsyncResource<AdminSettings>(
+    () => adminApi.settings(),
+    [],
+    {
+      errorFallback: "Не удалось загрузить общие настройки",
+      onError,
+      onSuccess: (next) => {
         setSignup(next.signup_enabled);
         setRetention(next.deleted_chat_retention_days);
-      })
-      .catch((err) => {
-        if (!cancelled) onError(errorText(err, "Не удалось загрузить общие настройки"));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onError]);
+      },
+    },
+  );
 
   function clampRetention(value: number): number {
     if (!Number.isFinite(value)) return 1;
@@ -60,7 +53,7 @@ export function GeneralSection({ onError }: Props) {
       setRetention(next.deleted_chat_retention_days);
       setSavedNotice(true);
     } catch (err) {
-      onError(errorText(err, "Не удалось сохранить настройки"));
+      onError(getErrorMessage(err, "Не удалось сохранить настройки"));
     } finally {
       setSaving(false);
     }

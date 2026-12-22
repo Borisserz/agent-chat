@@ -1,29 +1,38 @@
-/** Centralized HTTP client with base URL and cookie credentials. */
+/** Centralized HTTP client with base URL, cookie credentials, and error mapping. */
 
-import { FEATURES } from "../config/features";
+import { FEATURES } from "../core/config";
+import { ApiError, formatErrorDetail } from "../core/errors";
 
-export class ApiError extends Error {
-  status: number;
-  detail: string;
-  payload: unknown;
+export const AUTH_EXPIRED_EVENT = "agent-chat:unauthorized";
 
-  constructor(status: number, detail: string, payload?: unknown) {
-    super(detail || `HTTP ${status}`);
-    this.name = "ApiError";
-    this.status = status;
-    this.detail = detail || `HTTP ${status}`;
-    this.payload = payload;
-  }
-}
-
-export function apiUrl(path: string): string {
+function apiUrl(path: string): string {
   if (!path) return FEATURES.apiBaseUrl || "/";
   if (/^https?:\/\//i.test(path)) return path;
   const normalized = path.startsWith("/") ? path : `/${path}`;
   return FEATURES.apiBaseUrl ? `${FEATURES.apiBaseUrl}${normalized}` : normalized;
 }
 
-export const AUTH_EXPIRED_EVENT = "agent-chat:unauthorized";
+export function jsonInit(
+  method: "POST" | "PATCH" | "PUT",
+  body?: unknown,
+  signal?: AbortSignal,
+): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(signal ? { signal } : {}),
+  };
+}
+
+function toApiError(res: Response, payload: unknown): ApiError {
+  const fallback = res.statusText || `HTTP ${res.status}`;
+  const rawDetail =
+    payload && typeof payload === "object" && "detail" in payload
+      ? (payload as { detail?: unknown }).detail
+      : null;
+  return new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload);
+}
 
 export async function apiFetch(
   path: string,
@@ -39,29 +48,11 @@ export async function apiFetch(
     !path.includes("/api/auth/signup") &&
     !path.includes("/api/auth/me")
   ) {
-    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    }
   }
   return response;
-}
-
-function formatErrorDetail(raw: unknown, fallback: string): string {
-  if (typeof raw === "string" && raw.trim()) {
-    return raw;
-  }
-  if (Array.isArray(raw)) {
-    const messages = raw
-      .map((item) => {
-        if (typeof item === "string" && item.trim()) return item.trim();
-        if (item && typeof item === "object" && "msg" in item) {
-          const msg = (item as { msg?: unknown }).msg;
-          if (typeof msg === "string" && msg.trim()) return msg.trim();
-        }
-        return "";
-      })
-      .filter(Boolean);
-    if (messages.length > 0) return messages.join("; ");
-  }
-  return fallback;
 }
 
 export async function apiJson<T = unknown>(
@@ -69,16 +60,25 @@ export async function apiJson<T = unknown>(
   init: RequestInit = {},
 ): Promise<T> {
   const res = await apiFetch(path, init);
+  if (res.status === 204) {
+    return undefined as T;
+  }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
-    const fallback = res.statusText || `HTTP ${res.status}`;
-    const rawDetail =
-      payload && typeof payload === "object" && "detail" in payload
-        ? (payload as { detail?: unknown }).detail
-        : null;
-    throw new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload);
+    throw toApiError(res, payload);
   }
   return payload as T;
+}
+
+export async function apiVoid(
+  path: string,
+  init: RequestInit = {},
+): Promise<void> {
+  const res = await apiFetch(path, init);
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw toApiError(res, payload);
+  }
 }
 
 export async function apiStream(
@@ -88,12 +88,7 @@ export async function apiStream(
   const res = await apiFetch(path, init);
   if (!res.ok) {
     const payload = await res.json().catch(() => null);
-    const fallback = res.statusText || `HTTP ${res.status}`;
-    const rawDetail =
-      payload && typeof payload === "object" && "detail" in payload
-        ? (payload as { detail?: unknown }).detail
-        : null;
-    throw new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload);
+    throw toApiError(res, payload);
   }
   return res;
 }

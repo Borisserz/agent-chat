@@ -1,20 +1,42 @@
 /** Server-Sent Events reader for streaming chat responses. */
 
-export type ChatStreamEvent = {
-  type?: string;
-  content?: string;
-  detail?: string;
-};
+export type ChatStreamEvent =
+  | { type: "chat"; chat_id: string }
+  | { type: "message"; content: string }
+  | { type: "done" }
+  | { type: "error"; detail?: string };
+
+function isStreamEvent(value: unknown): value is ChatStreamEvent {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "type" in value &&
+    typeof (value as { type?: unknown }).type === "string"
+  );
+}
 
 function emitBlock(block: string, onEvent: (event: ChatStreamEvent) => void): void {
-  const line = block
-    .split("\n")
-    .map((item) => item.trim())
-    .find((item) => item.startsWith("data:"));
-  if (!line) return;
-  const raw = line.slice(5).trim();
+  const dataLines: string[] = [];
+  for (const rawLine of block.split("\n")) {
+    const line = rawLine.trimStart();
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("data:")) {
+      const value = line.slice(5);
+      dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+    }
+  }
+  if (dataLines.length === 0) return;
+  const raw = dataLines.join("\n").trim();
   if (!raw) return;
-  onEvent(JSON.parse(raw) as ChatStreamEvent);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Некорректный формат события SSE");
+  }
+  if (!isStreamEvent(parsed)) return;
+  onEvent(parsed);
 }
 
 export async function readChatStream(

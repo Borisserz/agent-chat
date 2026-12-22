@@ -1,11 +1,12 @@
 /** Sidebar chat history row with inline rename, context menu, pin, and folder move. */
 
 import { useEffect, useRef, useState } from "react";
-import type { HistoryFolder, HistoryItem } from "../../../domain/chatHistory";
-import { clampMenuPoint } from "../../../domain/historyRowMenu";
-import { useConfirm } from "../../../shared/ConfirmModal";
-import { IconChevron, IconPin } from "../../../shared/icons";
-import { formatMeta } from "./sidebarFormat";
+import { formatDateTime } from "../../../core/format";
+import { useInlineRename } from "../../../shared/hooks/useInlineRename";
+import { useConfirm } from "../../../shared/ui/ConfirmModal";
+import { IconChevron, IconPin } from "../../../shared/ui/icons";
+import type { HistoryFolder, HistoryItem } from "../../../types/chat";
+import { clampMenuPoint } from "./menuPosition";
 
 type RowMenuState = {
   x: number;
@@ -16,13 +17,13 @@ type RowMenuState = {
 type Props = {
   item: HistoryItem;
   folders: HistoryFolder[];
+  active?: boolean;
   onOpen: () => void;
   onTogglePin: () => void;
   onRename: (title: string) => void;
   onMoveToFolder: (folderId: string | null) => void;
   onDelete: () => void;
   onStop?: () => void;
-  busy: boolean;
   generating: boolean;
   titleMaxLength: number;
 };
@@ -30,20 +31,19 @@ type Props = {
 export function SidebarRow({
   item,
   folders,
+  active = false,
   onOpen,
   onTogglePin,
   onRename,
   onMoveToFolder,
   onDelete,
   onStop,
-  busy,
   generating,
   titleMaxLength,
 }: Props) {
   const [menu, setMenu] = useState<RowMenuState | null>(null);
-  const [renaming, setRenaming] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(item.title);
   const menuRef = useRef<HTMLDivElement>(null);
+  const rename = useInlineRename(item.title, onRename);
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -95,9 +95,8 @@ export function SidebarRow({
 
   return (
     <li
-      className={`liber-hist-row${item.pinned ? " is-pinned" : ""}`}
+      className={`hist-row${item.pinned ? " is-pinned" : ""}${active ? " is-active" : ""}`}
       onContextMenu={(event) => {
-        if (busy) return;
         event.preventDefault();
         event.stopPropagation();
         setMenu({
@@ -107,52 +106,41 @@ export function SidebarRow({
         });
       }}
     >
-      {renaming ? (
+      {rename.renaming ? (
         <input
-          className="liber-hist-rename"
-          value={titleDraft}
+          className="hist-rename"
+          value={rename.draft}
           autoFocus
           maxLength={titleMaxLength}
-          onChange={(e) => setTitleDraft(e.target.value)}
-          onBlur={() => {
-            onRename(titleDraft);
-            setRenaming(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              onRename(titleDraft);
-              setRenaming(false);
-            }
-            if (e.key === "Escape") setRenaming(false);
-          }}
+          onChange={(e) => rename.setDraft(e.target.value)}
+          onBlur={rename.commitRename}
+          onKeyDown={rename.handleKeyDown}
         />
       ) : (
         <button
           type="button"
-          className="liber-sidebar-history-item"
+          className="sidebar-history-item"
+          aria-current={active ? "page" : undefined}
           onClick={onOpen}
           title={item.title}
         >
-          {item.pinned ? (
-            <IconPin size={12} className="liber-hist-pin-mark" />
-          ) : null}
-          <span className="liber-sidebar-history-title">{item.title}</span>
-          <span className="liber-sidebar-history-meta">
-            {generating ? "Пишет ответ…" : formatMeta(item.savedAt)}
+          {item.pinned ? <IconPin size={12} className="hist-pin-mark" /> : null}
+          <span className="sidebar-history-title">{item.title}</span>
+          <span className="sidebar-history-meta">
+            {generating ? "Пишет ответ…" : formatDateTime(item.savedAt)}
           </span>
         </button>
       )}
       {menu ? (
         <div
           ref={menuRef}
-          className="liber-hist-context"
+          className="hist-context"
           role="menu"
           style={{ left: menu.x, top: menu.y }}
         >
           <button
             type="button"
             role="menuitem"
-            disabled={busy}
             onClick={() => {
               onTogglePin();
               setMenu(null);
@@ -163,10 +151,8 @@ export function SidebarRow({
           <button
             type="button"
             role="menuitem"
-            disabled={busy}
             onClick={() => {
-              setTitleDraft(item.title);
-              setRenaming(true);
+              rename.startRename();
               setMenu(null);
             }}
           >
@@ -184,12 +170,11 @@ export function SidebarRow({
               Остановить
             </button>
           ) : null}
-          <div className="liber-hist-context-sub">
+          <div className="hist-context-sub">
             <button
               type="button"
               role="menuitem"
               aria-expanded={menu.folderOpen}
-              disabled={busy}
               onClick={() =>
                 setMenu((cur) =>
                   cur ? { ...cur, folderOpen: !cur.folderOpen } : cur,
@@ -200,7 +185,7 @@ export function SidebarRow({
               <IconChevron size={12} className={menu.folderOpen ? "is-open" : ""} />
             </button>
             {menu.folderOpen ? (
-              <div className="liber-hist-context-folders" role="group">
+              <div className="hist-context-folders" role="group">
                 <button
                   type="button"
                   role="menuitem"
@@ -233,7 +218,6 @@ export function SidebarRow({
             type="button"
             role="menuitem"
             className="is-danger"
-            disabled={busy}
             onClick={() => {
               setMenu(null);
               askDelete();

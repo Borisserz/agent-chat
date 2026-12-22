@@ -1,22 +1,22 @@
 /** Admin OpenAI-compatible provider settings, live test, and searchable model picker. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { adminApi } from "../../api";
+import { getErrorMessage } from "../../core/errors";
+import { formatNumber } from "../../core/format";
+import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
+import { IconCheck } from "../../shared/ui/icons";
 import type {
   AdminModel,
   AdminModelTest,
   AdminSettings,
-} from "../../domain/admin";
-import { IconCheck } from "../../shared/icons";
-import { errorText, formatTokens } from "./adminFormat";
+} from "../../types/admin";
 
 type Props = {
   onError: (value: string | null) => void;
 };
 
 export function ConnectionSection({ onError }: Props) {
-  const [settings, setSettings] = useState<AdminSettings | null>(null);
-  const [loading, setLoading] = useState(true);
   const [path, setPath] = useState("");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -26,28 +26,22 @@ export function ConnectionSection({ onError }: Props) {
   const [savedNotice, setSavedNotice] = useState(false);
   const [busy, setBusy] = useState<"save" | "list" | "test" | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    onError(null);
-    void adminApi
-      .settings()
-      .then((next) => {
-        if (cancelled) return;
-        setSettings(next);
+  const {
+    data: settings,
+    setData: setSettings,
+    loading,
+  } = useAsyncResource<AdminSettings>(
+    () => adminApi.settings(),
+    [],
+    {
+      errorFallback: "Не удалось загрузить подключение",
+      onError,
+      onSuccess: (next) => {
         setPath(next.model_path);
         setModel(next.model_name);
-      })
-      .catch((err) => {
-        if (!cancelled) onError(errorText(err, "Не удалось загрузить подключение"));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onError]);
+      },
+    },
+  );
 
   const visibleModels = useMemo(() => {
     const needle = modelQuery.trim().toLowerCase();
@@ -79,7 +73,7 @@ export function ConnectionSection({ onError }: Props) {
       setApiKey("");
       setSavedNotice(true);
     } catch (err) {
-      onError(errorText(err, "Не удалось сохранить подключение"));
+      onError(getErrorMessage(err, "Не удалось сохранить подключение"));
     } finally {
       setBusy(null);
     }
@@ -91,7 +85,7 @@ export function ConnectionSection({ onError }: Props) {
     try {
       setModels(await adminApi.models(probePayload()));
     } catch (err) {
-      onError(errorText(err, "Не удалось получить список моделей"));
+      onError(getErrorMessage(err, "Не удалось получить список моделей"));
     } finally {
       setBusy(null);
     }
@@ -104,7 +98,7 @@ export function ConnectionSection({ onError }: Props) {
     try {
       setTest(await adminApi.testModel(probePayload()));
     } catch (err) {
-      onError(errorText(err, "Тест модели не прошёл"));
+      onError(getErrorMessage(err, "Тест модели не прошёл"));
     } finally {
       setBusy(null);
     }
@@ -194,7 +188,7 @@ export function ConnectionSection({ onError }: Props) {
             <strong>Модель ответила за {test.latency_ms} мс</strong>
             {test.total_tokens ? (
               <span className="admin-td-num">
-                {formatTokens(test.total_tokens)} токенов
+                {formatNumber(test.total_tokens)} токенов
               </span>
             ) : null}
           </div>

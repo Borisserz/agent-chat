@@ -1,7 +1,8 @@
 /** Level 3 archive view: full-width chat transcript with Markdown and copy buttons. */
 
-import type { AdminChatDetail, AdminUser } from "../../domain/admin";
-import { CopyButton, MarkdownRenderer } from "../markdown";
+import { CopyButton } from "../../shared/ui/CopyButton";
+import type { AdminChatDetail, AdminUser } from "../../types/admin";
+import { MarkdownRenderer } from "../../shared/markdown";
 
 type Props = {
   user: AdminUser;

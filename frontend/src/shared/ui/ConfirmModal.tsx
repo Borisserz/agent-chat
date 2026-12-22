@@ -1,0 +1,168 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ModalDialog } from "./ModalDialog";
+
+interface ConfirmOptions {
+  title: string;
+  eyebrow?: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+interface NormalizedConfirmOptions {
+  title: string;
+  eyebrow: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  danger: boolean;
+}
+
+function normalizeConfirmOptions(
+  raw: ConfirmOptions,
+): NormalizedConfirmOptions {
+  const isDanger =
+    raw.danger !== undefined
+      ? Boolean(raw.danger)
+      : /удалить|delete|remove/i.test(
+          `${raw.title} ${raw.message} ${raw.confirmLabel || ""}`,
+        );
+
+  return {
+    title: raw.title,
+    eyebrow: raw.eyebrow?.trim() || "agent chat · подтверждение",
+    message: raw.message,
+    confirmLabel:
+      raw.confirmLabel?.trim() || (isDanger ? "Удалить" : "Подтвердить"),
+    cancelLabel: raw.cancelLabel?.trim() || "Отмена",
+    danger: isDanger,
+  };
+}
+
+interface ConfirmState {
+  options: NormalizedConfirmOptions;
+  resolve: (value: boolean) => void;
+}
+
+const ConfirmContext = createContext<
+  ((opts: ConfirmOptions) => Promise<boolean>) | null
+>(null);
+
+export function useConfirm(): (opts: ConfirmOptions) => Promise<boolean> {
+  const ctx = useContext(ConfirmContext);
+  if (!ctx) {
+    return () => Promise.resolve(false);
+  }
+  return ctx;
+}
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [active, setActive] = useState<ConfirmState | null>(null);
+
+  const confirm = useCallback((opts: ConfirmOptions): Promise<boolean> => {
+    const normalized = normalizeConfirmOptions(opts);
+    return new Promise<boolean>((resolve) => {
+      setActive((prev) => {
+        prev?.resolve(false);
+        return { options: normalized, resolve };
+      });
+    });
+  }, []);
+
+  const handleCancel = useCallback(() => {
+    if (active) {
+      active.resolve(false);
+      setActive(null);
+    }
+  }, [active]);
+
+  const handleConfirm = useCallback(() => {
+    if (active) {
+      active.resolve(true);
+      setActive(null);
+    }
+  }, [active]);
+
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {active ? (
+        <ConfirmDialog
+          options={active.options}
+          onConfirm={handleConfirm}
+          onCancel={handleCancel}
+        />
+      ) : null}
+    </ConfirmContext.Provider>
+  );
+}
+
+interface ConfirmDialogProps {
+  options: NormalizedConfirmOptions;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+function ConfirmDialog({ options, onConfirm, onCancel }: ConfirmDialogProps) {
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    cancelBtnRef.current?.focus();
+  }, []);
+
+  return (
+    <ModalDialog
+      open
+      onClose={onCancel}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && document.activeElement !== cancelBtnRef.current) {
+          e.preventDefault();
+          onConfirm();
+        }
+      }}
+      className="confirm-modal"
+    >
+      {({ titleId }) => (
+        <div className="confirm-sheet" role="document">
+          <header className="confirm-head">
+            <p className="confirm-eyebrow">{options.eyebrow}</p>
+            <h3 id={titleId} className="confirm-title">
+              {options.title}
+            </h3>
+          </header>
+
+          <div className="confirm-body">
+            <p className="confirm-message">{options.message}</p>
+          </div>
+
+          <footer className="confirm-actions">
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              className="confirm-btn is-cancel"
+              onClick={onCancel}
+            >
+              {options.cancelLabel}
+            </button>
+            <button
+              type="button"
+              className={`confirm-btn ${options.danger ? "is-danger" : "is-primary"}`}
+              onClick={onConfirm}
+            >
+              {options.confirmLabel}
+            </button>
+          </footer>
+        </div>
+      )}
+    </ModalDialog>
+  );
+}

@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ApiError } from "../../api/client";
 import { authApi, systemApi } from "../../api";
-import { IconEye, IconEyeOff, IconBrandMark } from "../../shared/icons";
-import type { AuthMode, AuthUser } from "./authTypes";
+import { getErrorMessage } from "../../core/errors";
+import { IconBrandMark, IconEye, IconEyeOff } from "../../shared/ui/icons";
+import type { AuthMode, AuthUser } from "../../types/auth";
 import styles from "./AuthPage.module.css";
 
 type AuthPageProps = {
@@ -87,13 +87,9 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
           });
       onAuthenticated(data.user);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.detail);
-      } else if (err instanceof Error && err.message) {
-        setError(err.message);
-      } else {
-        setError("Не удалось выполнить вход. Проверьте подключение к серверу.");
-      }
+      setError(
+        getErrorMessage(err, "Не удалось выполнить вход. Проверьте подключение к серверу."),
+      );
     } finally {
       setSubmitting(false);
     }

@@ -1,10 +1,11 @@
 /** Sidebar footer bar with user name and separate Admin / Settings / SignOut buttons. */
 
-import { IconLogOut, IconSettings, IconUsers } from "../../../shared/icons";
+import { IconLogOut, IconSettings, IconUsers } from "../../../shared/ui/icons";
+import type { AuthUser } from "../../../types/auth";
 
 type Props = {
   collapsed: boolean;
-  currentUser: { name: string; email: string; role: string } | null;
+  currentUser: AuthUser | null;
   onAdmin?: () => void;
   onSettings: () => void;
   onSignOut?: () => void;
@@ -18,21 +19,21 @@ export function SidebarFooter({
   onSignOut,
 }: Props) {
   return (
-    <div className="liber-sidebar-foot">
-      <div className="liber-sidebar-user-bar">
+    <div className="sidebar-foot">
+      <div className="sidebar-user-bar">
         {currentUser ? (
           <span
-            className="liber-sidebar-user-name liber-side-label"
+            className="sidebar-user-name sidebar-label"
             title={currentUser.name}
           >
             {currentUser.name}
           </span>
         ) : null}
-        <div className="liber-sidebar-foot-actions">
+        <div className="sidebar-foot-actions">
           {currentUser?.role === "admin" && onAdmin ? (
             <button
               type="button"
-              className="liber-sidebar-icon-btn"
+              className="sidebar-icon-btn"
               onClick={onAdmin}
               data-tooltip="Админка"
               title={collapsed ? "Админка" : undefined}
@@ -43,7 +44,7 @@ export function SidebarFooter({
           ) : null}
           <button
             type="button"
-            className="liber-sidebar-icon-btn"
+            className="sidebar-icon-btn"
             onClick={onSettings}
             data-tooltip="Настройки"
             title={collapsed ? "Настройки" : undefined}
@@ -54,7 +55,7 @@ export function SidebarFooter({
           {currentUser && onSignOut ? (
             <button
               type="button"
-              className="liber-sidebar-icon-btn liber-sidebar-logout"
+              className="sidebar-icon-btn sidebar-logout"
               onClick={onSignOut}
               data-tooltip="Выйти"
               title={collapsed ? "Выйти" : undefined}
@@ -65,7 +66,7 @@ export function SidebarFooter({
           ) : null}
         </div>
       </div>
-      <span className="liber-sidebar-foot-dot" aria-hidden />
+      <span className="sidebar-foot-dot" aria-hidden />
     </div>
   );
 }

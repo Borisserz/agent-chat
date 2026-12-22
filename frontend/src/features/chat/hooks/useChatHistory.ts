@@ -1,0 +1,176 @@
+/** Sidebar chat history, active chat state, and chat CRUD mutations with error toasts. */
+
+import { useCallback, useRef, useState } from "react";
+import { chatApi } from "../../../api";
+import { getErrorMessage } from "../../../core/errors";
+import type { ChatMsg, HistoryItem } from "../../../types/chat";
+import {
+  deriveChatTitle,
+  toChatMsgs,
+  toHistoryItem,
+  withGeneratingState,
+} from "../lib/chatMappers";
+import { clearOpenChat, rememberOpenChat } from "../lib/openChatStorage";
+
+type Deps = {
+  userId: string | null;
+  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+};
+
+export function useChatHistory({ userId, showToast }: Deps) {
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+  const [chatTitle, setChatTitle] = useState<string | null>(null);
+  const openSeqRef = useRef(0);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const activeChatIdRef = useRef(activeChatId);
+  activeChatIdRef.current = activeChatId;
+
+  const refreshHistory = useCallback(async () => {
+    const chats = await chatApi.list();
+    setHistory(chats.map(toHistoryItem));
+    return chats;
+  }, []);
+
+  const openChat = useCallback(
+    async (
+      item: HistoryItem,
+      liveMsgs?: ChatMsg[] | null,
+    ): Promise<{ chatId: string; generating: boolean } | null> => {
+      const seq = openSeqRef.current + 1;
+      openSeqRef.current = seq;
+      try {
+        if (liveMsgs && liveMsgs.length > 0) {
+          setActiveChatId(item.id);
+          setChatTitle(item.title);
+          setMsgs(liveMsgs);
+          rememberOpenChat(item.id, userId);
+          return { chatId: item.id, generating: false };
+        }
+        const detail = await chatApi.get(item.id);
+        if (openSeqRef.current !== seq) return null;
+        setActiveChatId(detail.id);
+        setChatTitle(detail.title);
+        setMsgs(withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating)));
+        rememberOpenChat(detail.id, userId);
+        return { chatId: detail.id, generating: Boolean(detail.generating) };
+      } catch (err) {
+        if (openSeqRef.current !== seq) return null;
+        setActiveChatId(null);
+        setChatTitle(null);
+        setMsgs([]);
+        clearOpenChat(userId);
+        showToast(getErrorMessage(err, "Не удалось открыть чат"), 3200, "warn");
+        return null;
+      }
+    },
+    [showToast, userId],
+  );
+
+  const startNewChat = useCallback(() => {
+    openSeqRef.current += 1;
+    clearOpenChat(userId);
+    setActiveChatId(null);
+    setChatTitle(null);
+    setMsgs([]);
+  }, [userId]);
+
+  const persistChatTurn = useCallback(
+    (chatId: string, titleSource?: string) => {
+      rememberOpenChat(chatId, userId);
+      const title = titleSource ? deriveChatTitle(titleSource) : undefined;
+      if (title) setChatTitle((prev) => prev || title);
+      void refreshHistory().catch(() => {});
+    },
+    [refreshHistory, userId],
+  );
+
+  const renameChat = useCallback(
+    (chatId: string, title: string) => {
+      const nextTitle = title.trim();
+      if (!nextTitle) return;
+      setHistory((prev) =>
+        prev.map((item) => (item.id === chatId ? { ...item, title: nextTitle } : item)),
+      );
+      if (activeChatIdRef.current === chatId) setChatTitle(nextTitle);
+      void chatApi.update(chatId, { title: nextTitle }).catch((err) => {
+        showToast(getErrorMessage(err, "Не удалось переименовать чат"), 3200, "warn");
+        void refreshHistory().catch(() => {});
+      });
+    },
+    [refreshHistory, showToast],
+  );
+
+  const togglePin = useCallback(
+    (chatId: string) => {
+      const current = historyRef.current.find((item) => item.id === chatId);
+      void chatApi
+        .update(chatId, { pinned: !current?.pinned })
+        .then(() => refreshHistory())
+        .catch((err) => {
+          showToast(getErrorMessage(err, "Не удалось изменить закрепление"), 3200, "warn");
+          void refreshHistory().catch(() => {});
+        });
+    },
+    [refreshHistory, showToast],
+  );
+
+  const moveToFolder = useCallback(
+    (chatId: string, folderId: string | null) => {
+      setHistory((prev) =>
+        prev.map((item) => (item.id === chatId ? { ...item, folderId } : item)),
+      );
+      void chatApi.update(chatId, { folder_id: folderId }).catch((err) => {
+        showToast(getErrorMessage(err, "Не удалось переместить чат"), 3200, "warn");
+        void refreshHistory().catch(() => {});
+      });
+    },
+    [refreshHistory, showToast],
+  );
+
+  const deleteChat = useCallback(
+    (chatId: string) => {
+      void chatApi
+        .remove(chatId)
+        .then(() => {
+          setHistory((prev) => prev.filter((item) => item.id !== chatId));
+          if (activeChatIdRef.current === chatId) {
+            startNewChat();
+          }
+        })
+        .catch((err) => {
+          showToast(getErrorMessage(err, "Не удалось удалить чат"), 3200, "warn");
+          void refreshHistory().catch(() => {});
+        });
+    },
+    [refreshHistory, showToast, startNewChat],
+  );
+
+  const clearFolderFromHistory = useCallback((folderId: string) => {
+    setHistory((prev) =>
+      prev.map((item) => (item.folderId === folderId ? { ...item, folderId: null } : item)),
+    );
+  }, []);
+
+  return {
+    history,
+    setHistory,
+    activeChatId,
+    setActiveChatId,
+    msgs,
+    setMsgs,
+    chatTitle,
+    setChatTitle,
+    refreshHistory,
+    openChat,
+    startNewChat,
+    persistChatTurn,
+    renameChat,
+    togglePin,
+    moveToFolder,
+    deleteChat,
+    clearFolderFromHistory,
+  };
+}

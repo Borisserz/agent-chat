@@ -5,40 +5,23 @@ import type {
   ChatPublic,
   ChatSearchHit,
   ChatSendRequest,
-} from "../domain/chat";
-import { apiFetch, apiJson, apiStream } from "./client";
+} from "../types/chat";
+import { apiFetch, apiJson, apiStream, apiVoid, jsonInit } from "./client";
 
 export const chatApi = {
   list: () => apiJson<ChatPublic[]>("/api/chats"),
   search: (query: string) =>
     apiJson<ChatSearchHit[]>(`/api/chats/search?q=${encodeURIComponent(query)}`),
   create: (title?: string) =>
-    apiJson<ChatPublic>("/api/chats", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(title ? { title } : {}),
-    }),
+    apiJson<ChatPublic>("/api/chats", jsonInit("POST", title ? { title } : {})),
   get: (chatId: string) => apiJson<ChatDetail>(`/api/chats/${chatId}`),
   update: (
     chatId: string,
     payload: { title?: string; pinned?: boolean; folder_id?: string | null },
-  ) =>
-    apiJson<ChatPublic>(`/api/chats/${chatId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  remove: (chatId: string) =>
-    apiJson<null>(`/api/chats/${chatId}`, {
-      method: "DELETE",
-    }),
+  ) => apiJson<ChatPublic>(`/api/chats/${chatId}`, jsonInit("PATCH", payload)),
+  remove: (chatId: string) => apiVoid(`/api/chats/${chatId}`, { method: "DELETE" }),
   send: (payload: ChatSendRequest, signal?: AbortSignal) =>
-    apiStream("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal,
-    }),
+    apiStream("/api/chat", jsonInit("POST", payload, signal)),
   stream: (chatId: string, signal?: AbortSignal) =>
     apiFetch(`/api/chats/${chatId}/stream`, { signal }),
   stop: (chatId: string) =>

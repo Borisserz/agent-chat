@@ -1,0 +1,30 @@
+/** Shared ru-RU date and number formatters. */
+
+const numberFormatter = new Intl.NumberFormat("ru-RU");
+
+export function formatNumber(value: number): string {
+  return numberFormatter.format(value);
+}
+
+export function formatDateTime(value: string | number | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatDateShort(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("ru-RU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}

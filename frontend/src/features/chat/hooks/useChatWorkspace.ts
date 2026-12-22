@@ -1,0 +1,174 @@
+/** Facade composing chat history, folders, streaming session, draft, and initial load. */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { chatApi, folderApi } from "../../../api";
+import type { HistoryItem } from "../../../types/chat";
+import type { PublicConfig } from "../../../types/system";
+import { sortFolders, toHistoryFolder, toHistoryItem } from "../lib/chatMappers";
+import { estimateChatContext } from "../lib/contextEstimate";
+import { loadOpenChat } from "../lib/openChatStorage";
+import { useChatFolders } from "./useChatFolders";
+import { useChatHistory } from "./useChatHistory";
+import { useChatSession } from "./useChatSession";
+
+type Deps = {
+  userId: string | null;
+  config: PublicConfig;
+  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+};
+
+export function useChatWorkspace({ userId, config, showToast }: Deps) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const lastUserIdRef = useRef<string | null | undefined>(undefined);
+
+  const history = useChatHistory({ userId, showToast });
+  const folders = useChatFolders({
+    showToast,
+    onFolderDeleted: history.clearFolderFromHistory,
+  });
+
+  const session = useChatSession({
+    msgs: history.msgs,
+    setMsgs: history.setMsgs,
+    activeChatId: history.activeChatId,
+    setActiveChatId: history.setActiveChatId,
+    persistChatTurn: history.persistChatTurn,
+    refreshHistory: history.refreshHistory,
+    setChat: setDraft,
+    config,
+    showToast,
+  });
+
+  const openHistoryItem = useCallback(
+    (item: HistoryItem) => {
+      void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
+        if (result?.generating) {
+          void session.attach(result.chatId);
+        }
+      });
+    },
+    [history.openChat, session.attach, session.getLiveChat],
+  );
+
+  const openHistoryItemRef = useRef(openHistoryItem);
+  openHistoryItemRef.current = openHistoryItem;
+  const resetAllRef = useRef(session.resetAll);
+  resetAllRef.current = session.resetAll;
+  const startNewChatRef = useRef(history.startNewChat);
+  startNewChatRef.current = history.startNewChat;
+
+  const { setHistory } = history;
+  const { setFolders } = folders;
+
+  useEffect(() => {
+    let cancelled = false;
+    const switchedUser = lastUserIdRef.current !== undefined && lastUserIdRef.current !== userId;
+    lastUserIdRef.current = userId;
+    if (switchedUser) {
+      resetAllRef.current();
+      startNewChatRef.current();
+      setHistory([]);
+      setFolders([]);
+      setDraft("");
+    }
+
+    void Promise.all([chatApi.list(), folderApi.list()])
+      .then(([chats, remoteFolders]) => {
+        if (cancelled) return;
+        setHistory(chats.map(toHistoryItem));
+        setFolders(sortFolders(remoteFolders.map(toHistoryFolder)));
+        const savedId = loadOpenChat(userId);
+        const item = chats.find((chat) => chat.id === savedId);
+        if (item) {
+          openHistoryItemRef.current(toHistoryItem(item));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHistory([]);
+          setFolders([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, setFolders, setHistory]);
+
+  const deleteChat = useCallback(
+    (chatId: string) => {
+      session.detach(chatId);
+      history.deleteChat(chatId);
+    },
+    [history.deleteChat, session.detach],
+  );
+
+  const composerBusy = Boolean(
+    (history.activeChatId && session.busyChatIds.includes(history.activeChatId)) ||
+      (!history.activeChatId &&
+        session.busyChatIds.length > 0 &&
+        history.msgs.some((msg) => msg.pending)),
+  );
+  const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
+  const contextEstimate = useMemo(() => estimateChatContext(history.msgs), [history.msgs]);
+  const overLimit = draft.trim().length > config.message_max_length;
+  const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;
+
+  const startNewChat = useCallback(() => {
+    history.startNewChat();
+    setDraft("");
+  }, [history.startNewChat]);
+
+  const chatHandlers = useMemo(
+    () => ({
+      onOpenHistory: openHistoryItem,
+      onTogglePin: history.togglePin,
+      onRenameChat: history.renameChat,
+      onMoveToFolder: history.moveToFolder,
+      onDeleteChat: deleteChat,
+      onStopChat: (chatId: string) => session.stop(chatId),
+    }),
+    [
+      deleteChat,
+      history.moveToFolder,
+      history.renameChat,
+      history.togglePin,
+      openHistoryItem,
+      session.stop,
+    ],
+  );
+
+  const folderHandlers = useMemo(
+    () => ({
+      onCreateFolder: folders.createFolder,
+      onRenameFolder: folders.renameFolder,
+      onDeleteFolder: folders.deleteFolder,
+    }),
+    [folders.createFolder, folders.deleteFolder, folders.renameFolder],
+  );
+
+  return {
+    sidebarCollapsed,
+    toggleSidebar: () => setSidebarCollapsed((c) => !c),
+    activeChatId: history.activeChatId,
+    history: history.history,
+    folders: folders.folders,
+    msgs: history.msgs,
+    chatTitle: history.chatTitle,
+    draft,
+    setDraft,
+    busyChatIds: session.busyChatIds,
+    composerBusy,
+    otherBusyIds,
+    contextEstimate,
+    overLimit,
+    canSend,
+    startNewChat,
+    send: () => void session.send(draft),
+    stopActive: () => session.stop(history.activeChatId),
+    stopChat: (chatId: string) => session.stop(chatId),
+    chatHandlers,
+    folderHandlers,
+  };
+}
