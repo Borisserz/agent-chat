@@ -2,43 +2,24 @@
 
 Веб-интерфейс (React 19 + TypeScript + Vite) и бэкенд-каркас на **FastAPI + PostgreSQL + SQLAlchemy 2.0 (async) + Alembic** с гибридной JWT-авторизацией (`HttpOnly` cookie + `Bearer`) и хешированием паролей через **Argon2** (`pwdlib`).
 
-Минимальное рабочее ядро для разработки бэкенда на **LangChain / LangGraph**.
+Минимальное рабочее ядро с чат-агентом на **LangChain / LangGraph** (`POST /api/chat`).
 
-## 1. Единый `.env` и запуск (PostgreSQL в Docker + FastAPI + Frontend)
+## 1. Единый `.env` и запуск в Docker
 
 Во всём проекте используется **один корневой `.env`** (шаблон [`.env.example`](.env.example)): из него читают Docker Compose, FastAPI и Vite.
 
-### Шаг A. Создать `.env` и поднять PostgreSQL
-
-Из корня репозитория:
+Перед стартом впиши `MODEL_NAME` в `.env` и подними локальную модель на порту `1234`.
 
 ```bash
 cp .env.example .env
-uv run python -c "import secrets; print(secrets.token_hex(32))"
-docker compose up -d
+docker compose up -d --build
 ```
 
-### Шаг B. Запустить FastAPI бэкенд (`backend/`)
-
-```bash
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
+- Фронт: `http://localhost:5173`
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - Healthcheck: `http://127.0.0.1:8000/api/health`
 
-### Шаг C. Запустить фронтенд (`frontend/`)
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Откроется `http://localhost:5173` с экраном входа/регистрации (`VITE_ENABLE_AUTH=1` подтягивается из корневого `.env`). Первый зарегистрированный пользователь получает роль `admin`, последующие — `user`.
+Первый зарегистрированный пользователь получает роль `admin`, последующие — `user`.
 
 ## 2. Эндпоинты бэкенда
 
@@ -49,6 +30,6 @@ npm run dev
 | `POST /api/auth/signin` | Готово | Вход (`email`, `password`), проверка хеша, выдача JWT |
 | `GET /api/auth/me` | Готово | Текущий пользователь (по `Authorization: Bearer` или cookie `access_token`) |
 | `POST /api/auth/signout` | Готово | Выход (очистка cookie `access_token`) |
-| `POST /api/chat` | Ожидается | Контракт для LangChain / LangGraph: `{ message, history, chat_id }` → `{ reply }` |
+| `POST /api/chat` | Готово | LangGraph-агент: `{ message, history, chat_id }` → `{ reply }`. Нужны cookie/Bearer и `MODEL_*` в `.env` |
 
 Подробное описание фронтенда — в [`frontend/README.md`](frontend/README.md).

@@ -7,6 +7,7 @@
 | Команда | Назначение |
 |---|---|
 | `npm run dev` | Запуск Vite dev-сервера (читает настройки из корневого `../.env`) |
+| `docker compose up -d --build` | Запуск Postgres, бэкенда и фронта в Docker |
 | `npm run build` | Проверка типов `tsc -b` + production-сборка `vite build` |
 | `npm run preview` | Предпросмотр собранного `dist/` |
 

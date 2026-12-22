@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     auth_cookie_secure: bool = False
     auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    model_api_key: str = ""
+    model_name: str = ""
+    model_path: str = "http://127.0.0.1:1234/v1"
 
     @property
     def cors_origins_list(self) -> list[str]:
