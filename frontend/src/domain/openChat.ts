@@ -8,24 +8,28 @@ import {
   writeStorage,
 } from "../shared/storage";
 
-const KEY = STORAGE_KEYS.openChat;
 const FRESH = STORAGE_KEYS.chatFresh;
 
-export function rememberOpenChat(chatId: string): void {
+function openChatKey(userId?: string | null): string {
+  const id = (userId || "").trim();
+  return id ? `${STORAGE_KEYS.openChat}.${id}` : STORAGE_KEYS.openChat;
+}
+
+export function rememberOpenChat(chatId: string, userId?: string | null): void {
   const id = chatId.trim();
   if (!id) return;
-  writeStorage(KEY, id, getBrowserStorage("local"));
+  writeStorage(openChatKey(userId), id, getBrowserStorage("local"));
   removeStorage(FRESH, getBrowserStorage("session"));
 }
 
-export function clearOpenChat(): void {
-  removeStorage(KEY, getBrowserStorage("local"));
+export function clearOpenChat(userId?: string | null): void {
+  removeStorage(openChatKey(userId), getBrowserStorage("local"));
   writeStorage(FRESH, "1", getBrowserStorage("session"));
 }
 
-export function loadOpenChat(): string {
+export function loadOpenChat(userId?: string | null): string {
   if (readStorage(FRESH, getBrowserStorage("session")) === "1") {
     return "";
   }
-  return (readStorage(KEY, getBrowserStorage("local")) || "").trim();
+  return (readStorage(openChatKey(userId), getBrowserStorage("local")) || "").trim();
 }

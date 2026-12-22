@@ -8,6 +8,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from app.agent.graph import build_graph
 from app.api.routers import auth, chat, chats, folders, health
 from app.core.config import get_settings
+from app.core.csrf import OriginCSRFMiddleware
 
 
 @asynccontextmanager
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Agent Chat API", version="0.1.0", lifespan=lifespan)
 
+    app.add_middleware(OriginCSRFMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

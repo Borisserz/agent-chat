@@ -55,7 +55,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     onRenameFolder,
     onDeleteFolder,
     deleteChat,
-  } = useChatHistory({ setMsgs, setChatTitle });
+  } = useChatHistory({ setMsgs, setChatTitle, userId: currentUser?.id ?? null });
 
   const { busy, send, stop } = useChatSession({
     msgs,

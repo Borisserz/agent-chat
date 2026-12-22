@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -41,7 +42,11 @@ async def create_folder(
     existing = await find_user_folder_by_name(db, user.id, name)
     if existing is not None:
         raise HTTPException(status_code=409, detail="Папка с таким названием уже есть")
-    folder = await create_user_folder(db, user.id, name)
+    try:
+        folder = await create_user_folder(db, user.id, name)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Папка с таким названием уже есть") from exc
     return FolderPublic.model_validate(folder)
 
 
@@ -63,7 +68,11 @@ async def update_folder(
     if existing is not None:
         raise HTTPException(status_code=409, detail="Папка с таким названием уже есть")
 
-    folder = await rename_user_folder(db, folder, name)
+    try:
+        folder = await rename_user_folder(db, folder, name)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Папка с таким названием уже есть") from exc
     return FolderPublic.model_validate(folder)
 
 

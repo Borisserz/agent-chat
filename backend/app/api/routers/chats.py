@@ -1,13 +1,19 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import checkpoint_messages_to_public
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.locks import chat_advisory_lock
 from app.models.user import User
-from app.schemas.chat import ChatCreateRequest, ChatDetail, ChatPublic, ChatUpdateRequest
+from app.schemas.chat import (
+    ChatCreateRequest,
+    ChatDetail,
+    ChatPublic,
+    ChatSearchHit,
+    ChatUpdateRequest,
+)
 from app.services.chats import (
     create_user_chat,
     delete_user_chat,
@@ -15,6 +21,7 @@ from app.services.chats import (
     list_user_chats,
 )
 from app.services.folders import get_user_folder
+from app.services.messages import search_user_messages, sync_messages_with_checkpoint, messages_to_public
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
@@ -33,6 +40,26 @@ async def list_chats(
 ) -> list[ChatPublic]:
     chats = await list_user_chats(db, user.id)
     return [ChatPublic.model_validate(chat) for chat in chats]
+
+
+@router.get("/search", response_model=list[ChatSearchHit])
+async def search_chats(
+    q: str = Query(min_length=1, max_length=200),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ChatSearchHit]:
+    rows = await search_user_messages(db, user.id, q)
+    return [
+        ChatSearchHit(
+            chat_id=chat.id,
+            title=chat.title,
+            message_id=message.id,
+            role=message.role,
+            text=message.text,
+            created_at=message.created_at,
+        )
+        for chat, message in rows
+    ]
 
 
 @router.post("", response_model=ChatPublic, status_code=status.HTTP_201_CREATED)
@@ -56,11 +83,16 @@ async def get_chat(
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    snapshot = await _graph(request).aget_state({"configurable": {"thread_id": str(chat.id)}})
-    messages = checkpoint_messages_to_public(snapshot.values.get("messages") or [])
+    async with chat_advisory_lock(chat.id):
+        snapshot = await _graph(request).aget_state({"configurable": {"thread_id": str(chat.id)}})
+        stored = await sync_messages_with_checkpoint(
+            db,
+            chat.id,
+            snapshot.values.get("messages") or [],
+        )
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
-        messages=messages,
+        messages=messages_to_public(stored),
     )
 
 
@@ -102,8 +134,8 @@ async def delete_chat(
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    checkpointer = getattr(request.app.state, "checkpointer", None)
-    if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
-        await checkpointer.adelete_thread(str(chat.id))
-
-    await delete_user_chat(db, chat)
+    async with chat_advisory_lock(chat.id):
+        await delete_user_chat(db, chat)
+        checkpointer = getattr(request.app.state, "checkpointer", None)
+        if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
+            await checkpointer.adelete_thread(str(chat.id))

@@ -11,7 +11,7 @@ class ChatHistoryTurn(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=8000)
     history: list[ChatHistoryTurn] = Field(default_factory=list)
     chat_id: uuid.UUID
 
@@ -61,3 +61,12 @@ class ChatMessagePublic(BaseModel):
 
 class ChatDetail(ChatPublic):
     messages: list[ChatMessagePublic]
+
+
+class ChatSearchHit(BaseModel):
+    chat_id: uuid.UUID
+    title: str
+    message_id: uuid.UUID
+    role: str
+    text: str
+    created_at: datetime

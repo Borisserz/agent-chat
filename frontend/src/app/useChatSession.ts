@@ -93,13 +93,16 @@ export function useChatSession({
     async (rawText: string) => {
       const text = rawText.trim();
       if (!text || busy) return;
+      if (text.length > 8000) return;
 
       let chatId = activeChatId;
+      let createdNow = false;
       setBusy(true);
       try {
         if (!chatId) {
           const created = await chatApi.create();
           chatId = created.id;
+          createdNow = true;
           setActiveChatId(chatId);
         }
       } catch {
@@ -172,6 +175,10 @@ export function useChatSession({
         });
         persistChatTurn(chatId, latestMsgsRef.current);
       } catch (err) {
+        if (createdNow && !reply.trim()) {
+          void chatApi.remove(chatId).catch(() => {});
+          setActiveChatId(null);
+        }
         if (err instanceof DOMException && err.name === "AbortError") {
           patchBot({
             text: reply.trim() || "Запрос остановлен.",

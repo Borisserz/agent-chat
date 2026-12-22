@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ def normalize_email(email: str) -> str:
 async def register_user(db: AsyncSession, payload: SignupRequest) -> User:
     """Create a new user account, assigning 'admin' role to the first user."""
     email = normalize_email(payload.email)
+    await db.execute(text("SELECT pg_advisory_xact_lock(881122)"))
     existing = await db.scalar(select(User).where(User.email == email))
     if existing is not None:
         raise EmailAlreadyExistsError(email)

@@ -3,6 +3,7 @@
 import type {
   ChatDetail,
   ChatPublic,
+  ChatSearchHit,
   ChatSendRequest,
   FolderPublic,
   HealthSnapshot,
@@ -36,6 +37,8 @@ export const systemApi = {
 
 export const chatApi = {
   list: () => apiJson<ChatPublic[]>("/api/chats"),
+  search: (query: string) =>
+    apiJson<ChatSearchHit[]>(`/api/chats/search?q=${encodeURIComponent(query)}`),
   create: (title?: string) =>
     apiJson<ChatPublic>("/api/chats", {
       method: "POST",

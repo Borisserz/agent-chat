@@ -13,6 +13,18 @@ export type ChatMsg = {
 export type HealthSnapshot = {
   ok: boolean;
   db?: string;
+  graph?: string;
+  checkpointer?: string;
+  model?: string;
+};
+
+export type ChatSearchHit = {
+  chat_id: string;
+  title: string;
+  message_id: string;
+  role: string;
+  text: string;
+  created_at: string;
 };
 
 export type ChatHistoryTurn = {

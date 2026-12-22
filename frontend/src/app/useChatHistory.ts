@@ -5,7 +5,6 @@ import type { Dispatch, SetStateAction } from "react";
 import { chatApi, folderApi } from "../api/endpoints";
 import {
   deriveChatTitle,
-  loadFolders,
   type HistoryFolder,
   type HistoryItem,
 } from "../domain/chatHistory";
@@ -15,6 +14,7 @@ import { clearOpenChat, loadOpenChat, rememberOpenChat } from "../domain/openCha
 type Deps = {
   setMsgs: Dispatch<SetStateAction<ChatMsg[]>>;
   setChatTitle: Dispatch<SetStateAction<string | null>>;
+  userId?: string | null;
 };
 
 function toHistoryItem(chat: ChatPublic): HistoryItem {
@@ -39,24 +39,7 @@ function sortFolders(folders: HistoryFolder[]): HistoryFolder[] {
   return [...folders].sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
-async function importLocalFoldersIfEmpty(
-  remoteFolders: FolderPublic[],
-): Promise<FolderPublic[]> {
-  if (remoteFolders.length > 0) return remoteFolders;
-  const localFolders = loadFolders();
-  if (localFolders.length === 0) return remoteFolders;
-
-  for (const folder of localFolders) {
-    try {
-      await folderApi.create(folder.name);
-    } catch {
-      // Skip duplicates or invalid leftover local names.
-    }
-  }
-  return folderApi.list();
-}
-
-export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
+export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [folders, setFolders] = useState<HistoryFolder[]>([]);
@@ -77,33 +60,38 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
 
   const openHistoryItem = useCallback(
     async (item: HistoryItem) => {
-      const detail = await chatApi.get(item.id);
-      setActiveChatId(detail.id);
-      setChatTitle(detail.title);
-      setMsgs(
-        detail.messages.map((message) => ({
-          id: message.id,
-          role: message.role,
-          text: message.text,
-        })),
-      );
-      rememberOpenChat(detail.id);
+      try {
+        const detail = await chatApi.get(item.id);
+        setActiveChatId(detail.id);
+        setChatTitle(detail.title);
+        setMsgs(
+          detail.messages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            text: message.text,
+          })),
+        );
+        rememberOpenChat(detail.id, userId);
+      } catch {
+        setActiveChatId(null);
+        setChatTitle(null);
+        setMsgs([]);
+        clearOpenChat(userId);
+      }
     },
-    [setChatTitle, setMsgs],
+    [setChatTitle, setMsgs, userId],
   );
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([chatApi.list(), folderApi.list()])
-      .then(async ([chats, remoteFolders]) => {
-        if (cancelled) return;
-        const foldersFromApi = await importLocalFoldersIfEmpty(remoteFolders);
+      .then(([chats, remoteFolders]) => {
         if (cancelled) return;
         setHistory(chats.map((chat) => toHistoryItem(chat)));
-        setFolders(sortFolders(foldersFromApi.map(toHistoryFolder)));
+        setFolders(sortFolders(remoteFolders.map(toHistoryFolder)));
         if (restoredRef.current) return;
         restoredRef.current = true;
-        const savedId = loadOpenChat();
+        const savedId = loadOpenChat(userId);
         const item = chats.find((chat) => chat.id === savedId);
         if (item) {
           void openHistoryItem(toHistoryItem(item));
@@ -118,23 +106,23 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
     return () => {
       cancelled = true;
     };
-  }, [openHistoryItem]);
+  }, [openHistoryItem, userId]);
 
   const startNewChat = useCallback(() => {
-    clearOpenChat();
+    clearOpenChat(userId);
     setActiveChatId(null);
     setChatTitle(null);
     setMsgs([]);
-  }, [setChatTitle, setMsgs]);
+  }, [setChatTitle, setMsgs, userId]);
 
   const persistChatTurn = useCallback(
     (chatId: string, _nextMsgs: ChatMsg[], titleSource?: string) => {
-      rememberOpenChat(chatId);
+      rememberOpenChat(chatId, userId);
       const title = titleSource ? deriveChatTitle(titleSource) : undefined;
       if (title) setChatTitle((prev) => prev || title);
       void refreshHistory();
     },
-    [refreshHistory, setChatTitle],
+    [refreshHistory, setChatTitle, userId],
   );
 
   const onTogglePin = useCallback(
@@ -186,13 +174,19 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
   }, [refreshFolders]);
 
   const onDeleteFolder = useCallback((id: string) => {
-    void folderApi.remove(id).then(() => {
-      setFolders((prev) => prev.filter((folder) => folder.id !== id));
-      setHistory((prev) =>
-        prev.map((item) => (item.folderId === id ? { ...item, folderId: null } : item)),
-      );
-    });
-  }, []);
+    void folderApi
+      .remove(id)
+      .then(() => {
+        setFolders((prev) => prev.filter((folder) => folder.id !== id));
+        setHistory((prev) =>
+          prev.map((item) => (item.folderId === id ? { ...item, folderId: null } : item)),
+        );
+      })
+      .catch(() => {
+        void refreshFolders();
+        void refreshHistory();
+      });
+  }, [refreshFolders, refreshHistory]);
 
   const deleteChat = useCallback(
     (chatId: string) => {

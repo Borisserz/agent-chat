@@ -33,6 +33,7 @@ def create_access_token(
     user_id: uuid.UUID | str,
     role: str,
     *,
+    token_version: int = 0,
     settings: Settings | None = None,
     expires_delta: timedelta | None = None,
 ) -> tuple[str, int]:
@@ -44,6 +45,7 @@ def create_access_token(
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "role": role,
+        "ver": token_version,
         "iat": now,
         "exp": expire,
         "jti": str(uuid.uuid4()),

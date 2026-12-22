@@ -10,6 +10,9 @@ from app.core.config import get_settings
 from app.core.database import Base
 import app.models.chat  # noqa: F401 - register models on Base.metadata
 import app.models.folder  # noqa: F401 - register models on Base.metadata
+import app.models.message  # noqa: F401 - register models on Base.metadata
+import app.models.rate_limit_hit  # noqa: F401 - register models on Base.metadata
+import app.models.revoked_token  # noqa: F401 - register models on Base.metadata
 import app.models.user  # noqa: F401 - register models on Base.metadata
 
 config = context.config

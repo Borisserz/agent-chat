@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.user import User
 from app.services.auth import get_user_by_id
+from app.services.tokens import is_token_revoked
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -36,6 +37,10 @@ async def get_current_user(
     if not claims or not claims.get("sub"):
         raise _unauthorized()
 
+    jti = claims.get("jti")
+    if jti and await is_token_revoked(db, str(jti)):
+        raise _unauthorized()
+
     try:
         user_id = uuid.UUID(str(claims["sub"]))
     except ValueError as exc:
@@ -43,6 +48,10 @@ async def get_current_user(
 
     user = await get_user_by_id(db, user_id)
     if user is None or not user.is_active:
+        raise _unauthorized()
+
+    token_version = int(claims.get("ver") or 0)
+    if token_version != int(user.token_version or 0):
         raise _unauthorized()
 
     return user

@@ -1,7 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
@@ -43,9 +41,7 @@ class UserPublic(BaseModel):
 
 
 class AuthResponse(BaseModel):
-    """Hybrid auth response containing bearer token, expiry timestamp, and user profile."""
+    """Auth response with session expiry and the public user profile."""
 
-    access_token: str
-    token_type: Literal["bearer"] = "bearer"
     expires_at: int
     user: UserPublic

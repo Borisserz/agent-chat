@@ -1,6 +1,8 @@
 /** Agent Chat left rail — New · Pinned · Folders · Recent · Settings · Account. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { chatApi } from "../../api/endpoints";
+import type { ChatSearchHit } from "../../domain/chatTypes";
 import {
   historyInFolder,
   type HistoryFolder,
@@ -395,6 +397,8 @@ export function Sidebar({
 }: Props) {
   const [creating, setCreating] = useState(false);
   const [folderName, setFolderName] = useState("");
+  const [search, setSearch] = useState("");
+  const [searchHits, setSearchHits] = useState<ChatSearchHit[]>([]);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseUnseen, setReleaseUnseen] = useState(() =>
     releaseIsUnseen(
@@ -501,6 +505,52 @@ export function Sidebar({
             <p className="liber-sidebar-history-empty">
               Пока пусто — начните первый диалог.
             </p>
+          ) : null}
+          <form
+            className="liber-hist-create"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const query = search.trim();
+              if (!query) {
+                setSearchHits([]);
+                return;
+              }
+              void chatApi.search(query).then(setSearchHits).catch(() => setSearchHits([]));
+            }}
+          >
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Поиск по чатам…"
+              aria-label="Поиск по чатам"
+              maxLength={200}
+            />
+            <button type="submit" className="liber-hist-create-go">
+              Найти
+            </button>
+          </form>
+          {searchHits.length > 0 ? (
+            <ul className="liber-hist-flat">
+              {searchHits.map((hit) => (
+                <li key={hit.message_id}>
+                  <button
+                    type="button"
+                    className="liber-sidebar-history-item"
+                    onClick={() =>
+                      onOpenHistory({
+                        id: hit.chat_id,
+                        title: hit.title,
+                        savedAt: Date.parse(hit.created_at) || Date.now(),
+                      })
+                    }
+                    title={hit.text}
+                  >
+                    <span className="liber-sidebar-history-title">{hit.title}</span>
+                    <span className="liber-sidebar-history-meta">{hit.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           ) : null}
           <div className="liber-hist-stack">
               {pinned.length > 0 ? (
