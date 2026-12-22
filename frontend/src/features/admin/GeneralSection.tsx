@@ -1,8 +1,8 @@
 /** Admin general runtime settings: registration toggle & archive retention days. */
 
 import { useEffect, useState } from "react";
-import { adminApi } from "../../api/endpoints";
-import type { AdminSettings } from "../../domain/chatTypes";
+import { adminApi } from "../../api";
+import type { AdminSettings } from "../../domain/admin";
 import { errorText } from "./adminFormat";
 
 type Props = {

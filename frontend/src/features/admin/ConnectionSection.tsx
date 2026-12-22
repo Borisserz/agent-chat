@@ -1,12 +1,12 @@
 /** Admin OpenAI-compatible provider settings, live test, and searchable model picker. */
 
 import { useEffect, useMemo, useState } from "react";
-import { adminApi } from "../../api/endpoints";
+import { adminApi } from "../../api";
 import type {
   AdminModel,
   AdminModelTest,
   AdminSettings,
-} from "../../domain/chatTypes";
+} from "../../domain/admin";
 import { IconCheck } from "../../shared/icons";
 import { errorText, formatTokens } from "./adminFormat";
 

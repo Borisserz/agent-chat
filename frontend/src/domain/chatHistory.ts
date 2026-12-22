@@ -1,6 +1,6 @@
 /** Local browser storage for chat list, folders, and chat transcripts. */
 
-import type { ChatMsg } from "./chatTypes";
+import type { ChatMsg } from "./chat";
 import {
   getBrowserStorage,
   readStorageJson,

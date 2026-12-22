@@ -496,7 +496,7 @@
 }
 
 /* Toast pill */
-.liber-toast {
+.app-toast {
   position: fixed;
   top: 1.1rem;
   left: 50%;
@@ -513,10 +513,10 @@
   color: var(--bg-app);
   background: var(--ink);
   box-shadow: var(--shadow-lift);
-  animation: liber-toast-in 0.28s ease-out;
+  animation: app-toast-in 0.28s ease-out;
 }
 
-.liber-toast.is-warn {
+.app-toast.is-warn {
   border-radius: 1rem;
   padding: 0.85rem 1.35rem;
   font-size: 0.95rem;
@@ -526,10 +526,10 @@
   background: var(--sheet);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lift);
-  animation: liber-toast-warn-in 0.34s ease-out;
+  animation: app-toast-warn-in 0.34s ease-out;
 }
 
-@keyframes liber-toast-warn-in {
+@keyframes app-toast-warn-in {
   from {
     opacity: 0;
     transform: translateX(-50%) translateY(-10px) scale(0.96);
@@ -540,7 +540,7 @@
   }
 }
 
-@keyframes liber-toast-in {
+@keyframes app-toast-in {
   from {
     opacity: 0;
     transform: translateX(-50%) translateY(-8px);

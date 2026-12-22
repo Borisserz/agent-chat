@@ -1,6 +1,6 @@
 /** Level 1 archive view: searchable full-width users table. */
 
-import type { AdminUser } from "../../domain/chatTypes";
+import type { AdminUser } from "../../domain/admin";
 import { chatCountLabel, formatDateShort, userInitials } from "./adminFormat";
 
 type Props = {

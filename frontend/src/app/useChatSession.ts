@@ -1,10 +1,11 @@
-/** Chat send/stop/reconnect controller for streaming LangGraph POST /api/chat. */
+/** Chat send/stop/reconnect controller backed by api/sse.ts and domain/streamPacer.ts. */
 
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { ApiError } from "../api/client";
-import { chatApi } from "../api/endpoints";
-import { uid, type ChatMsg, type PublicConfig } from "../domain/chatTypes";
+import { ApiError, chatApi, readChatStream } from "../api";
+import { uid, type ChatMsg } from "../domain/chat";
+import { createStreamPacer } from "../domain/streamPacer";
+import type { PublicConfig } from "../domain/system";
 
 type Deps = {
   msgs: ChatMsg[];
@@ -17,48 +18,23 @@ type Deps = {
   showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
 };
 
-type ChatStreamEvent = {
-  type?: string;
-  content?: string;
-  detail?: string;
-};
-
-const STREAM_TICK_MS = 36;
-const STREAM_BASE_CHARS = 7;
-
 function toChatMsgs(
   messages: Array<{ id: string; role: "user" | "bot"; text: string }>,
 ): ChatMsg[] {
-  return messages.map((message) => ({
-    id: message.id,
-    role: message.role,
-    text: message.text,
-  }));
+  return messages.map((m) => ({ id: m.id, role: m.role, text: m.text }));
 }
 
-export function withGeneratingState(
-  messages: ChatMsg[],
-  generating: boolean,
-): ChatMsg[] {
+export function withGeneratingState(messages: ChatMsg[], generating: boolean): ChatMsg[] {
   if (!generating) return messages;
   const last = messages[messages.length - 1];
   if (last?.role === "bot") {
-    return messages.map((message, index) =>
-      index === messages.length - 1
-        ? { ...message, pending: !message.text.trim(), streaming: true }
-        : message,
+    return messages.map((m, i) =>
+      i === messages.length - 1 ? { ...m, pending: !m.text.trim(), streaming: true } : m,
     );
   }
   return [
     ...messages,
-    {
-      id: uid("b"),
-      role: "bot",
-      text: "",
-      pending: true,
-      streaming: true,
-      createdAt: Date.now(),
-    },
+    { id: uid("b"), role: "bot", text: "", pending: true, streaming: true, createdAt: Date.now() },
   ];
 }
 
@@ -72,36 +48,10 @@ function unconfiguredReply(): string {
   ].join("\n");
 }
 
-async function readChatStream(
-  response: Response,
-  onEvent: (event: ChatStreamEvent) => void,
-): Promise<void> {
-  if (!response.body) {
-    throw new Error("Пустой поток ответа от сервера.");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() ?? "";
-
-    for (const part of parts) {
-      const line = part
-        .split("\n")
-        .map((item) => item.trim())
-        .find((item) => item.startsWith("data:"));
-      if (!line) continue;
-      const raw = line.slice(5).trim();
-      if (!raw) continue;
-      onEvent(JSON.parse(raw) as ChatStreamEvent);
-    }
-  }
+function streamErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.detail;
+  if (err instanceof Error && err.message) return err.message;
+  return "Не удалось связаться с сервером.";
 }
 
 export function useChatSession({
@@ -125,9 +75,6 @@ export function useChatSession({
   const configRef = useRef(config);
   configRef.current = config;
 
-  const busy = busyChatIds.length > 0;
-  const busyChatId = busyChatIds[0] ?? null;
-
   const markBusy = useCallback((chatId: string, on: boolean) => {
     setBusyChatIds((prev) => {
       const has = prev.includes(chatId);
@@ -137,16 +84,12 @@ export function useChatSession({
     });
   }, []);
 
-  const getLiveChat = useCallback((chatId: string) => {
-    return liveMsgsRef.current[chatId] ?? null;
-  }, []);
+  const getLiveChat = useCallback((chatId: string) => liveMsgsRef.current[chatId] ?? null, []);
 
   const applyChatMsgs = useCallback(
     (chatId: string, next: ChatMsg[]) => {
       liveMsgsRef.current[chatId] = next;
-      if (activeChatIdRef.current === chatId) {
-        setMsgs(next);
-      }
+      if (activeChatIdRef.current === chatId) setMsgs(next);
     },
     [setMsgs],
   );
@@ -159,153 +102,63 @@ export function useChatSession({
       if (last?.role !== "bot") {
         applyChatMsgs(chatId, [
           ...current,
-          {
-            id: botId,
-            role: "bot",
-            text: "",
-            pending: true,
-            streaming: true,
-            createdAt: Date.now(),
-          },
+          { id: botId, role: "bot", text: "", pending: true, streaming: true, createdAt: Date.now() },
         ]);
       }
-
-      let reply = last?.role === "bot" ? last.text : "";
-      let shown = reply.length;
-      let paceTimer: number | null = null;
-      let streamDone = false;
-      let sawChunk = false;
 
       const patchBot = (patch: Partial<ChatMsg>) => {
         const snapshot = liveMsgsRef.current[chatId] ?? current;
         applyChatMsgs(
           chatId,
-          snapshot.map((message) =>
-            message.id === botId ? { ...message, ...patch } : message,
-          ),
+          snapshot.map((m) => (m.id === botId ? { ...m, ...patch } : m)),
         );
       };
 
-      const paint = (force = false) => {
-        if (!force && shown >= reply.length) return;
-        const backlog = reply.length - shown;
-        const step = force
-          ? backlog
-          : Math.max(
-              STREAM_BASE_CHARS,
-              backlog > 280 ? Math.ceil(backlog / 10) : STREAM_BASE_CHARS,
-            );
-        shown = Math.min(reply.length, shown + step);
-        patchBot({
-          text: reply.slice(0, shown),
-          pending: shown === 0,
-          streaming: !streamDone || shown < reply.length,
-        });
-      };
-
-      const startPace = () => {
-        if (paceTimer != null) return;
-        paceTimer = window.setInterval(() => {
-          paint(false);
-          if (streamDone && shown >= reply.length && paceTimer != null) {
-            window.clearInterval(paceTimer);
-            paceTimer = null;
-          }
-        }, STREAM_TICK_MS);
-      };
-
-      const stopPace = (flush: boolean) => {
-        streamDone = true;
-        if (flush) paint(true);
-        if (paceTimer != null) {
-          window.clearInterval(paceTimer);
-          paceTimer = null;
-        }
-      };
+      const pacer = createStreamPacer({
+        initialText: last?.role === "bot" ? last.text : "",
+        onTick: patchBot,
+      });
 
       try {
         await readChatStream(response, (event) => {
           if (event.type === "message" && event.content) {
-            if (!sawChunk) {
-              reply = "";
-              shown = 0;
-              sawChunk = true;
-            }
-            reply += event.content;
-            startPace();
-            if (shown === 0) paint(false);
+            pacer.push(event.content);
           } else if (event.type === "error") {
             throw new Error(event.detail || "Ошибка стрима.");
           }
         });
-        stopPace(false);
-        await new Promise<void>((resolve) => {
-          const started = Date.now();
-          const drain = () => {
-            paint(false);
-            if (shown >= reply.length || Date.now() - started > 700) {
-              paint(true);
-              resolve();
-              return;
-            }
-            window.setTimeout(drain, STREAM_TICK_MS);
-          };
-          drain();
-        });
+        await pacer.drain();
         patchBot({
-          text: reply.trim() || last?.text.trim() || "Пустой ответ от сервера.",
+          text: pacer.getReply().trim() || last?.text.trim() || "Пустой ответ от сервера.",
           pending: false,
           streaming: false,
         });
         persistChatTurn(chatId, liveMsgsRef.current[chatId] ?? latestMsgsRef.current);
       } catch (err) {
-        stopPace(true);
+        pacer.stop(true);
         const aborted = err instanceof DOMException && err.name === "AbortError";
         if (aborted) {
           try {
             const detail = await chatApi.get(chatId);
-            const next = withGeneratingState(
-              toChatMsgs(detail.messages),
-              Boolean(detail.generating),
-            );
+            const next = withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating));
             applyChatMsgs(chatId, next);
             persistChatTurn(chatId, next);
           } catch {
             persistChatTurn(chatId, liveMsgsRef.current[chatId] ?? current);
           }
         } else if (err instanceof ApiError && err.status === 404) {
-          patchBot({
-            text: unconfiguredReply(),
-            pending: false,
-            streaming: false,
-          });
-        } else if (err instanceof ApiError) {
-          patchBot({
-            text: reply,
-            pending: false,
-            streaming: false,
-            error: err.detail,
-          });
-        } else if (err instanceof Error && err.message) {
-          patchBot({
-            text: reply,
-            pending: false,
-            streaming: false,
-            error: err.message,
-          });
+          patchBot({ text: unconfiguredReply(), pending: false, streaming: false });
         } else {
           patchBot({
-            text: reply,
+            text: pacer.getReply(),
             pending: false,
             streaming: false,
-            error: "Не удалось связаться с сервером.",
+            error: streamErrorMessage(err),
           });
         }
       } finally {
-        stopPace(true);
-        if (abortRefs.current[chatId] === controller) {
-          delete abortRefs.current[chatId];
-        }
+        pacer.stop(true);
+        if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
         delete liveMsgsRef.current[chatId];
         markBusy(chatId, false);
       }
@@ -324,8 +177,8 @@ export function useChatSession({
         if (response.status === 204) {
           const detail = await chatApi.get(chatId);
           applyChatMsgs(chatId, toChatMsgs(detail.messages));
-          markBusy(chatId, false);
           delete abortRefs.current[chatId];
+          markBusy(chatId, false);
           return;
         }
         if (!response.ok) {
@@ -345,9 +198,7 @@ export function useChatSession({
             /* keep current view */
           }
         }
-        if (abortRefs.current[chatId] === controller) {
-          delete abortRefs.current[chatId];
-        }
+        if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
         markBusy(chatId, false);
       }
     },
@@ -398,21 +249,12 @@ export function useChatSession({
         }
       } catch (err) {
         sendingRef.current = false;
-        showToast(
-          err instanceof ApiError ? err.detail : "Не удалось создать чат",
-          3200,
-          "warn",
-        );
+        showToast(err instanceof ApiError ? err.detail : "Не удалось создать чат", 3200, "warn");
         return;
       }
 
       markBusy(chatId, true);
-      const userMsg: ChatMsg = {
-        id: uid("u"),
-        role: "user",
-        text,
-        createdAt: Date.now(),
-      };
+      const userMsg: ChatMsg = { id: uid("u"), role: "user", text, createdAt: Date.now() };
       const botPending: ChatMsg = {
         id: uid("b"),
         role: "bot",
@@ -435,10 +277,7 @@ export function useChatSession({
       sendingRef.current = false;
 
       try {
-        const response = await chatApi.send(
-          { message: text, chat_id: chatId },
-          controller.signal,
-        );
+        const response = await chatApi.send({ message: text, chat_id: chatId }, controller.signal);
         await followStream(chatId, response, controller);
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === "AbortError";
@@ -446,43 +285,28 @@ export function useChatSession({
           void chatApi.remove(chatId).catch(() => {});
           setActiveChatId(null);
         }
-        if (abortRefs.current[chatId] === controller) {
-          delete abortRefs.current[chatId];
-        }
+        if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
         markBusy(chatId, false);
         if (!aborted) {
-          const detail =
-            err instanceof ApiError
-              ? err.detail
-              : err instanceof Error
-                ? err.message
-                : "Не удалось отправить сообщение";
+          const detail = streamErrorMessage(err);
           showToast(detail, 3200, "warn");
           applyChatMsgs(
             chatId,
-            (liveMsgsRef.current[chatId] ?? initialNext).map((message) =>
-              message.role === "bot" && message.pending
-                ? { ...message, pending: false, streaming: false, error: detail }
-                : message,
+            (liveMsgsRef.current[chatId] ?? initialNext).map((m) =>
+              m.role === "bot" && m.pending
+                ? { ...m, pending: false, streaming: false, error: detail }
+                : m,
             ),
           );
         }
       }
     },
-    [
-      applyChatMsgs,
-      followStream,
-      markBusy,
-      persistChatTurn,
-      setActiveChatId,
-      setChat,
-      showToast,
-    ],
+    [applyChatMsgs, followStream, markBusy, persistChatTurn, setActiveChatId, setChat, showToast],
   );
 
   return {
-    busy,
-    busyChatId,
+    busy: busyChatIds.length > 0,
+    busyChatId: busyChatIds[0] ?? null,
     busyChatIds,
     send,
     stop,

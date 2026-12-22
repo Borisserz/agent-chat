@@ -1,8 +1,8 @@
 /** Agent Chat left rail — modular shell composing search, pinned, folders, recent, and footer. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { chatApi } from "../../api/endpoints";
-import type { ChatSearchHit } from "../../domain/chatTypes";
+import { chatApi } from "../../api";
+import type { ChatSearchHit } from "../../domain/chat";
 import {
   historyInFolder,
   type HistoryFolder,
@@ -17,7 +17,7 @@ import {
 import { ReleaseSheet } from "../../shared/ReleaseSheet";
 import {
   IconFolder,
-  IconLiberMark,
+  IconBrandMark,
   IconPanelLeft,
   IconPlus,
 } from "../../shared/icons";
@@ -159,7 +159,7 @@ export function Sidebar({
     >
       <div className="liber-sidebar-top">
         <div className="liber-sidebar-brand">
-          <IconLiberMark size={collapsed ? 26 : 28} />
+          <IconBrandMark size={collapsed ? 26 : 28} />
           <div
             className="liber-sidebar-brand-text liber-side-label"
             aria-hidden={collapsed}

@@ -1,6 +1,6 @@
 /** Level 2 archive view: user chats table with breadcrumb and status filter. */
 
-import type { AdminChat, AdminUser } from "../../domain/chatTypes";
+import type { AdminChat, AdminUser } from "../../domain/admin";
 import { formatWhen } from "./adminFormat";
 
 export type ArchiveChatFilter = "all" | "active" | "archived";

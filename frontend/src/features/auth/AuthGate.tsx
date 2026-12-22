@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AUTH_EXPIRED_EVENT, ApiError } from "../../api/client";
-import { authApi } from "../../api/endpoints";
+import { AUTH_EXPIRED_EVENT, ApiError, authApi } from "../../api";
 import { FEATURES } from "../../config/features";
 import { AuthPage } from "./AuthPage";
 import type { AuthUser } from "./authTypes";

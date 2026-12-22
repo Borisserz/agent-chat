@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { chatApi, folderApi } from "../api/endpoints";
+import { chatApi, folderApi } from "../api";
 import {
   deriveChatTitle,
   type HistoryFolder,
   type HistoryItem,
 } from "../domain/chatHistory";
-import type { ChatMsg, ChatPublic, FolderPublic } from "../domain/chatTypes";
+import type { ChatMsg, ChatPublic, FolderPublic } from "../domain/chat";
 import { clearOpenChat, loadOpenChat, rememberOpenChat } from "../domain/openChat";
 
 type Deps = {

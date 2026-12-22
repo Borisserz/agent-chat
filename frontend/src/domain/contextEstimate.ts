@@ -1,6 +1,6 @@
 /** Pure conversation context token estimator (40k default window). */
 
-import type { ChatMsg } from "./chatTypes";
+import type { ChatMsg } from "./chat";
 
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 40_000;
 

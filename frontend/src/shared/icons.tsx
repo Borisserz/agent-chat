@@ -173,7 +173,7 @@ export function IconEyeOff(p: IconProps) {
   );
 }
 
-export function IconLiberMark({ size = 28 }: { size?: number }) {
+export function IconBrandMark({ size = 28 }: { size?: number }) {
   return (
     <svg
       width={size}

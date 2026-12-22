@@ -1,8 +1,8 @@
 /** Live backend health probe (`GET /api/health`). */
 
 import { useCallback, useEffect, useState } from "react";
-import { systemApi } from "../api/endpoints";
-import type { HealthSnapshot } from "../domain/chatTypes";
+import { systemApi } from "../api";
+import type { HealthSnapshot } from "../domain/system";
 
 export function useHealthStatus() {
   const [health, setHealth] = useState<HealthSnapshot | null>(null);

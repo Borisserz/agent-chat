@@ -1,8 +1,8 @@
 /** Admin token usage KPIs and proportional live/archived breakdown table. */
 
 import { useEffect, useState } from "react";
-import { adminApi } from "../../api/endpoints";
-import type { AdminUsage } from "../../domain/chatTypes";
+import { adminApi } from "../../api";
+import type { AdminUsage } from "../../domain/admin";
 import { errorText, formatTokens } from "./adminFormat";
 
 type Props = {

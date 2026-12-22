@@ -1,4 +1,4 @@
-/** Document title, stick-to-bottom chat scroll, and composer autosize. */
+/** Stick-to-bottom chat scrolling with smooth non-blocking stream follow and table pinning. */
 
 import {
   useCallback,
@@ -8,6 +8,7 @@ import {
   type MutableRefObject,
   type RefObject,
 } from "react";
+import type { ChatMsg } from "../domain/chat";
 import {
   computeScrollGap,
   nextStickOnScroll,
@@ -15,15 +16,10 @@ import {
   scrollTopAfterMessageGrowth,
   stepSmoothScroll,
 } from "../domain/chatScroll";
-import type { ChatMsg } from "../domain/chatTypes";
 
 type Deps = {
-  chatTitle: string | null;
   msgs: ChatMsg[];
-  chat: string;
   messagesRef: RefObject<HTMLDivElement | null>;
-  bottomRef: RefObject<HTMLDivElement | null>;
-  chatRef: RefObject<HTMLTextAreaElement | null>;
   stickBottom: MutableRefObject<boolean>;
 };
 
@@ -34,15 +30,7 @@ function lastMessageTableHeader(el: HTMLElement): HTMLElement | null {
   return header instanceof HTMLElement ? header : null;
 }
 
-export function useChatChrome({
-  chatTitle,
-  msgs,
-  chat,
-  messagesRef,
-  bottomRef,
-  chatRef,
-  stickBottom,
-}: Deps) {
+export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const rafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
@@ -50,10 +38,6 @@ export function useChatChrome({
   const ignoreScrollUntilRef = useRef(0);
   const prevMsgCountRef = useRef(msgs.length);
   const touchStartYRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    document.title = chatTitle ? `${chatTitle} · Agent Chat` : "Agent Chat";
-  }, [chatTitle]);
 
   const stopScrollLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -64,24 +48,21 @@ export function useChatChrome({
 
   const syncScrollBottomFlag = useCallback(
     (el: HTMLDivElement) => {
-      const gap = computeScrollGap(el);
-      const show = !stickBottom.current && gap > 160 && msgs.length > 0;
+      const show = !stickBottom.current && computeScrollGap(el) > 160 && msgs.length > 0;
       setShowScrollBottom((prev) => (prev === show ? prev : show));
     },
     [msgs.length, stickBottom],
   );
 
-  const applyScrollTop = useCallback(
+  const setScrollTopProgrammatically = useCallback(
     (el: HTMLDivElement, targetTop: number) => {
-      if (Math.abs(targetTop - el.scrollTop) <= 1) return;
-      stopScrollLoop();
       programmaticScrollRef.current = true;
       ignoreScrollUntilRef.current = performance.now() + 48;
       el.scrollTop = targetTop;
       lastScrollTopRef.current = el.scrollTop;
       programmaticScrollRef.current = false;
     },
-    [stopScrollLoop],
+    [],
   );
 
   const pinToBottom = useCallback(() => {
@@ -92,37 +73,31 @@ export function useChatChrome({
     const headerTop = header
       ? header.getBoundingClientRect().top - el.getBoundingClientRect().top
       : null;
-    applyScrollTop(
-      el,
-      scrollTopAfterMessageGrowth({
-        scrollTop: el.scrollTop,
-        scrollHeight: el.scrollHeight,
-        clientHeight: el.clientHeight,
-        bottomPad: pad,
-        headerTopInView: headerTop,
-      }),
-    );
+    const targetTop = scrollTopAfterMessageGrowth({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      bottomPad: pad,
+      headerTopInView: headerTop,
+    });
+    if (Math.abs(targetTop - el.scrollTop) > 1) {
+      stopScrollLoop();
+      setScrollTopProgrammatically(el, targetTop);
+    }
     if (header && computeScrollGap(el) > 64) {
       stickBottom.current = false;
       syncScrollBottomFlag(el);
     }
-  }, [applyScrollTop, messagesRef, stickBottom, syncScrollBottomFlag]);
+  }, [messagesRef, setScrollTopProgrammatically, stickBottom, stopScrollLoop, syncScrollBottomFlag]);
 
   const startSmoothFollow = useCallback(
     (instant = false) => {
       const el = messagesRef.current;
       if (!el) return;
       const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (
-        instant ||
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-      ) {
+      if (instant || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         stopScrollLoop();
-        programmaticScrollRef.current = true;
-        ignoreScrollUntilRef.current = performance.now() + 48;
-        el.scrollTop = targetTop;
-        lastScrollTopRef.current = el.scrollTop;
-        programmaticScrollRef.current = false;
+        setScrollTopProgrammatically(el, targetTop);
         syncScrollBottomFlag(el);
         return;
       }
@@ -136,19 +111,11 @@ export function useChatChrome({
         prevTs = ts;
         const maxTop = Math.max(0, node.scrollHeight - node.clientHeight);
         if (Math.abs(maxTop - node.scrollTop) <= 1) {
-          programmaticScrollRef.current = true;
-          node.scrollTop = maxTop;
-          lastScrollTopRef.current = node.scrollTop;
-          programmaticScrollRef.current = false;
+          setScrollTopProgrammatically(node, maxTop);
           syncScrollBottomFlag(node);
           return;
         }
-        const nextTop = stepSmoothScroll(node.scrollTop, maxTop, dt);
-        programmaticScrollRef.current = true;
-        ignoreScrollUntilRef.current = performance.now() + 48;
-        node.scrollTop = nextTop;
-        lastScrollTopRef.current = node.scrollTop;
-        programmaticScrollRef.current = false;
+        setScrollTopProgrammatically(node, stepSmoothScroll(node.scrollTop, maxTop, dt));
         if (Math.abs(maxTop - node.scrollTop) > 1 && stickBottom.current) {
           rafRef.current = window.requestAnimationFrame(step);
         } else {
@@ -157,7 +124,7 @@ export function useChatChrome({
       };
       rafRef.current = window.requestAnimationFrame(step);
     },
-    [messagesRef, stickBottom, stopScrollLoop, syncScrollBottomFlag],
+    [messagesRef, setScrollTopProgrammatically, stickBottom, stopScrollLoop, syncScrollBottomFlag],
   );
 
   const scrollToBottom = useCallback(() => {
@@ -172,37 +139,25 @@ export function useChatChrome({
     lastScrollTopRef.current = el.scrollTop;
 
     const disengage = () => {
-      if (stickBottom.current) {
-        stickBottom.current = false;
-      }
+      stickBottom.current = false;
       stopScrollLoop();
       syncScrollBottomFlag(el);
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (!nextStickOnWheel(e.deltaY, stickBottom.current)) {
-        disengage();
-      }
+      if (!nextStickOnWheel(e.deltaY, stickBottom.current)) disengage();
     };
-
     const onTouchStart = (e: TouchEvent) => {
       touchStartYRef.current = e.touches[0]?.clientY ?? null;
     };
-
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
       if (y == null || touchStartYRef.current == null) return;
-      if (y - touchStartYRef.current > 4) {
-        disengage();
-      }
+      if (y - touchStartYRef.current > 4) disengage();
       touchStartYRef.current = y;
     };
-
     const onScroll = () => {
-      if (
-        programmaticScrollRef.current ||
-        performance.now() < ignoreScrollUntilRef.current
-      ) {
+      if (programmaticScrollRef.current || performance.now() < ignoreScrollUntilRef.current) {
         lastScrollTopRef.current = el.scrollTop;
         return;
       }
@@ -240,14 +195,11 @@ export function useChatChrome({
   useEffect(() => {
     const el = messagesRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      pinToBottom();
-    });
-    const watch = (node: Element) => ro.observe(node);
-    watch(el);
-    for (const child of el.children) watch(child);
+    const ro = new ResizeObserver(pinToBottom);
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
     const mo = new MutationObserver(() => {
-      for (const child of el.children) watch(child);
+      for (const child of el.children) ro.observe(child);
       pinToBottom();
     });
     mo.observe(el, { childList: true });
@@ -267,14 +219,10 @@ export function useChatChrome({
       stopScrollLoop();
       return;
     }
-    if (msgs.length > prevCount) {
-      const added = msgs.slice(prevCount);
-      if (added.some((m) => m.role === "user")) {
-        stickBottom.current = true;
-        setShowScrollBottom(false);
-      }
+    if (msgs.length > prevCount && msgs.slice(prevCount).some((m) => m.role === "user")) {
+      stickBottom.current = true;
+      setShowScrollBottom(false);
     }
-
     if (stickBottom.current && el && lastMessageTableHeader(el)) {
       pinToBottom();
     } else if (stickBottom.current) {
@@ -282,28 +230,9 @@ export function useChatChrome({
     } else if (el) {
       syncScrollBottomFlag(el);
     }
-    void bottomRef;
-  }, [
-    msgs,
-    messagesRef,
-    bottomRef,
-    stickBottom,
-    pinToBottom,
-    startSmoothFollow,
-    stopScrollLoop,
-    syncScrollBottomFlag,
-  ]);
+  }, [msgs, messagesRef, stickBottom, pinToBottom, startSmoothFollow, stopScrollLoop, syncScrollBottomFlag]);
 
   useEffect(() => () => stopScrollLoop(), [stopScrollLoop]);
-
-  useEffect(() => {
-    const el = chatRef.current;
-    if (!el) return;
-    el.style.height = "0px";
-    const next = Math.min(el.scrollHeight, 136);
-    el.style.height = next > 0 ? `${next}px` : "auto";
-    el.closest(".composer")?.classList.toggle("is-multiline", next > 32);
-  }, [chat, chatRef]);
 
   return { showScrollBottom, scrollToBottom };
 }

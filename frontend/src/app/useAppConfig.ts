@@ -1,8 +1,8 @@
 /** Public backend limits and flags loaded from GET /api/config. */
 
 import { useEffect, useState } from "react";
-import { systemApi } from "../api/endpoints";
-import type { PublicConfig } from "../domain/chatTypes";
+import { systemApi } from "../api";
+import type { PublicConfig } from "../domain/system";
 
 export const DEFAULT_APP_CONFIG: PublicConfig = {
   message_max_length: 8000,

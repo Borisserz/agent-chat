@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../api/client";
-import { authApi, systemApi } from "../../api/endpoints";
-import { IconEye, IconEyeOff, IconLiberMark } from "../../shared/icons";
+import { authApi, systemApi } from "../../api";
+import { IconEye, IconEyeOff, IconBrandMark } from "../../shared/icons";
 import type { AuthMode, AuthUser } from "./authTypes";
 import styles from "./AuthPage.module.css";
 
@@ -104,7 +104,7 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
       <section className={styles.card} aria-labelledby="auth-heading">
         <div className={styles.brand}>
           <div className={styles.logo}>
-            <IconLiberMark size={28} />
+            <IconBrandMark size={28} />
           </div>
           <h1 id="auth-heading" className={styles.title}>
             {isSignup ? "Регистрация в Agent Chat" : "Вход в Agent Chat"}

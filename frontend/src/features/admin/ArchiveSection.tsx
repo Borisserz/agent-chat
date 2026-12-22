@@ -1,8 +1,8 @@
 /** 3-level drill-down archive orchestrator delegating views to focused components. */
 
 import { useEffect, useMemo, useState } from "react";
-import { adminApi } from "../../api/endpoints";
-import type { AdminChat, AdminChatDetail, AdminUser } from "../../domain/chatTypes";
+import { adminApi } from "../../api";
+import type { AdminChat, AdminChatDetail, AdminUser } from "../../domain/admin";
 import { errorText } from "./adminFormat";
 import { ArchiveChatsTable, type ArchiveChatFilter } from "./ArchiveChatsTable";
 import { ArchiveTranscript } from "./ArchiveTranscript";

@@ -1,8 +1,8 @@
 /** Agent Chat — minimal chat-first desk shell. */
 
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useReducedMotion } from "framer-motion";
-import type { ChatMsg } from "../domain/chatTypes";
+import type { ChatMsg } from "../domain/chat";
 import { estimateChatContext } from "../domain/contextEstimate";
 import { AdminPanel } from "../features/admin/AdminPanel";
 import type { AuthUser } from "../features/auth/authTypes";
@@ -12,13 +12,14 @@ import { Sidebar } from "../features/chat/Sidebar";
 import { HelpModal } from "../shared/HelpModal";
 import { IconHelp } from "../shared/icons";
 import { SettingsModal } from "../shared/SettingsModal";
-import { LiberToastBar } from "./LiberToastBar";
+import { ToastBar } from "../shared/ToastBar";
 import { useAppConfig } from "./useAppConfig";
-import { useChatChrome } from "./useChatChrome";
+import { useAutoResize } from "./useAutoResize";
 import { useChatHistory } from "./useChatHistory";
+import { useChatScroll } from "./useChatScroll";
 import { useChatSession } from "./useChatSession";
 import { useHealthStatus } from "./useHealthStatus";
-import { useLiberToast } from "./useLiberToast";
+import { useToast } from "./useToast";
 
 type AppProps = {
   currentUser?: AuthUser | null;
@@ -43,7 +44,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     attachRef.current(chatId);
   }, []);
 
-  const { toast, toastTone, showToast } = useLiberToast();
+  const { toast, toastTone, showToast } = useToast();
   const config = useAppConfig();
   const { health, healthError, checking: healthChecking, refresh: refreshHealth } =
     useHealthStatus();
@@ -92,13 +93,14 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
   );
   const otherBusyIds = busyChatIds.filter((id) => id !== activeChatId);
 
-  const { showScrollBottom, scrollToBottom } = useChatChrome({
-    chatTitle,
+  useEffect(() => {
+    document.title = chatTitle ? `${chatTitle} · Agent Chat` : "Agent Chat";
+  }, [chatTitle]);
+
+  useAutoResize(chat, chatRef);
+  const { showScrollBottom, scrollToBottom } = useChatScroll({
     msgs,
-    chat,
     messagesRef,
-    bottomRef,
-    chatRef,
     stickBottom,
   });
 
@@ -108,7 +110,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
 
   return (
     <div className="app chat-app">
-      <LiberToastBar toast={toast} toastTone={toastTone} />
+      <ToastBar toast={toast} toastTone={toastTone} />
 
       <div className="app-shell">
         <Sidebar

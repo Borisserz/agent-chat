@@ -1,6 +1,6 @@
 /** Level 3 archive view: full-width chat transcript with Markdown and copy buttons. */
 
-import type { AdminChatDetail, AdminUser } from "../../domain/chatTypes";
+import type { AdminChatDetail, AdminUser } from "../../domain/admin";
 import { CopyButton, MarkdownRenderer } from "../markdown";
 
 type Props = {

@@ -2,8 +2,8 @@
 
 import type { RefObject } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import type { ChatMsg } from "../../domain/chatTypes";
-import { IconLiberMark } from "../../shared/icons";
+import { IconBrandMark } from "../../shared/icons";
+import type { ChatMsg } from "../../domain/chat";
 import { CopyButton, MarkdownRenderer } from "../markdown";
 import { EmptyState } from "./EmptyState";
 
@@ -82,7 +82,7 @@ export function ChatMessages({
               ) : (
                 <div className="msg-row">
                   <span className="msg-avatar">
-                    <IconLiberMark size={28} />
+                    <IconBrandMark size={28} />
                   </span>
                   <div className="msg-bot-stack">
                     {m.pending && !m.text.trim() ? (
