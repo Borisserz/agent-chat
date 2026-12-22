@@ -1,0 +1,16 @@
+[project]
+name = "agent-chat-backend"
+version = "0.1.0"
+description = "Agent Chat FastAPI backend with PostgreSQL and hybrid JWT authentication"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "pydantic[email]>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "pwdlib[argon2]>=0.2.1",
+    "pyjwt>=2.10.0",
+]
