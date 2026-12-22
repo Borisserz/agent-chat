@@ -69,3 +69,20 @@ export async function apiJson<T = unknown>(
   }
   return payload as T;
 }
+
+export async function apiStream(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const res = await apiFetch(path, init);
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    const fallback = res.statusText || `HTTP ${res.status}`;
+    const rawDetail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? (payload as { detail?: unknown }).detail
+        : null;
+    throw new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload);
+  }
+  return res;
+}

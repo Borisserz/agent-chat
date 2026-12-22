@@ -33,6 +33,11 @@ class Settings(BaseSettings):
         """Return non-empty CORS origins split by comma."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
+    @property
+    def checkpoint_database_url(self) -> str:
+        """Return a psycopg DSN for the LangGraph Postgres saver."""
+        return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
 
 @lru_cache
 def get_settings() -> Settings:

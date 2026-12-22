@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import get_settings
 from app.core.database import Base
+import app.models.chat  # noqa: F401 - register models on Base.metadata
 import app.models.user  # noqa: F401 - register models on Base.metadata
 
 config = context.config

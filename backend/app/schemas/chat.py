@@ -1,6 +1,8 @@
+import uuid
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatHistoryTurn(BaseModel):
@@ -11,8 +13,33 @@ class ChatHistoryTurn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     history: list[ChatHistoryTurn] = Field(default_factory=list)
-    chat_id: str = "default"
+    chat_id: uuid.UUID
 
 
-class ChatResponse(BaseModel):
-    reply: str
+class ChatCreateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+
+
+class ChatUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    pinned: bool | None = None
+
+
+class ChatPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    pinned: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatMessagePublic(BaseModel):
+    id: str
+    role: Literal["user", "bot"]
+    text: str
+
+
+class ChatDetail(ChatPublic):
+    messages: list[ChatMessagePublic]

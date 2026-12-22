@@ -26,6 +26,22 @@ export type ChatSendRequest = {
   chat_id: string;
 };
 
+export type ChatPublic = {
+  id: string;
+  title: string;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ChatDetail = ChatPublic & {
+  messages: Array<{
+    id: string;
+    role: "user" | "bot";
+    text: string;
+  }>;
+};
+
 export type ChatSendResponse = {
   reply?: string;
   content?: string;

@@ -8,7 +8,7 @@
 
 Во всём проекте используется **один корневой `.env`** (шаблон [`.env.example`](.env.example)): из него читают Docker Compose, FastAPI и Vite.
 
-Перед стартом впиши `MODEL_NAME` в `.env` и подними локальную модель на порту `1234`.
+Перед стартом заполни `MODEL_NAME`, `MODEL_PATH` и `MODEL_API_KEY` в `.env`.
 
 ```bash
 cp .env.example .env
@@ -30,6 +30,11 @@ docker compose up -d --build
 | `POST /api/auth/signin` | Готово | Вход (`email`, `password`), проверка хеша, выдача JWT |
 | `GET /api/auth/me` | Готово | Текущий пользователь (по `Authorization: Bearer` или cookie `access_token`) |
 | `POST /api/auth/signout` | Готово | Выход (очистка cookie `access_token`) |
-| `POST /api/chat` | Готово | LangGraph-агент: `{ message, history, chat_id }` → `{ reply }`. Нужны cookie/Bearer и `MODEL_*` в `.env` |
+| `GET /api/chats` | Готово | Список чатов текущего пользователя |
+| `POST /api/chats` | Готово | Создать чат: бэкенд выдаёт `chat_id` и пишет `user_id` в Postgres |
+| `GET /api/chats/{chat_id}` | Готово | Чат и сообщения из Postgres saver, только если чат принадлежит пользователю |
+| `PATCH /api/chats/{chat_id}` | Готово | Обновить title/pin своего чата |
+| `DELETE /api/chats/{chat_id}` | Готово | Удалить свой чат |
+| `POST /api/chat` | Готово | SSE-стрим в существующий чат пользователя. Память диалога — Postgres saver |
 
 Подробное описание фронтенда — в [`frontend/README.md`](frontend/README.md).

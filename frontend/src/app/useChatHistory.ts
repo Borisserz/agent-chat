@@ -1,24 +1,18 @@
-/** Sidebar chat history & folders backed by localStorage. */
+/** Sidebar chat history loaded from backend chats owned by the current user. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { chatApi } from "../api/endpoints";
 import {
   createFolder,
   deleteFolder,
   deriveChatTitle,
-  loadChatMessages,
   loadFolders,
-  loadHistory,
-  moveHistoryToFolder,
-  removeHistory,
   renameFolder,
-  saveChatMessages,
-  togglePinHistory,
-  upsertHistoryItem,
   type HistoryFolder,
   type HistoryItem,
 } from "../domain/chatHistory";
-import type { ChatMsg } from "../domain/chatTypes";
+import type { ChatMsg, ChatPublic } from "../domain/chatTypes";
 import { clearOpenChat, loadOpenChat, rememberOpenChat } from "../domain/openChat";
 
 type Deps = {
@@ -26,34 +20,68 @@ type Deps = {
   setChatTitle: Dispatch<SetStateAction<string | null>>;
 };
 
+function toHistoryItem(chat: ChatPublic, folderId?: string | null): HistoryItem {
+  return {
+    id: chat.id,
+    title: chat.title,
+    savedAt: Date.parse(chat.updated_at) || Date.now(),
+    pinned: chat.pinned,
+    folderId: folderId ?? null,
+  };
+}
+
 export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
+  const [history, setHistory] = useState<HistoryItem[]>([]);
   const [folders, setFolders] = useState<HistoryFolder[]>(() => loadFolders());
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const folderByChatRef = useRef<Record<string, string | null>>({});
   const restoredRef = useRef(false);
 
+  const refreshHistory = useCallback(async () => {
+    const chats = await chatApi.list();
+    setHistory(
+      chats.map((chat) => toHistoryItem(chat, folderByChatRef.current[chat.id])),
+    );
+    return chats;
+  }, []);
+
   const openHistoryItem = useCallback(
-    (item: HistoryItem) => {
-      const loaded = loadChatMessages(item.id);
-      setActiveChatId(item.id);
-      setChatTitle(item.title);
-      setMsgs(loaded);
-      rememberOpenChat(item.id);
+    async (item: HistoryItem) => {
+      const detail = await chatApi.get(item.id);
+      setActiveChatId(detail.id);
+      setChatTitle(detail.title);
+      setMsgs(
+        detail.messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          text: message.text,
+        })),
+      );
+      rememberOpenChat(detail.id);
     },
     [setChatTitle, setMsgs],
   );
 
   useEffect(() => {
-    if (restoredRef.current) return;
-    restoredRef.current = true;
-    const savedId = loadOpenChat();
-    if (!savedId) return;
-    const item = history.find((row) => row.id === savedId);
-    if (item) {
-      openHistoryItem(item);
-    }
-  }, [history, openHistoryItem]);
+    let cancelled = false;
+    void refreshHistory()
+      .then((chats) => {
+        if (cancelled || restoredRef.current) return;
+        restoredRef.current = true;
+        const savedId = loadOpenChat();
+        const item = chats.find((chat) => chat.id === savedId);
+        if (item) {
+          void openHistoryItem(toHistoryItem(item));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [openHistoryItem, refreshHistory]);
 
   const startNewChat = useCallback(() => {
     clearOpenChat();
@@ -63,32 +91,31 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
   }, [setChatTitle, setMsgs]);
 
   const persistChatTurn = useCallback(
-    (chatId: string, nextMsgs: ChatMsg[], titleSource?: string) => {
-      saveChatMessages(chatId, nextMsgs);
+    (chatId: string, _nextMsgs: ChatMsg[], titleSource?: string) => {
       rememberOpenChat(chatId);
       const title = titleSource ? deriveChatTitle(titleSource) : undefined;
       if (title) setChatTitle((prev) => prev || title);
-      setHistory(
-        upsertHistoryItem({
-          id: chatId,
-          title,
-          savedAt: Date.now(),
-        }),
-      );
+      void refreshHistory();
     },
-    [setChatTitle],
+    [refreshHistory, setChatTitle],
   );
 
-  const onTogglePin = useCallback((chatId: string) => {
-    setHistory(togglePinHistory(chatId));
+  const onTogglePin = useCallback(
+    (chatId: string) => {
+      const current = history.find((item) => item.id === chatId);
+      void chatApi
+        .update(chatId, { pinned: !current?.pinned })
+        .then(() => refreshHistory());
+    },
+    [history, refreshHistory],
+  );
+
+  const onMoveToFolder = useCallback((chatId: string, folderId: string | null) => {
+    folderByChatRef.current[chatId] = folderId;
+    setHistory((prev) =>
+      prev.map((item) => (item.id === chatId ? { ...item, folderId } : item)),
+    );
   }, []);
-
-  const onMoveToFolder = useCallback(
-    (chatId: string, folderId: string | null) => {
-      setHistory(moveHistoryToFolder(chatId, folderId));
-    },
-    [],
-  );
 
   const onCreateFolder = useCallback((name: string) => {
     setFolders(createFolder(name));
@@ -101,15 +128,19 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
   const onDeleteFolder = useCallback((id: string) => {
     const next = deleteFolder(id);
     setFolders(next.folders);
-    setHistory(next.history);
+    setHistory((prev) =>
+      prev.map((item) => (item.folderId === id ? { ...item, folderId: null } : item)),
+    );
   }, []);
 
   const deleteChat = useCallback(
     (chatId: string) => {
-      setHistory(removeHistory(chatId));
-      if (activeChatId === chatId) {
-        startNewChat();
-      }
+      void chatApi.remove(chatId).then(() => {
+        setHistory((prev) => prev.filter((item) => item.id !== chatId));
+        if (activeChatId === chatId) {
+          startNewChat();
+        }
+      });
     },
     [activeChatId, startNewChat],
   );
@@ -121,9 +152,12 @@ export function useChatHistory({ setMsgs, setChatTitle }: Deps) {
     folders,
     activeChatId,
     setActiveChatId,
-    openHistoryItem,
+    openHistoryItem: (item: HistoryItem) => {
+      void openHistoryItem(item);
+    },
     startNewChat,
     persistChatTurn,
+    refreshHistory,
     onTogglePin,
     onMoveToFolder,
     onCreateFolder,

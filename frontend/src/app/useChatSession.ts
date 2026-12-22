@@ -1,4 +1,4 @@
-/** Minimal chat send/stop controller ready for LangChain/LangGraph POST /api/chat. */
+/** Chat send/stop controller for streaming LangGraph POST /api/chat. */
 
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -13,6 +13,12 @@ type Deps = {
   setActiveChatId: Dispatch<SetStateAction<string | null>>;
   persistChatTurn: (chatId: string, msgs: ChatMsg[], titleSource?: string) => void;
   setChat: Dispatch<SetStateAction<string>>;
+};
+
+type ChatStreamEvent = {
+  type?: string;
+  content?: string;
+  detail?: string;
 };
 
 function buildApiHistory(msgs: ChatMsg[]): ChatHistoryTurn[] {
@@ -30,8 +36,40 @@ function unconfiguredReply(): string {
     "",
     "Фронтенд уже готов к интеграции с LangChain / LangGraph:",
     "- **Запрос:** `{ \"message\": string, \"history\": [{ \"role\": \"user\" | \"assistant\", \"content\": string }], \"chat_id\": string }`",
-    "- **Ответ:** `{ \"reply\": string }` (также принимаются поля `content` или `message`).",
+    "- **Ответ:** SSE `data: { \"type\": \"message\", \"content\": string }`",
   ].join("\n");
+}
+
+async function readChatStream(
+  response: Response,
+  onEvent: (event: ChatStreamEvent) => void,
+): Promise<void> {
+  if (!response.body) {
+    throw new Error("Пустой поток ответа от сервера.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+
+    for (const part of parts) {
+      const line = part
+        .split("\n")
+        .map((item) => item.trim())
+        .find((item) => item.startsWith("data:"));
+      if (!line) continue;
+      const raw = line.slice(5).trim();
+      if (!raw) continue;
+      onEvent(JSON.parse(raw) as ChatStreamEvent);
+    }
+  }
 }
 
 export function useChatSession({
@@ -56,8 +94,18 @@ export function useChatSession({
       const text = rawText.trim();
       if (!text || busy) return;
 
-      const chatId = activeChatId || uid("chat");
-      if (!activeChatId) setActiveChatId(chatId);
+      let chatId = activeChatId;
+      setBusy(true);
+      try {
+        if (!chatId) {
+          const created = await chatApi.create();
+          chatId = created.id;
+          setActiveChatId(chatId);
+        }
+      } catch {
+        setBusy(false);
+        return;
+      }
 
       const userMsg: ChatMsg = {
         id: uid("u"),
@@ -71,6 +119,7 @@ export function useChatSession({
         role: "bot",
         text: "",
         pending: true,
+        streaming: true,
         createdAt: Date.now(),
       };
 
@@ -78,7 +127,6 @@ export function useChatSession({
       const initialNext = [...latestMsgsRef.current, userMsg, botPending];
       setMsgs(initialNext);
       setChat("");
-      setBusy(true);
       persistChatTurn(
         chatId,
         initialNext,
@@ -88,18 +136,14 @@ export function useChatSession({
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const finalizeBot = (patch: Partial<ChatMsg>) => {
-        setMsgs((prev) => {
-          const updated = prev.map((m) =>
-            m.id === botId ? { ...m, pending: false, streaming: false, ...patch } : m,
-          );
-          persistChatTurn(chatId, updated);
-          return updated;
-        });
+      const patchBot = (patch: Partial<ChatMsg>) => {
+        setMsgs((prev) => prev.map((m) => (m.id === botId ? { ...m, ...patch } : m)));
       };
 
+      let reply = "";
+
       try {
-        const res = await chatApi.send(
+        const response = await chatApi.send(
           {
             message: text,
             history: priorHistory,
@@ -107,22 +151,48 @@ export function useChatSession({
           },
           controller.signal,
         );
-        const reply = (res.reply ?? res.content ?? res.message ?? "").trim();
-        finalizeBot({
-          text: reply || "Пустой ответ от сервера.",
+
+        await readChatStream(response, (event) => {
+          if (event.type === "message" && event.content) {
+            reply += event.content;
+            patchBot({
+              text: reply,
+              pending: false,
+              streaming: true,
+            });
+          } else if (event.type === "error") {
+            throw new Error(event.detail || "Ошибка стрима.");
+          }
         });
+
+        patchBot({
+          text: reply.trim() || "Пустой ответ от сервера.",
+          pending: false,
+          streaming: false,
+        });
+        persistChatTurn(chatId, latestMsgsRef.current);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          finalizeBot({ text: "Запрос остановлен." });
+          patchBot({
+            text: reply.trim() || "Запрос остановлен.",
+            pending: false,
+            streaming: false,
+          });
         } else if (err instanceof ApiError && err.status === 404) {
-          finalizeBot({ text: unconfiguredReply() });
+          patchBot({
+            text: unconfiguredReply(),
+            pending: false,
+            streaming: false,
+          });
         } else if (err instanceof ApiError) {
-          finalizeBot({ text: "", error: err.detail });
+          patchBot({ text: reply, pending: false, streaming: false, error: err.detail });
         } else if (err instanceof Error && err.message) {
-          finalizeBot({ text: "", error: err.message });
+          patchBot({ text: reply, pending: false, streaming: false, error: err.message });
         } else {
-          finalizeBot({
-            text: "",
+          patchBot({
+            text: reply,
+            pending: false,
+            streaming: false,
             error: "Не удалось связаться с сервером.",
           });
         }

@@ -57,7 +57,11 @@ export default defineConfig(({ mode }) => {
             proxy.on("proxyRes", (proxyRes, req) => {
               warnedProxyDown = false;
               const url = String(req.url || "");
-              if (!url.includes("/stream") && !url.includes("/events")) {
+              if (
+                !url.includes("/stream") &&
+                !url.includes("/events") &&
+                !url.includes("/chat")
+              ) {
                 return;
               }
               proxyRes.headers["cache-control"] = "no-cache, no-transform";
