@@ -14,6 +14,7 @@ from app.services.chats import (
     get_user_chat,
     list_user_chats,
 )
+from app.services.folders import get_user_folder
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
@@ -73,10 +74,18 @@ async def update_chat(
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    if payload.title is not None:
-        chat.title = payload.title.strip() or chat.title
-    if payload.pinned is not None:
-        chat.pinned = payload.pinned
+    updates = payload.model_dump(exclude_unset=True)
+    if "title" in updates and updates["title"] is not None:
+        chat.title = updates["title"].strip() or chat.title
+    if "pinned" in updates and updates["pinned"] is not None:
+        chat.pinned = updates["pinned"]
+    if "folder_id" in updates:
+        folder_id = updates["folder_id"]
+        if folder_id is not None:
+            folder = await get_user_folder(db, user.id, folder_id)
+            if folder is None:
+                raise HTTPException(status_code=404, detail="Папка не найдена")
+        chat.folder_id = folder_id
     await db.commit()
     await db.refresh(chat)
     return ChatPublic.model_validate(chat)

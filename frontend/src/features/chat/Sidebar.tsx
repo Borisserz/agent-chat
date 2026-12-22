@@ -497,12 +497,12 @@ export function Sidebar({
           role="navigation"
           aria-label="Чаты"
         >
-          {history.length === 0 && folders.length === 0 ? (
+          {history.length === 0 ? (
             <p className="liber-sidebar-history-empty">
               Пока пусто — начните первый диалог.
             </p>
-          ) : (
-            <div className="liber-hist-stack">
+          ) : null}
+          <div className="liber-hist-stack">
               {pinned.length > 0 ? (
                 <div className="liber-hist-section">
                   <SectionLabel>Закреплённые</SectionLabel>
@@ -626,7 +626,6 @@ export function Sidebar({
                 </div>
               ) : null}
             </div>
-          )}
         </div>
       ) : null}
 

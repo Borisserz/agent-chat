@@ -23,6 +23,7 @@ class ChatCreateRequest(BaseModel):
 class ChatUpdateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     pinned: bool | None = None
+    folder_id: uuid.UUID | None = None
 
 
 class ChatPublic(BaseModel):
@@ -31,8 +32,25 @@ class ChatPublic(BaseModel):
     id: uuid.UUID
     title: str
     pinned: bool
+    folder_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class FolderCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class FolderUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class FolderPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    created_at: datetime
 
 
 class ChatMessagePublic(BaseModel):

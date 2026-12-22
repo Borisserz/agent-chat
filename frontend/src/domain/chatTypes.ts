@@ -30,8 +30,15 @@ export type ChatPublic = {
   id: string;
   title: string;
   pinned: boolean;
+  folder_id: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type FolderPublic = {
+  id: string;
+  name: string;
+  created_at: string;
 };
 
 export type ChatDetail = ChatPublic & {

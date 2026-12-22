@@ -5,6 +5,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models.folder import Folder  # noqa: F401 - register folders table for FK
 
 
 class Chat(Base):
@@ -18,6 +19,12 @@ class Chat(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("folders.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     title: Mapped[str] = mapped_column(String(120), nullable=False, default="Новый чат")
     pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

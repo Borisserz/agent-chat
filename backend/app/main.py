@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.agent.graph import build_graph
-from app.api.routers import auth, chat, chats, health
+from app.api.routers import auth, chat, chats, folders, health
 from app.core.config import get_settings
 
 
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(chats.router)
+    app.include_router(folders.router)
     app.include_router(chat.router)
     return app
 
