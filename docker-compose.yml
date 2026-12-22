@@ -29,7 +29,6 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_chat}:${POSTGRES_PASSWORD:-agent_chat}@postgres:5432/${POSTGRES_DB:-agent_chat}
-      MODEL_PATH: http://host.docker.internal:1234/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
