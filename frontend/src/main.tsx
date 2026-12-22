@@ -7,10 +7,13 @@ import { ErrorBoundary } from "./shared/ErrorBoundary";
 import { applyTheme, watchSystemTheme } from "./shared/theme";
 import "./styles/tokens.css";
 import "./styles/shell.css";
+import "./styles/sidebar.css";
 import "./styles/chat.css";
+import "./styles/code.css";
 import "./styles/composer.css";
 import "./styles/modals.css";
 import "./styles/admin.css";
+import "./styles/admin-sections.css";
 
 applyTheme();
 watchSystemTheme();

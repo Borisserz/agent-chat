@@ -1,7 +1,9 @@
-/** Minimal chat composer: single-row textarea + inline send/stop button. */
+/** Minimal chat composer: textarea + 40k context ring + organic generation aura button. */
 
 import type { RefObject } from "react";
+import type { ContextEstimate } from "../../domain/contextEstimate";
 import { IconSend, IconStop } from "../../shared/icons";
+import { ContextRing } from "./ContextRing";
 
 type Props = {
   busy: boolean;
@@ -11,6 +13,7 @@ type Props = {
   showEmptyStage: boolean;
   maxLength: number;
   overLimit: boolean;
+  contextEstimate: ContextEstimate;
   onChatChange: (value: string) => void;
   onSend: () => void;
   onStop?: () => void;
@@ -24,6 +27,7 @@ export function ChatComposer({
   showEmptyStage,
   maxLength,
   overLimit,
+  contextEstimate,
   onChatChange,
   onSend,
   onStop,
@@ -49,38 +53,45 @@ export function ChatComposer({
             className="composer-input"
             rows={1}
             placeholder="Напишите сообщение…"
+            aria-label="Сообщение"
             value={chat}
             disabled={busy}
             onChange={(e) => onChatChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                onSend();
+                if (canSend) onSend();
               }
             }}
           />
-          {busy && onStop ? (
-            <button
-              className="send is-stop"
-              type="button"
-              onClick={onStop}
-              aria-label="Остановить"
-              title="Остановить"
-            >
-              <IconStop size={20} />
-            </button>
-          ) : (
-            <button
-              className="send"
-              type="button"
-              disabled={!canSend}
-              onClick={onSend}
-              aria-label="Отправить"
-              title="Отправить"
-            >
-              <IconSend size={16} />
-            </button>
-          )}
+          <div className="composer-actions">
+            <ContextRing estimate={contextEstimate} />
+            <div className={`composer-send-wrap${busy ? " is-generating" : ""}`}>
+              {busy ? <span className="composer-aura" aria-hidden="true" /> : null}
+              {busy && onStop ? (
+                <button
+                  className="send is-stop"
+                  type="button"
+                  onClick={onStop}
+                  aria-label="Остановить генерацию"
+                  title="Остановить"
+                >
+                  <IconStop size={14} />
+                </button>
+              ) : (
+                <button
+                  className="send"
+                  type="button"
+                  disabled={!canSend}
+                  onClick={onSend}
+                  aria-label="Отправить"
+                  title="Отправить"
+                >
+                  <IconSend size={16} />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

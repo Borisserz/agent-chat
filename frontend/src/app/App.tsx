@@ -1,8 +1,9 @@
 /** Agent Chat — minimal chat-first desk shell. */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useReducedMotion } from "framer-motion";
 import type { ChatMsg } from "../domain/chatTypes";
+import { estimateChatContext } from "../domain/contextEstimate";
 import { AdminPanel } from "../features/admin/AdminPanel";
 import type { AuthUser } from "../features/auth/authTypes";
 import { ChatComposer } from "../features/chat/ChatComposer";
@@ -101,6 +102,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     stickBottom,
   });
 
+  const contextEstimate = useMemo(() => estimateChatContext(msgs), [msgs]);
   const overLimit = chat.trim().length > config.message_max_length;
   const canSend = !composerBusy && chat.trim().length > 0 && !overLimit;
 
@@ -143,7 +145,10 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
         />
 
         <div className="shell-column">
-          <main className="main chat-main">
+          <main
+            className="main chat-main"
+            style={{ "--chat-fill": String(contextEstimate.ratio) } as CSSProperties}
+          >
             <div className="desk-split">
               <div
                 className={`desk chat-desk${msgs.length === 0 ? " is-empty-home" : ""}`}
@@ -201,6 +206,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                   chatRef={chatRef}
                   maxLength={config.message_max_length}
                   overLimit={overLimit}
+                  contextEstimate={contextEstimate}
                   showEmptyStage={msgs.length === 0 && !composerBusy}
                   onChatChange={setChat}
                   onSend={() => void send(chat)}

@@ -1,11 +1,11 @@
-/** Minimal chat transcript: user bubbles + bot Markdown replies + copy. */
+/** Minimal chat transcript: user bubbles + bot Markdown replies + copy everywhere. */
 
 import type { RefObject } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { ChatMsg } from "../../domain/chatTypes";
-import { IconCopy, IconLiberMark } from "../../shared/icons";
+import { IconLiberMark } from "../../shared/icons";
+import { CopyButton, MarkdownRenderer } from "../markdown";
 import { EmptyState } from "./EmptyState";
-import { MsgMarkdown, unwrapAnswerTicks } from "./lightMd";
 
 type Props = {
   msgs: ChatMsg[];
@@ -40,35 +40,45 @@ export function ChatMessages({
         {msgs.length === 0 ? <EmptyState /> : null}
 
         {msgs.map((m, mi) => {
-          const userCollapseIntent = m.role === "user" && m.text.length > 140;
+          const userCollapseIntent = m.role === "user" && m.text.length > 180;
 
           return (
             <motion.div
               key={m.id}
               className={`msg ${m.role}`}
-              initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+              initial={reduceMotion ? false : { opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{
-                duration: 0.35,
-                delay: Math.min(mi * 0.03, 0.18),
+                duration: 0.28,
+                delay: Math.min(mi * 0.025, 0.14),
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
               {m.role === "user" ? (
-                userCollapseIntent ? (
-                  <details className="msg-intent-fold">
-                    <summary className="msg-intent-summary">
-                      <span className="msg-intent-label">Запрос</span>
-                      <span className="msg-intent-preview">
-                        {m.text.slice(0, 72).trim()}
-                        {m.text.length > 72 ? "…" : ""}
-                      </span>
-                    </summary>
+                <div className="msg-user-stack">
+                  {userCollapseIntent ? (
+                    <details className="msg-intent-fold">
+                      <summary className="msg-intent-summary">
+                        <span className="msg-intent-label">Запрос</span>
+                        <span className="msg-intent-preview">
+                          {m.text.slice(0, 88).trim()}
+                          {m.text.length > 88 ? "…" : ""}
+                        </span>
+                      </summary>
+                      <div className="msg-body msg-pre">{m.text}</div>
+                    </details>
+                  ) : (
                     <div className="msg-body msg-pre">{m.text}</div>
-                  </details>
-                ) : (
-                  <div className="msg-body msg-pre">{m.text}</div>
-                )
+                  )}
+                  <div className="msg-actions msg-actions-user">
+                    <CopyButton
+                      text={m.text}
+                      compact
+                      title="Копировать запрос"
+                      onCopied={onCopied}
+                    />
+                  </div>
+                </div>
               ) : (
                 <div className="msg-row">
                   <span className="msg-avatar">
@@ -80,7 +90,11 @@ export function ChatMessages({
                     ) : null}
 
                     {m.text.trim() ? (
-                      <MsgMarkdown text={m.text} streaming={Boolean(m.streaming)} />
+                      <MarkdownRenderer
+                        text={m.text}
+                        streaming={Boolean(m.streaming)}
+                        onCopied={onCopied}
+                      />
                     ) : null}
 
                     {m.error ? (
@@ -91,19 +105,12 @@ export function ChatMessages({
 
                     {!m.pending && !m.error && m.text.trim() ? (
                       <div className="msg-actions">
-                        <button
-                          type="button"
-                          className="msg-action"
-                          title="Копировать"
-                          aria-label="Копировать текст"
-                          onClick={() => {
-                            void navigator.clipboard
-                              ?.writeText(unwrapAnswerTicks(m.text))
-                              .then(() => onCopied?.());
-                          }}
-                        >
-                          <IconCopy size={14} />
-                        </button>
+                        <CopyButton
+                          text={m.text}
+                          label="Копировать"
+                          copiedLabel="Скопировано"
+                          onCopied={onCopied}
+                        />
                       </div>
                     ) : null}
                   </div>

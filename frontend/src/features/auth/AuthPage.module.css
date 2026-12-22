@@ -6,16 +6,18 @@
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
+  background: var(--bg-canopy), var(--bg-app);
 }
 
 .card {
   width: 100%;
-  max-width: 360px;
-  padding: 28px 24px 24px;
-  border-radius: var(--radius);
-  background: var(--sheet);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sheet);
+  max-width: 380px;
+  padding: 30px 26px 26px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lift);
+  backdrop-filter: blur(12px);
   color: var(--ink);
 }
 
@@ -120,7 +122,7 @@
 .input:focus {
   outline: none;
   background: var(--sheet);
-  border-color: var(--primary);
+  border-color: var(--border-strong);
   box-shadow: var(--focus-ring);
 }
 
@@ -181,7 +183,7 @@
   border: none;
   background: transparent;
   padding: 0 2px;
-  color: var(--primary);
+  color: var(--link);
   font-weight: 600;
   cursor: pointer;
   text-decoration: underline;
@@ -189,7 +191,7 @@
 }
 
 .switchBtn:hover {
-  color: var(--primary-hover);
+  color: var(--link-hover);
 }
 
 .loadingWrap {
