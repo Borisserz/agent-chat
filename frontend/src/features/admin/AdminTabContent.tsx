@@ -1,6 +1,7 @@
 /** Lazy-loaded entry point for admin-only Settings tabs. */
 
 import { useEffect, useState } from "react";
+import "../../styles/admin.css";
 import { IconX } from "../../shared/ui/icons";
 import { ArchiveSection } from "./ArchiveSection";
 import { ConnectionSection } from "./ConnectionSection";

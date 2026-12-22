@@ -396,6 +396,16 @@ button.send svg {
   display: block;
 }
 
+.desk.chat-desk.is-empty-home .composer-wrap {
+  flex: 0 0 auto;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-3);
+}
+
+.desk.chat-desk.is-empty-home .composer-wrap::before {
+  display: none;
+}
+
 @media (max-width: 767px) {
   .composer-wrap {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));

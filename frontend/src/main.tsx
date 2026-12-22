@@ -7,14 +7,14 @@ import { AppConfigProvider, ToastProvider } from "./shared/providers";
 import { ConfirmProvider } from "./shared/ui/ConfirmModal";
 import { ErrorBoundary } from "./shared/ui/ErrorBoundary";
 import "./styles/tokens.css";
+import "./styles/ui.css";
 import "./styles/shell.css";
 import "./styles/sidebar.css";
 import "./styles/chat.css";
 import "./styles/code.css";
 import "./styles/composer.css";
 import "./styles/modals.css";
-import "./styles/admin.css";
-import "./styles/admin-sections.css";
+import "./styles/settings.css";
 
 applyTheme();
 watchSystemTheme();

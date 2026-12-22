@@ -135,6 +135,19 @@
   animation: empty-enter var(--dur-slow) var(--ease-out) both;
 }
 
+.empty-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+.desk.chat-desk.is-empty-home .messages {
+  flex: 0 0 auto;
+  width: 100%;
+  overflow: visible;
+  padding: 0 0 var(--space-4);
+  scrollbar-gutter: auto;
+}
+
 /* Asymmetric turn rhythm: User->Bot tight (0.9rem), Bot->User separated with hairline */
 .msg.bot + .msg.user {
   margin-top: 1.15rem;
@@ -395,6 +408,11 @@
 .msg-md .src-ul {
   margin: 0.2em 0 0.9em;
   padding-left: 1.3em;
+}
+
+.msg-md .src-ol {
+  margin: 0.25em 0 0.95em;
+  padding-left: 1.4em;
 }
 
 .msg-md .src-li {

@@ -273,14 +273,6 @@ button:disabled {
   -webkit-overflow-scrolling: touch;
 }
 
-.desk.chat-desk.is-empty-home .messages {
-  flex: 0 0 auto;
-  width: 100%;
-  overflow: visible;
-  padding: 0 0 var(--space-4);
-  scrollbar-gutter: auto;
-}
-
 .empty {
   margin: 0 auto;
   text-align: center;
@@ -293,11 +285,6 @@ button:disabled {
   position: relative;
 }
 
-.empty-hero > * {
-  position: relative;
-  z-index: 1;
-}
-
 .empty h2 {
   font-family: var(--font);
   font-size: clamp(1.55rem, 2.5vw, 2.05rem);
@@ -308,16 +295,6 @@ button:disabled {
   line-height: 1.18;
   overflow-wrap: anywhere;
   max-width: 22ch;
-}
-
-.desk.chat-desk.is-empty-home .composer-wrap {
-  flex: 0 0 auto;
-  padding-top: var(--space-1);
-  padding-bottom: var(--space-3);
-}
-
-.desk.chat-desk.is-empty-home .composer-wrap::before {
-  display: none;
 }
 
 /* Tablet & Mobile responsive shell */
