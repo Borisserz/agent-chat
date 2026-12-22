@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import Settings, get_settings
+from app.core.runtime import get_runtime
 from app.core.database import get_db
 from app.core.rate_limit import client_ip, enforce_rate_limit
 from app.core.security import create_access_token, decode_access_token
@@ -54,6 +55,11 @@ async def signup(
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
     """Register a new user and issue an authenticated session."""
+    if not get_runtime().signup_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Регистрация отключена",
+        )
     await enforce_rate_limit(
         db,
         f"auth:{client_ip(request)}",

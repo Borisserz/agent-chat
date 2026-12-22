@@ -34,7 +34,20 @@ docker compose up -d --build
 | `POST /api/chats` | Готово | Создать чат: бэкенд выдаёт `chat_id` и пишет `user_id` в Postgres |
 | `GET /api/chats/{chat_id}` | Готово | Чат и сообщения из Postgres saver, только если чат принадлежит пользователю |
 | `PATCH /api/chats/{chat_id}` | Готово | Обновить title/pin своего чата |
-| `DELETE /api/chats/{chat_id}` | Готово | Удалить свой чат |
+| `DELETE /api/chats/{chat_id}` | Готово | Скрыть свой чат: soft delete, админ ещё видит историю |
+| `GET /api/config` | Готово | Публичные лимиты и флаги из `.env` |
 | `POST /api/chat` | Готово | SSE-стрим в существующий чат пользователя. Память диалога — Postgres saver |
+| `GET /api/chats/{chat_id}/stream` | Готово | Повторное подключение к уже идущему ответу |
+| `POST /api/chats/{chat_id}/stop` | Готово | Остановить генерацию в чате |
+| `GET /api/admin/users` | Готово | Список пользователей, только `admin` |
+| `GET /api/admin/users/{user_id}/chats` | Готово | Чаты пользователя, включая архив |
+| `GET /api/admin/chats/{chat_id}` | Готово | Сообщения чата для админа, включая архив |
+| `POST /api/admin/chats/{chat_id}/restore` | Готово | Вернуть архивный чат пользователю |
+| `GET /api/admin/usage` | Готово | Расход токенов, включая архивные чаты |
+| `GET/PATCH /api/admin/settings` | Готово | Подключение модели и общие настройки |
+| `POST /api/admin/models` | Готово | Список моделей OpenAI-совместимого API |
+| `POST /api/admin/models/test` | Готово | Проверка выбранной модели |
+
+Удалённый пользователем чат хранится `DELETED_CHAT_RETENTION_DAYS` дней, затем очищается. Расход токенов архива при этом сохраняется.
 
 Подробное описание фронтенда — в [`frontend/README.md`](frontend/README.md).

@@ -23,14 +23,25 @@ export function apiUrl(path: string): string {
   return FEATURES.apiBaseUrl ? `${FEATURES.apiBaseUrl}${normalized}` : normalized;
 }
 
+export const AUTH_EXPIRED_EVENT = "agent-chat:unauthorized";
+
 export async function apiFetch(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  return fetch(apiUrl(path), {
+  const response = await fetch(apiUrl(path), {
     ...init,
     credentials: init.credentials ?? "include",
   });
+  if (
+    response.status === 401 &&
+    !path.includes("/api/auth/signin") &&
+    !path.includes("/api/auth/signup") &&
+    !path.includes("/api/auth/me")
+  ) {
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+  }
+  return response;
 }
 
 function formatErrorDetail(raw: unknown, fallback: string): string {

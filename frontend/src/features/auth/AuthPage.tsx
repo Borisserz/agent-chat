@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../api/client";
-import { authApi } from "../../api/endpoints";
+import { authApi, systemApi } from "../../api/endpoints";
 import { IconEye, IconEyeOff, IconLiberMark } from "../../shared/icons";
 import type { AuthMode, AuthUser } from "./authTypes";
 import styles from "./AuthPage.module.css";
@@ -19,8 +19,24 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signupEnabled, setSignupEnabled] = useState(true);
 
-  const isSignup = mode === "signup";
+  const isSignup = mode === "signup" && signupEnabled;
+
+  useEffect(() => {
+    let cancelled = false;
+    void systemApi
+      .config()
+      .then((config) => {
+        if (!cancelled) setSignupEnabled(config.signup_enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setSignupEnabled(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const switchMode = () => {
     setMode((prev) => (prev === "signin" ? "signup" : "signin"));
@@ -209,12 +225,14 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
           </button>
         </form>
 
-        <div className={styles.switchRow}>
-          {isSignup ? "Уже есть аккаунт? " : "Нет аккаунта? "}
-          <button type="button" className={styles.switchBtn} onClick={switchMode}>
-            {isSignup ? "Войти" : "Зарегистрироваться"}
-          </button>
-        </div>
+        {signupEnabled ? (
+          <div className={styles.switchRow}>
+            {isSignup ? "Уже есть аккаунт? " : "Нет аккаунта? "}
+            <button type="button" className={styles.switchBtn} onClick={switchMode}>
+              {isSignup ? "Войти" : "Зарегистрироваться"}
+            </button>
+          </div>
+        ) : null}
       </section>
     </main>
   );

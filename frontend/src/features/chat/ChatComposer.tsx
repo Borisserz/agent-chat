@@ -9,6 +9,8 @@ type Props = {
   chat: string;
   chatRef: RefObject<HTMLTextAreaElement | null>;
   showEmptyStage: boolean;
+  maxLength: number;
+  overLimit: boolean;
   onChatChange: (value: string) => void;
   onSend: () => void;
   onStop?: () => void;
@@ -20,15 +22,27 @@ export function ChatComposer({
   chat,
   chatRef,
   showEmptyStage,
+  maxLength,
+  overLimit,
   onChatChange,
   onSend,
   onStop,
 }: Props) {
+  const length = chat.trim().length;
+  const showCount = length > Math.floor(maxLength * 0.8) || overLimit;
+
   return (
     <div
       className={`composer-wrap is-stage-wide${showEmptyStage ? " is-empty-stage" : ""}`}
     >
       <div className="composer-stack">
+        {showCount ? (
+          <p className={`composer-limit${overLimit ? " is-over" : ""}`}>
+            {overLimit
+              ? `Сообщение длиннее ${maxLength} символов`
+              : `${length} / ${maxLength}`}
+          </p>
+        ) : null}
         <div className="composer">
           <textarea
             ref={chatRef}

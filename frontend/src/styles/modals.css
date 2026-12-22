@@ -184,6 +184,26 @@
   border-color: color-mix(in srgb, var(--primary) 35%, transparent);
 }
 
+.settings-theme-row {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.settings-theme-btn {
+  flex: 1;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: transparent;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+
+.settings-theme-btn.is-active {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
 .settings-modal-foot {
   padding: 0.7rem 1.15rem 0.95rem;
   border-top: 1px solid color-mix(in srgb, var(--rule) 85%, transparent);

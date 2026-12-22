@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   chatFolders: "agentChat.chatFolders",
   chatMessagesPrefix: "agentChat.chatMsgs.",
   releaseSeen: "agentChat.releaseSeen",
+  theme: "agentChat.theme",
 } as const;
 
 export function getBrowserStorage(

@@ -8,7 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
-from app.core.config import get_settings
+from app.core.runtime import get_runtime
 
 cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
     "cancel_generation",
@@ -21,12 +21,13 @@ class State(TypedDict):
 
 
 def build_graph(checkpointer: BaseCheckpointSaver):
-    settings = get_settings()
+    settings = get_runtime()
     model = ChatOpenAI(
         model=settings.model_name,
-        api_key=settings.model_api_key,
+        api_key=settings.model_api_key or "not-needed",
         base_url=settings.model_path,
         streaming=True,
+        stream_usage=True,
     )
 
     async def agent(state: State) -> dict:

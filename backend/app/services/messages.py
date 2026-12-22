@@ -3,15 +3,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import checkpoint_messages_to_public
+from app.core.config import get_settings
 from app.models.chat import Chat
 from app.models.message import Message
-
-SEARCH_HIT_LIMIT = 8
-SEARCH_SNIPPET_RADIUS = 56
 
 
 async def list_chat_messages(db: AsyncSession, chat_id: uuid.UUID) -> list[Message]:
@@ -116,7 +114,8 @@ def escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def make_search_snippet(text: str, query: str, radius: int = SEARCH_SNIPPET_RADIUS) -> str:
+def make_search_snippet(text: str, query: str, radius: int | None = None) -> str:
+    radius = get_settings().search_snippet_radius if radius is None else radius
     compact = " ".join(text.split())
     needle = query.strip()
     if not compact:
@@ -141,23 +140,44 @@ async def search_user_messages(
     db: AsyncSession,
     user_id: uuid.UUID,
     query: str,
-    limit: int = SEARCH_HIT_LIMIT,
-) -> list[tuple[Chat, Message]]:
-    pattern = f"%{escape_like(query.strip())}%"
+    limit: int | None = None,
+) -> list[tuple[Chat, Message | None]]:
+    settings = get_settings()
+    hit_limit = settings.search_hit_limit if limit is None else limit
+    needle = query.strip()
+    pattern = f"%{escape_like(needle)}%"
     result = await db.execute(
         select(Chat, Message)
-        .join(Message, Message.chat_id == Chat.id)
-        .where(Chat.user_id == user_id, Message.text.ilike(pattern, escape="\\"))
+        .outerjoin(Message, Message.chat_id == Chat.id)
+        .where(
+            Chat.user_id == user_id,
+            Chat.deleted_at.is_(None),
+            or_(
+                Chat.title.ilike(pattern, escape="\\"),
+                Message.text.ilike(pattern, escape="\\"),
+            ),
+        )
         .order_by(Chat.updated_at.desc(), Message.seq.desc())
     )
-    hits: list[tuple[Chat, Message]] = []
+    hits: list[tuple[Chat, Message | None]] = []
     seen: set[uuid.UUID] = set()
+    title_only: dict[uuid.UUID, Chat] = {}
     for chat, message in result.all():
         if chat.id in seen:
             continue
+        if message is not None and needle.lower() in message.text.lower():
+            seen.add(chat.id)
+            hits.append((chat, message))
+        elif chat.id not in title_only:
+            title_only[chat.id] = chat
+        if len(hits) >= hit_limit:
+            return hits
+    for chat in title_only.values():
+        if chat.id in seen:
+            continue
         seen.add(chat.id)
-        hits.append((chat, message))
-        if len(hits) >= limit:
+        hits.append((chat, None))
+        if len(hits) >= hit_limit:
             break
     return hits
 

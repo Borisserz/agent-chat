@@ -492,7 +492,7 @@ button:disabled {
 .liber-sidebar.is-collapsed .liber-sidebar-collapse {
   margin-left: 0;
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
-  background: color-mix(in srgb, #fff 55%, transparent);
+  background: color-mix(in srgb, var(--sheet) 55%, transparent);
 }
 
 .liber-sidebar-new {
@@ -665,7 +665,7 @@ button:disabled {
   padding: 0.28rem 0.35rem;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
-  background: color-mix(in srgb, #fff 70%, var(--sheet));
+  background: color-mix(in srgb, var(--sheet) 70%, var(--surface-2));
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -705,7 +705,7 @@ button:disabled {
 
 .liber-hist-rename {
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent) !important;
-  background: #fff !important;
+  background: var(--sheet) !important;
   padding: 0.28rem 0.45rem;
 }
 
@@ -973,7 +973,7 @@ button:disabled {
   padding: 0.35rem;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  background: color-mix(in srgb, #fff 96%, var(--sheet));
+  background: color-mix(in srgb, var(--sheet) 96%, var(--surface-2));
   box-shadow: 0 14px 36px color-mix(in srgb, var(--ink) 14%, transparent);
   display: flex;
   flex-direction: column;

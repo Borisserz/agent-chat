@@ -26,6 +26,7 @@ import {
   IconPin,
   IconPlus,
   IconSettings,
+  IconUsers,
 } from "../../shared/icons";
 import { getBrowserStorage } from "../../shared/storage";
 
@@ -39,13 +40,20 @@ type Props = {
   onNew: () => void;
   onOpenHistory: (item: HistoryItem) => void;
   onTogglePin: (chatId: string) => void;
+  onRenameChat: (chatId: string, title: string) => void;
   onMoveToFolder: (chatId: string, folderId: string | null) => void;
   onCreateFolder: (name: string) => void;
   onRenameFolder: (id: string, name: string) => void;
   onDeleteFolder: (id: string) => void;
   onDeleteChat: (chatId: string) => void;
+  onStopChat?: (chatId: string) => void;
   onSettings: () => void;
+  onAdmin?: () => void;
   busy?: boolean;
+  generatingChatIds?: string[];
+  searchQueryMaxLength?: number;
+  folderNameMaxLength?: number;
+  chatTitleMaxLength?: number;
   currentUser?: { name: string; email: string; role: string } | null;
   onSignOut?: () => void;
 };
@@ -94,19 +102,29 @@ function HistoryRow({
   folders,
   onOpen,
   onTogglePin,
+  onRename,
   onMoveToFolder,
   onDelete,
+  onStop,
   busy,
+  generating,
+  titleMaxLength,
 }: {
   item: HistoryItem;
   folders: HistoryFolder[];
   onOpen: () => void;
   onTogglePin: () => void;
+  onRename: (title: string) => void;
   onMoveToFolder: (folderId: string | null) => void;
   onDelete: () => void;
+  onStop?: () => void;
   busy: boolean;
+  generating: boolean;
+  titleMaxLength: number;
 }) {
   const [menu, setMenu] = useState<RowMenuState | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(item.title);
   const menuRef = useRef<HTMLDivElement>(null);
   const confirm = useConfirm();
 
@@ -171,20 +189,41 @@ function HistoryRow({
         });
       }}
     >
-      <button
-        type="button"
-        className="liber-sidebar-history-item"
-        onClick={onOpen}
-        title={item.title}
-      >
-        {item.pinned ? (
-          <IconPin size={12} className="liber-hist-pin-mark" />
-        ) : null}
-        <span className="liber-sidebar-history-title">{item.title}</span>
-        <span className="liber-sidebar-history-meta">
-          {formatMeta(item.savedAt)}
-        </span>
-      </button>
+      {renaming ? (
+        <input
+          className="liber-hist-rename"
+          value={titleDraft}
+          autoFocus
+          maxLength={titleMaxLength}
+          onChange={(e) => setTitleDraft(e.target.value)}
+          onBlur={() => {
+            onRename(titleDraft);
+            setRenaming(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              onRename(titleDraft);
+              setRenaming(false);
+            }
+            if (e.key === "Escape") setRenaming(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="liber-sidebar-history-item"
+          onClick={onOpen}
+          title={item.title}
+        >
+          {item.pinned ? (
+            <IconPin size={12} className="liber-hist-pin-mark" />
+          ) : null}
+          <span className="liber-sidebar-history-title">{item.title}</span>
+          <span className="liber-sidebar-history-meta">
+            {generating ? "Пишет ответ…" : formatMeta(item.savedAt)}
+          </span>
+        </button>
+      )}
       {menu ? (
         <div
           ref={menuRef}
@@ -203,6 +242,30 @@ function HistoryRow({
           >
             {item.pinned ? "Открепить" : "Закрепить"}
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => {
+              setTitleDraft(item.title);
+              setRenaming(true);
+              setMenu(null);
+            }}
+          >
+            Переименовать
+          </button>
+          {generating && onStop ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onStop();
+                setMenu(null);
+              }}
+            >
+              Остановить
+            </button>
+          ) : null}
           <div className="liber-hist-context-sub">
             <button
               type="button"
@@ -273,11 +336,16 @@ function FolderBlock({
   defaultOpen = false,
   onOpenHistory,
   onTogglePin,
+  onRenameChat,
   onMoveToFolder,
   onDeleteChat,
+  onStopChat,
   onRename,
   onDelete,
   busy,
+  generatingChatIds,
+  titleMaxLength,
+  nameMaxLength,
 }: {
   title: string;
   items: HistoryItem[];
@@ -285,11 +353,16 @@ function FolderBlock({
   defaultOpen?: boolean;
   onOpenHistory: (item: HistoryItem) => void;
   onTogglePin: (chatId: string) => void;
+  onRenameChat: (chatId: string, title: string) => void;
   onMoveToFolder: (chatId: string, folderId: string | null) => void;
   onDeleteChat: (chatId: string) => void;
+  onStopChat?: (chatId: string) => void;
   onRename: (name: string) => void;
   onDelete: () => void;
   busy: boolean;
+  generatingChatIds: string[];
+  titleMaxLength: number;
+  nameMaxLength: number;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [renaming, setRenaming] = useState(false);
@@ -316,7 +389,7 @@ function FolderBlock({
               className="liber-hist-rename"
               value={nameDraft}
               autoFocus
-              maxLength={40}
+              maxLength={nameMaxLength}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => setNameDraft(e.target.value)}
               onBlur={() => {
@@ -384,10 +457,14 @@ function FolderBlock({
                 item={h}
                 folders={folders}
                 busy={busy}
+                generating={generatingChatIds.includes(h.id)}
+                titleMaxLength={titleMaxLength}
                 onOpen={() => onOpenHistory(h)}
                 onTogglePin={() => onTogglePin(h.id)}
+                onRename={(title) => onRenameChat(h.id, title)}
                 onMoveToFolder={(fid) => onMoveToFolder(h.id, fid)}
                 onDelete={() => onDeleteChat(h.id)}
+                onStop={onStopChat ? () => onStopChat(h.id) : undefined}
               />
             ))
           )}
@@ -409,13 +486,20 @@ export function Sidebar({
   onNew,
   onOpenHistory,
   onTogglePin,
+  onRenameChat,
   onMoveToFolder,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
   onDeleteChat,
+  onStopChat,
   onSettings,
+  onAdmin,
   busy = false,
+  generatingChatIds = [],
+  searchQueryMaxLength = 200,
+  folderNameMaxLength = 40,
+  chatTitleMaxLength = 120,
   currentUser = null,
   onSignOut,
 }: Props) {
@@ -423,6 +507,7 @@ export function Sidebar({
   const [folderName, setFolderName] = useState("");
   const [search, setSearch] = useState("");
   const [searchHits, setSearchHits] = useState<ChatSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const searchSeq = useRef(0);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseUnseen, setReleaseUnseen] = useState(() =>
@@ -450,18 +535,26 @@ export function Sidebar({
     if (!query) {
       searchSeq.current += 1;
       setSearchHits([]);
+      setSearching(false);
       return;
     }
     const seq = searchSeq.current + 1;
     searchSeq.current = seq;
+    setSearching(true);
     const timer = window.setTimeout(() => {
       void chatApi
         .search(query)
         .then((hits) => {
-          if (searchSeq.current === seq) setSearchHits(hits);
+          if (searchSeq.current === seq) {
+            setSearchHits(hits);
+            setSearching(false);
+          }
         })
         .catch(() => {
-          if (searchSeq.current === seq) setSearchHits([]);
+          if (searchSeq.current === seq) {
+            setSearchHits([]);
+            setSearching(false);
+          }
         });
     }, 180);
     return () => window.clearTimeout(timer);
@@ -564,37 +657,43 @@ export function Sidebar({
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Поиск по чатам…"
               aria-label="Поиск по чатам"
-              maxLength={200}
+              maxLength={searchQueryMaxLength}
             />
           </form>
-          {search.trim() && searchHits.length > 0 ? (
-            <ul className="liber-hist-flat">
-              {searchHits.map((hit) => {
-                const snippet = hit.snippet || hit.text;
-                return (
-                  <li key={hit.message_id}>
-                    <button
-                      type="button"
-                      className="liber-sidebar-history-item"
-                      onClick={() =>
-                        onOpenHistory({
-                          id: hit.chat_id,
-                          title: hit.title,
-                          savedAt: Date.parse(hit.created_at) || Date.now(),
-                        })
-                      }
-                      title={snippet}
-                    >
-                      <span className="liber-sidebar-history-title">{hit.title}</span>
-                      <span className="liber-sidebar-history-meta liber-hist-search-snippet">
-                        {highlightMatch(snippet, search)}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
+          {search.trim() ? (
+            searching ? (
+              <p className="liber-sidebar-history-empty">Ищу…</p>
+            ) : searchHits.length > 0 ? (
+              <ul className="liber-hist-flat">
+                {searchHits.map((hit) => {
+                  const snippet = hit.snippet || hit.text;
+                  return (
+                    <li key={hit.message_id}>
+                      <button
+                        type="button"
+                        className="liber-sidebar-history-item"
+                        onClick={() =>
+                          onOpenHistory({
+                            id: hit.chat_id,
+                            title: hit.title,
+                            savedAt: Date.parse(hit.created_at) || Date.now(),
+                          })
+                        }
+                        title={snippet}
+                      >
+                        <span className="liber-sidebar-history-title">{hit.title}</span>
+                        <span className="liber-sidebar-history-meta liber-hist-search-snippet">
+                          {highlightMatch(snippet, search)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="liber-sidebar-history-empty">Ничего не найдено</p>
+            )
+          ) : (
           <div className="liber-hist-stack">
               {pinned.length > 0 ? (
                 <div className="liber-hist-section">
@@ -606,10 +705,14 @@ export function Sidebar({
                         item={h}
                         folders={folders}
                         busy={busy}
+                        generating={generatingChatIds.includes(h.id)}
+                        titleMaxLength={chatTitleMaxLength}
                         onOpen={() => onOpenHistory(h)}
                         onTogglePin={() => onTogglePin(h.id)}
+                        onRename={(title) => onRenameChat(h.id, title)}
                         onMoveToFolder={(fid) => onMoveToFolder(h.id, fid)}
                         onDelete={() => onDeleteChat(h.id)}
+                        onStop={onStopChat ? () => onStopChat(h.id) : undefined}
                       />
                     ))}
                   </ul>
@@ -648,7 +751,7 @@ export function Sidebar({
                       value={folderName}
                       onChange={(e) => setFolderName(e.target.value)}
                       placeholder="Название папки…"
-                      maxLength={40}
+                      maxLength={folderNameMaxLength}
                       autoFocus
                       aria-label="Название папки"
                     />
@@ -687,11 +790,16 @@ export function Sidebar({
                           folders={folders}
                           onOpenHistory={onOpenHistory}
                           onTogglePin={onTogglePin}
+                          onRenameChat={onRenameChat}
                           onMoveToFolder={onMoveToFolder}
                           onDeleteChat={onDeleteChat}
+                          onStopChat={onStopChat}
                           onRename={(name) => onRenameFolder(f.id, name)}
                           onDelete={() => onDeleteFolder(f.id)}
                           busy={busy}
+                          generatingChatIds={generatingChatIds}
+                          titleMaxLength={chatTitleMaxLength}
+                          nameMaxLength={folderNameMaxLength}
                         />
                       );
                     })}
@@ -709,16 +817,21 @@ export function Sidebar({
                         item={h}
                         folders={folders}
                         busy={busy}
+                        generating={generatingChatIds.includes(h.id)}
+                        titleMaxLength={chatTitleMaxLength}
                         onOpen={() => onOpenHistory(h)}
                         onTogglePin={() => onTogglePin(h.id)}
+                        onRename={(title) => onRenameChat(h.id, title)}
                         onMoveToFolder={(fid) => onMoveToFolder(h.id, fid)}
                         onDelete={() => onDeleteChat(h.id)}
+                        onStop={onStopChat ? () => onStopChat(h.id) : undefined}
                       />
                     ))}
                   </ul>
                 </div>
               ) : null}
             </div>
+          )}
         </div>
       ) : null}
 
@@ -733,6 +846,18 @@ export function Sidebar({
             </span>
           ) : null}
           <div className="liber-sidebar-foot-actions">
+            {currentUser?.role === "admin" && onAdmin ? (
+              <button
+                type="button"
+                className="liber-sidebar-icon-btn"
+                onClick={onAdmin}
+                data-tooltip="Админка"
+                title={collapsed ? "Админка" : undefined}
+                aria-label="Панель администратора"
+              >
+                <IconUsers size={16} />
+              </button>
+            ) : null}
             <button
               type="button"
               className="liber-sidebar-icon-btn"

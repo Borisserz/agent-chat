@@ -18,6 +18,40 @@
   box-sizing: border-box;
 }
 
+.composer-limit {
+  margin: 0;
+  padding: 0 0.35rem;
+  font-size: 0.74rem;
+  color: var(--muted-2);
+  text-align: right;
+}
+
+.composer-limit.is-over {
+  color: var(--danger, #a63d2f);
+}
+
+.generation-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 0.85rem 0.35rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--primary));
+  background: color-mix(in srgb, var(--sheet) 88%, var(--primary));
+  font-size: 0.82rem;
+}
+
+.generation-banner-stop {
+  border: none;
+  background: color-mix(in srgb, var(--danger, #a63d2f) 88%, var(--ink));
+  color: #fff;
+  border-radius: 999px;
+  padding: 0.28rem 0.7rem;
+  cursor: pointer;
+}
+
 .composer {
   position: relative;
   display: flex;

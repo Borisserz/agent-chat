@@ -1,25 +1,43 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.runtime import get_runtime
+from app.schemas.chat import PublicConfig
+from app.services.provider import probe_model
 
 router = APIRouter(prefix="/api", tags=["system"])
 
 
 @router.get("/health")
 async def health_check(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, object]:
-    """Verify API, database, graph readiness, and model configuration."""
+    """Verify API, database, graph readiness, and live model availability."""
     await db.execute(text("SELECT 1"))
-    settings = get_settings()
+    settings = get_runtime()
     graph_ready = getattr(request.app.state, "graph", None) is not None
     checkpointer_ready = getattr(request.app.state, "checkpointer", None) is not None
-    model_ready = bool(settings.model_name.strip() and settings.model_path.strip())
+    model_status = await asyncio.to_thread(probe_model, settings)
     return {
-        "ok": graph_ready and checkpointer_ready and model_ready,
+        "ok": graph_ready and checkpointer_ready and model_status == "ok",
         "db": "ok",
         "graph": "ok" if graph_ready else "missing",
         "checkpointer": "ok" if checkpointer_ready else "missing",
-        "model": "ok" if model_ready else "missing",
+        "model": model_status,
     }
+
+
+@router.get("/config", response_model=PublicConfig)
+async def public_config() -> PublicConfig:
+    """Return UI limits and flags sourced from environment settings."""
+    settings = get_runtime()
+    return PublicConfig(
+        message_max_length=settings.message_max_length,
+        search_query_max_length=settings.search_query_max_length,
+        chat_title_max_length=settings.chat_title_max_length,
+        folder_name_max_length=settings.folder_name_max_length,
+        signup_enabled=settings.signup_enabled,
+        generation_poll_interval_ms=max(100, int(settings.generation_poll_interval_seconds * 1000)),
+    )

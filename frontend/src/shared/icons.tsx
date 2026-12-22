@@ -125,6 +125,17 @@ export function IconHelp(p: IconProps) {
   );
 }
 
+export function IconUsers(p: IconProps) {
+  return (
+    <svg {...base(p)}>
+      <circle {...stroke} cx="9" cy="8" r="3" />
+      <path {...stroke} d="M3.5 18.5c.6-2.6 2.7-4 5.5-4s4.9 1.4 5.5 4" />
+      <circle {...stroke} cx="16.5" cy="8.5" r="2.4" />
+      <path {...stroke} d="M15.2 14.6c2.2.3 3.8 1.6 4.3 3.9" />
+    </svg>
+  );
+}
+
 export function IconLogOut(p: IconProps) {
   return (
     <svg {...base(p)}>

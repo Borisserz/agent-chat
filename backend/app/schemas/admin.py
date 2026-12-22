@@ -1,0 +1,89 @@
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.chat import ChatMessagePublic, ChatPublic
+
+
+class AdminUserPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    name: str
+    role: str
+    is_active: bool
+    created_at: datetime
+    chat_count: int = 0
+    deleted_chat_count: int = 0
+
+
+class AdminChatPublic(ChatPublic):
+    user_id: uuid.UUID
+    deleted_at: datetime | None = None
+
+
+class AdminChatDetail(AdminChatPublic):
+    messages: list[ChatMessagePublic]
+    generating: bool = False
+
+
+class AdminSettingsPublic(BaseModel):
+    model_path: str
+    model_name: str
+    model_api_key_masked: str
+    has_api_key: bool
+    signup_enabled: bool
+    deleted_chat_retention_days: int
+
+
+class AdminSettingsUpdate(BaseModel):
+    model_path: str | None = Field(default=None, max_length=500)
+    model_name: str | None = Field(default=None, max_length=200)
+    model_api_key: str | None = Field(default=None, max_length=500)
+    clear_api_key: bool = False
+    signup_enabled: bool | None = None
+    deleted_chat_retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class AdminModelPublic(BaseModel):
+    id: str
+    owned_by: str = ""
+
+
+class AdminModelProbeRequest(BaseModel):
+    model_path: str | None = Field(default=None, max_length=500)
+    model_name: str | None = Field(default=None, max_length=200)
+    model_api_key: str | None = Field(default=None, max_length=500)
+
+
+class AdminModelTestResult(BaseModel):
+    ok: bool
+    model: str
+    latency_ms: int
+    reply: str
+    total_tokens: int = 0
+
+
+class AdminUsageUser(BaseModel):
+    id: uuid.UUID
+    name: str
+    email: str
+    role: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    archived_tokens: int
+    live_tokens: int
+
+
+class AdminUsagePublic(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    archived_tokens: int
+    live_tokens: int
+    estimated_tokens: int
+    provider_tokens: int
+    users: list[AdminUsageUser]

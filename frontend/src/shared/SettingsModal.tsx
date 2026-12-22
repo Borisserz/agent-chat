@@ -1,8 +1,13 @@
 /** Agent Chat settings modal — current account + live backend/DB status. */
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { HealthSnapshot } from "../domain/chatTypes";
 import type { AuthUser } from "../features/auth/authTypes";
+import {
+  readThemePreference,
+  saveThemePreference,
+  type ThemePreference,
+} from "./theme";
 import { useFocusTrap } from "./useFocusTrap";
 
 type Props = {
@@ -26,6 +31,7 @@ export function SettingsModal({
 }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [theme, setTheme] = useState<ThemePreference>(readThemePreference());
   useFocusTrap(dialogRef, { active: open });
 
   useEffect(() => {
@@ -137,6 +143,32 @@ export function SettingsModal({
               </dl>
             </section>
           ) : null}
+
+          <section className="settings-block" aria-labelledby="set-theme">
+            <h3 className="settings-block-title" id="set-theme">
+              Тема
+            </h3>
+            <div className="settings-theme-row" role="radiogroup" aria-label="Тема оформления">
+              {(
+                [
+                  ["light", "Светлая"],
+                  ["dark", "Тёмная"],
+                  ["system", "Система"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === id}
+                  className={`settings-theme-btn${theme === id ? " is-active" : ""}`}
+                  onClick={() => setTheme(saveThemePreference(id))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </section>
 
           <section
             className="settings-block settings-health"

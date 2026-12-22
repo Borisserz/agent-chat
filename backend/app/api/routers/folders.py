@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.chat import FolderCreateRequest, FolderPublic, FolderUpdateRequest
@@ -39,6 +40,11 @@ async def create_folder(
     name = normalize_folder_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Название папки пустое")
+    if len(name) > get_settings().folder_name_max_length:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Название папки длиннее {get_settings().folder_name_max_length} символов",
+        )
     existing = await find_user_folder_by_name(db, user.id, name)
     if existing is not None:
         raise HTTPException(status_code=409, detail="Папка с таким названием уже есть")
@@ -64,6 +70,11 @@ async def update_folder(
     name = normalize_folder_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Название папки пустое")
+    if len(name) > get_settings().folder_name_max_length:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Название папки длиннее {get_settings().folder_name_max_length} символов",
+        )
     existing = await find_user_folder_by_name(db, user.id, name, exclude_id=folder.id)
     if existing is not None:
         raise HTTPException(status_code=409, detail="Папка с таким названием уже есть")

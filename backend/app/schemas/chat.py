@@ -5,14 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChatHistoryTurn(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str
-
-
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=8000)
-    history: list[ChatHistoryTurn] = Field(default_factory=list)
+    message: str = Field(min_length=1)
     chat_id: uuid.UUID
 
 
@@ -72,3 +66,12 @@ class ChatSearchHit(BaseModel):
     text: str
     snippet: str
     created_at: datetime
+
+
+class PublicConfig(BaseModel):
+    message_max_length: int
+    search_query_max_length: int
+    chat_title_max_length: int
+    folder_name_max_length: int
+    signup_enabled: bool
+    generation_poll_interval_ms: int

@@ -15,6 +15,7 @@ type Deps = {
   setMsgs: Dispatch<SetStateAction<ChatMsg[]>>;
   setChatTitle: Dispatch<SetStateAction<string | null>>;
   userId?: string | null;
+  onGeneratingChat?: (chatId: string) => void;
 };
 
 function toHistoryItem(chat: ChatPublic): HistoryItem {
@@ -39,12 +40,20 @@ function sortFolders(folders: HistoryFolder[]): HistoryFolder[] {
   return [...folders].sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
-export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
+export function useChatHistory({
+  setMsgs,
+  setChatTitle,
+  userId,
+  onGeneratingChat,
+}: Deps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [folders, setFolders] = useState<HistoryFolder[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const restoredRef = useRef(false);
+  const openHistoryItemRef = useRef<
+    ((item: HistoryItem, liveMsgs?: ChatMsg[] | null) => Promise<void>) | null
+  >(null);
 
   const refreshHistory = useCallback(async () => {
     const chats = await chatApi.list();
@@ -101,6 +110,7 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
               },
             ]);
           }
+          onGeneratingChat?.(detail.id);
         } else {
           setMsgs(next);
         }
@@ -112,8 +122,9 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
         clearOpenChat(userId);
       }
     },
-    [setChatTitle, setMsgs, userId],
+    [onGeneratingChat, setChatTitle, setMsgs, userId],
   );
+  openHistoryItemRef.current = openHistoryItem;
 
   useEffect(() => {
     let cancelled = false;
@@ -127,7 +138,7 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
         const savedId = loadOpenChat(userId);
         const item = chats.find((chat) => chat.id === savedId);
         if (item) {
-          void openHistoryItem(toHistoryItem(item));
+          void openHistoryItemRef.current?.(toHistoryItem(item));
         }
       })
       .catch(() => {
@@ -139,7 +150,7 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
     return () => {
       cancelled = true;
     };
-  }, [openHistoryItem, userId]);
+  }, [userId]);
 
   const startNewChat = useCallback(() => {
     clearOpenChat(userId);
@@ -156,6 +167,21 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
       void refreshHistory();
     },
     [refreshHistory, setChatTitle, userId],
+  );
+
+  const onRenameChat = useCallback(
+    (chatId: string, title: string) => {
+      const nextTitle = title.trim();
+      if (!nextTitle) return;
+      setHistory((prev) =>
+        prev.map((item) => (item.id === chatId ? { ...item, title: nextTitle } : item)),
+      );
+      if (activeChatId === chatId) setChatTitle(nextTitle);
+      void chatApi.update(chatId, { title: nextTitle }).catch(() => {
+        void refreshHistory();
+      });
+    },
+    [activeChatId, refreshHistory, setChatTitle],
   );
 
   const onTogglePin = useCallback(
@@ -223,14 +249,19 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
 
   const deleteChat = useCallback(
     (chatId: string) => {
-      void chatApi.remove(chatId).then(() => {
-        setHistory((prev) => prev.filter((item) => item.id !== chatId));
-        if (activeChatId === chatId) {
-          startNewChat();
-        }
-      });
+      void chatApi
+        .remove(chatId)
+        .then(() => {
+          setHistory((prev) => prev.filter((item) => item.id !== chatId));
+          if (activeChatId === chatId) {
+            startNewChat();
+          }
+        })
+        .catch(() => {
+          void refreshHistory();
+        });
     },
-    [activeChatId, startNewChat],
+    [activeChatId, refreshHistory, startNewChat],
   );
 
   return {
@@ -247,6 +278,7 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
     persistChatTurn,
     refreshHistory,
     onTogglePin,
+    onRenameChat,
     onMoveToFolder,
     onCreateFolder,
     onRenameFolder,

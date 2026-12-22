@@ -1,3 +1,5 @@
+import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,9 +8,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.agent.graph import build_graph
-from app.api.routers import auth, chat, chats, folders, health
+from app.api.routers import admin, auth, chat, chats, folders, health
 from app.core.config import get_settings
 from app.core.csrf import OriginCSRFMiddleware
+from app.core.database import AsyncSessionLocal
+from app.core.runtime import load_runtime_overrides
+from app.services.generation import GenerationHub
+from app.services.retention import run_retention_loop
 
 
 @asynccontextmanager
@@ -16,9 +22,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     async with AsyncPostgresSaver.from_conn_string(settings.checkpoint_database_url) as checkpointer:
         await checkpointer.setup()
+        async with AsyncSessionLocal() as db:
+            await load_runtime_overrides(db)
         app.state.checkpointer = checkpointer
         app.state.graph = build_graph(checkpointer)
-        yield
+        app.state.generations = GenerationHub()
+        purge_task: asyncio.Task[None] | None = None
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            purge_task = asyncio.create_task(
+                run_retention_loop(checkpointer),
+                name="deleted-chat-purge",
+            )
+        try:
+            yield
+        finally:
+            if purge_task is not None:
+                purge_task.cancel()
+                try:
+                    await purge_task
+                except asyncio.CancelledError:
+                    pass
 
 
 def create_app() -> FastAPI:
@@ -40,6 +63,7 @@ def create_app() -> FastAPI:
     app.include_router(chats.router)
     app.include_router(folders.router)
     app.include_router(chat.router)
+    app.include_router(admin.router)
     return app
 
 

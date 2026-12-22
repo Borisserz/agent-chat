@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ApiError } from "../../api/client";
+import { AUTH_EXPIRED_EVENT, ApiError } from "../../api/client";
 import { authApi } from "../../api/endpoints";
 import { FEATURES } from "../../config/features";
 import { AuthPage } from "./AuthPage";
@@ -49,8 +49,15 @@ export function AuthGate({ children }: AuthGateProps) {
         }
       });
 
+    const onExpired = () => {
+      setUser(null);
+      setNotice("Сессия истекла. Войдите снова.");
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
     };
   }, []);
 

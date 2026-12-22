@@ -1,0 +1,121 @@
+"""OpenAI-compatible model discovery, health, and test calls."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+from app.core.runtime import RuntimeSettings
+
+
+def _headers(settings: RuntimeSettings) -> dict[str, str]:
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if settings.model_api_key.strip():
+        headers["Authorization"] = f"Bearer {settings.model_api_key.strip()}"
+    return headers
+
+
+def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, timeout: float) -> Any:
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers=_headers(settings),
+        method="POST" if data is not None else "GET",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = response.read().decode("utf-8")
+        return json.loads(payload) if payload else {}
+
+
+def probe_model(settings: RuntimeSettings) -> str:
+    if not settings.model_name.strip() or not settings.model_path.strip():
+        return "missing"
+    url = settings.model_path.rstrip("/") + "/models"
+    try:
+        _open(url, settings, timeout=settings.model_health_timeout_seconds)
+        return "ok"
+    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+        return "error"
+
+
+def list_provider_models(settings: RuntimeSettings) -> list[dict[str, str]]:
+    if not settings.model_path.strip():
+        raise ValueError("Не задан адрес API")
+    url = settings.model_path.rstrip("/") + "/models"
+    payload = _open(url, settings, timeout=max(8.0, settings.model_health_timeout_seconds))
+    rows = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        raise ValueError("Провайдер вернул неожиданный список моделей")
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in rows:
+        if isinstance(item, str):
+            model_id = item.strip()
+            owned = ""
+        elif isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("name") or "").strip()
+            owned = str(item.get("owned_by") or item.get("ownedBy") or "").strip()
+        else:
+            continue
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        models.append({"id": model_id, "owned_by": owned})
+        if len(models) >= 500:
+            break
+    models.sort(key=lambda row: row["id"].lower())
+    return models
+
+
+def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
+    if not settings.model_name.strip() or not settings.model_path.strip():
+        raise ValueError("Нужны адрес API и имя модели")
+    url = settings.model_path.rstrip("/") + "/chat/completions"
+    body = json.dumps(
+        {
+            "model": settings.model_name.strip(),
+            "messages": [{"role": "user", "content": "Ответь одним словом: ок"}],
+            "max_tokens": 128,
+            "temperature": 0,
+        }
+    ).encode("utf-8")
+    started = time.perf_counter()
+    payload = _open(
+        url,
+        settings,
+        data=body,
+        timeout=max(20.0, settings.model_health_timeout_seconds),
+    )
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    reply = ""
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if isinstance(choices, list) and choices:
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, list):
+                reply = " ".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                ).strip()
+            else:
+                reply = str(content or "").strip()
+            if not reply:
+                reply = str(message.get("reasoning") or message.get("reasoning_content") or "").strip()
+        elif isinstance(choices[0], dict):
+            reply = str(choices[0].get("text") or "").strip()
+    usage = payload.get("usage") if isinstance(payload, dict) else None
+    total_tokens = 0
+    if isinstance(usage, dict):
+        total_tokens = int(usage.get("total_tokens") or 0)
+    return {
+        "ok": True,
+        "model": settings.model_name.strip(),
+        "latency_ms": elapsed_ms,
+        "reply": reply[:240],
+        "total_tokens": total_tokens,
+    }

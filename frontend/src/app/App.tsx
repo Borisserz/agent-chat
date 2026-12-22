@@ -1,8 +1,9 @@
 /** Agent Chat — minimal chat-first desk shell. */
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import type { ChatMsg } from "../domain/chatTypes";
+import { AdminPanel } from "../features/admin/AdminPanel";
 import type { AuthUser } from "../features/auth/authTypes";
 import { ChatComposer } from "../features/chat/ChatComposer";
 import { ChatMessages } from "../features/chat/ChatMessages";
@@ -11,6 +12,7 @@ import { HelpModal } from "../shared/HelpModal";
 import { IconHelp } from "../shared/icons";
 import { SettingsModal } from "../shared/SettingsModal";
 import { LiberToastBar } from "./LiberToastBar";
+import { useAppConfig } from "./useAppConfig";
 import { useChatChrome } from "./useChatChrome";
 import { useChatHistory } from "./useChatHistory";
 import { useChatSession } from "./useChatSession";
@@ -28,14 +30,20 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
   const [chatTitle, setChatTitle] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   const chatRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
   const reduceMotion = useReducedMotion();
+  const attachRef = useRef<(chatId: string) => void>(() => {});
+  const onGeneratingChat = useCallback((chatId: string) => {
+    attachRef.current(chatId);
+  }, []);
 
   const { toast, toastTone, showToast } = useLiberToast();
+  const config = useAppConfig();
   const { health, healthError, checking: healthChecking, refresh: refreshHealth } =
     useHealthStatus();
 
@@ -50,22 +58,38 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     startNewChat,
     persistChatTurn,
     onTogglePin,
+    onRenameChat,
     onMoveToFolder,
     onCreateFolder,
     onRenameFolder,
     onDeleteFolder,
     deleteChat,
-  } = useChatHistory({ setMsgs, setChatTitle, userId: currentUser?.id ?? null });
+  } = useChatHistory({
+    setMsgs,
+    setChatTitle,
+    userId: currentUser?.id ?? null,
+    onGeneratingChat,
+  });
 
-  const { busy, busyChatId, send, stop, getLiveChat } = useChatSession({
+  const { busyChatIds, send, stop, attach, getLiveChat } = useChatSession({
     msgs,
     setMsgs,
     activeChatId,
     setActiveChatId,
     persistChatTurn,
     setChat,
+    config,
+    showToast,
   });
-  const composerBusy = Boolean(busyChatId && busyChatId === (activeChatId ?? "pending"));
+  attachRef.current = (chatId) => {
+    void attach(chatId);
+  };
+
+  const composerBusy = Boolean(
+    (activeChatId && busyChatIds.includes(activeChatId)) ||
+      (!activeChatId && busyChatIds.length > 0 && msgs.some((msg) => msg.pending)),
+  );
+  const otherBusyIds = busyChatIds.filter((id) => id !== activeChatId);
 
   const { showScrollBottom, scrollToBottom } = useChatChrome({
     chatTitle,
@@ -77,7 +101,8 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     stickBottom,
   });
 
-  const canSend = !busy && chat.trim().length > 0;
+  const overLimit = chat.trim().length > config.message_max_length;
+  const canSend = !composerBusy && chat.trim().length > 0 && !overLimit;
 
   return (
     <div className="app chat-app">
@@ -89,6 +114,10 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
           onToggle={() => setSidebarCollapsed((c) => !c)}
           history={history}
           folders={folders}
+          generatingChatIds={busyChatIds}
+          searchQueryMaxLength={config.search_query_max_length}
+          folderNameMaxLength={config.folder_name_max_length}
+          chatTitleMaxLength={config.chat_title_max_length}
           onNew={() => {
             startNewChat();
             setChat("");
@@ -98,12 +127,17 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
             openHistoryItem(item, getLiveChat(item.id));
           }}
           onTogglePin={onTogglePin}
+          onRenameChat={onRenameChat}
           onMoveToFolder={onMoveToFolder}
           onCreateFolder={onCreateFolder}
           onRenameFolder={onRenameFolder}
           onDeleteFolder={onDeleteFolder}
           onDeleteChat={deleteChat}
+          onStopChat={(chatId) => stop(chatId)}
           onSettings={() => setSettingsOpen(true)}
+          onAdmin={
+            currentUser?.role === "admin" ? () => setAdminOpen(true) : undefined
+          }
           currentUser={currentUser}
           onSignOut={onSignOut}
         />
@@ -147,15 +181,30 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                   </div>
                 ) : null}
 
+                {otherBusyIds.length > 0 && !composerBusy ? (
+                  <div className="generation-banner" role="status">
+                    <span>Ответ пишется в другом чате</span>
+                    <button
+                      type="button"
+                      className="generation-banner-stop"
+                      onClick={() => stop(otherBusyIds[0])}
+                    >
+                      Остановить
+                    </button>
+                  </div>
+                ) : null}
+
                 <ChatComposer
                   busy={composerBusy}
                   canSend={canSend}
                   chat={chat}
                   chatRef={chatRef}
+                  maxLength={config.message_max_length}
+                  overLimit={overLimit}
                   showEmptyStage={msgs.length === 0 && !composerBusy}
                   onChatChange={setChat}
                   onSend={() => void send(chat)}
-                  onStop={stop}
+                  onStop={() => stop(activeChatId)}
                 />
               </div>
             </div>
@@ -164,6 +213,10 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
       </div>
 
       {helpOpen ? <HelpModal open onClose={() => setHelpOpen(false)} /> : null}
+
+      {adminOpen && currentUser?.role === "admin" ? (
+        <AdminPanel open onClose={() => setAdminOpen(false)} />
+      ) : null}
 
       {settingsOpen ? (
         <SettingsModal

@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.core.runtime import get_runtime
+from app.core.database import AsyncSessionLocal
+from app.core.locks import chat_advisory_lock
+from app.models.chat import Chat
+from app.services.chats import delete_user_chat, list_expired_deleted_chats
+
+logger = logging.getLogger(__name__)
+
+
+async def purge_expired_deleted_chats(checkpointer: Any | None = None) -> int:
+    settings = get_runtime()
+    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.deleted_chat_retention_days)
+    async with AsyncSessionLocal() as db:
+        expired = await list_expired_deleted_chats(db, cutoff)
+        chat_ids = [chat.id for chat in expired]
+
+    purged = 0
+    for chat_id in chat_ids:
+        async with chat_advisory_lock(chat_id):
+            async with AsyncSessionLocal() as db:
+                chat = await db.get(Chat, chat_id)
+                if chat is None or chat.deleted_at is None or chat.deleted_at >= cutoff:
+                    continue
+                await delete_user_chat(db, chat)
+            if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
+                try:
+                    await checkpointer.adelete_thread(str(chat_id))
+                except Exception:
+                    logger.exception("Failed to delete checkpoints for purged chat %s", chat_id)
+            purged += 1
+    return purged
+
+
+async def run_retention_loop(checkpointer: Any | None = None) -> None:
+    while True:
+        settings = get_runtime()
+        try:
+            purged = await purge_expired_deleted_chats(checkpointer)
+            if purged:
+                logger.info("Purged %s expired deleted chats", purged)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Deleted chat purge failed")
+        await asyncio.sleep(settings.deleted_chat_purge_interval_seconds)

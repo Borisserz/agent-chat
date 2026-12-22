@@ -1,10 +1,14 @@
+import subprocess
+import sys
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from sqlalchemy import create_engine, text
 
 from app.core.config import get_settings
 from app.main import create_app
@@ -59,6 +63,36 @@ def _signup(client: TestClient, prefix: str) -> dict[str, Any]:
     body = response.json()
     assert "access_token" not in body
     return body["user"]
+
+
+def _promote_admin(email: str) -> None:
+    url = get_settings().database_url.replace(
+        "postgresql+asyncpg://",
+        "postgresql+psycopg://",
+        1,
+    )
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE users SET role = 'admin' WHERE email = :email"),
+            {"email": email},
+        )
+    engine.dispose()
+
+
+def _set_chat_deleted_at(chat_id: str, deleted_at: datetime) -> None:
+    url = get_settings().database_url.replace(
+        "postgresql+asyncpg://",
+        "postgresql+psycopg://",
+        1,
+    )
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE chats SET deleted_at = :deleted_at WHERE id = :chat_id"),
+            {"deleted_at": deleted_at, "chat_id": UUID(chat_id)},
+        )
+    engine.dispose()
 
 
 def test_health_reports_graph(client: TestClient) -> None:
@@ -116,7 +150,7 @@ def test_chat_persists_messages_and_search(client: TestClient) -> None:
     with client.stream(
         "POST",
         "/api/chat",
-        json={"message": "привет", "chat_id": chat["id"], "history": []},
+        json={"message": "привет", "chat_id": chat["id"]},
     ) as response:
         assert response.status_code == 200
         body = "".join(response.iter_text())
@@ -142,6 +176,151 @@ def test_rejects_too_long_message(client: TestClient) -> None:
     chat = client.post("/api/chats", json={}).json()
     response = client.post(
         "/api/chat",
-        json={"message": "x" * 8001, "chat_id": chat["id"], "history": []},
+        json={"message": "x" * (get_settings().message_max_length + 1), "chat_id": chat["id"]},
     )
     assert response.status_code == 422
+
+
+def test_user_cannot_open_admin_api(client: TestClient) -> None:
+    _signup(client, "plain")
+    response = client.get("/api/admin/users")
+    assert response.status_code == 403
+
+
+def test_admin_sees_deleted_user_chat(client: TestClient) -> None:
+    owner = _signup(client, "chat-owner")
+    chat = client.post("/api/chats", json={}).json()
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"message": "секретный вопрос", "chat_id": chat["id"]},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+
+    deleted = client.delete(f"/api/chats/{chat['id']}")
+    assert deleted.status_code == 204
+    assert client.get("/api/chats").json() == []
+    assert client.get(f"/api/chats/{chat['id']}").status_code == 404
+
+    client.post("/api/auth/signout")
+    admin = _signup(client, "admin-viewer")
+    _promote_admin(admin["email"])
+
+    users = client.get("/api/admin/users")
+    assert users.status_code == 200
+    owner_row = next(item for item in users.json() if item["id"] == owner["id"])
+    assert owner_row["deleted_chat_count"] >= 1
+
+    chats = client.get(f"/api/admin/users/{owner['id']}/chats")
+    assert chats.status_code == 200
+    payload = chats.json()
+    assert any(item["id"] == chat["id"] and item["deleted_at"] for item in payload)
+
+    detail = client.get(f"/api/admin/chats/{chat['id']}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["deleted_at"]
+    assert [item["role"] for item in body["messages"]] == ["user", "bot"]
+    assert body["messages"][0]["text"] == "секретный вопрос"
+
+
+def test_purge_removes_expired_deleted_chat(client: TestClient) -> None:
+    _signup(client, "purge-owner")
+    chat = client.post("/api/chats", json={}).json()
+    assert client.delete(f"/api/chats/{chat['id']}").status_code == 204
+    _set_chat_deleted_at(
+        chat["id"],
+        datetime.now(timezone.utc)
+        - timedelta(days=get_settings().deleted_chat_retention_days + 1),
+    )
+    purged = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio; from app.services.retention import purge_expired_deleted_chats; print(asyncio.run(purge_expired_deleted_chats()))",
+        ],
+        text=True,
+    )
+    assert int(purged.strip()) >= 1
+    client.post("/api/auth/signout")
+    admin = _signup(client, "purge-admin")
+    _promote_admin(admin["email"])
+    assert client.get(f"/api/admin/chats/{chat['id']}").status_code == 404
+
+
+def test_admin_restores_archived_chat(client: TestClient) -> None:
+    owner = _signup(client, "restore-owner")
+    chat = client.post("/api/chats", json={}).json()
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"message": "верни этот чат", "chat_id": chat["id"]},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+    assert client.delete(f"/api/chats/{chat['id']}").status_code == 204
+    assert client.get(f"/api/chats/{chat['id']}").status_code == 404
+
+    client.post("/api/auth/signout")
+    admin = _signup(client, "restore-admin")
+    _promote_admin(admin["email"])
+    restored = client.post(f"/api/admin/chats/{chat['id']}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["deleted_at"] is None
+
+    client.post("/api/auth/signout")
+    signin = client.post(
+        "/api/auth/signin",
+        json={"email": owner["email"], "password": "Password123"},
+    )
+    assert signin.status_code == 200
+    visible = client.get("/api/chats").json()
+    assert any(item["id"] == chat["id"] for item in visible)
+    detail = client.get(f"/api/chats/{chat['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["messages"][0]["text"] == "верни этот чат"
+
+
+def test_admin_usage_counts_archived_chat(client: TestClient) -> None:
+    owner = _signup(client, "usage-owner")
+    chat = client.post("/api/chats", json={}).json()
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"message": "посчитай токены", "chat_id": chat["id"]},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+    assert client.delete(f"/api/chats/{chat['id']}").status_code == 204
+
+    client.post("/api/auth/signout")
+    admin = _signup(client, "usage-admin")
+    assert client.get("/api/admin/usage").status_code == 403
+    _promote_admin(admin["email"])
+    usage = client.get("/api/admin/usage")
+    assert usage.status_code == 200
+    body = usage.json()
+    owner_row = next(item for item in body["users"] if item["id"] == owner["id"])
+    assert owner_row["archived_tokens"] > 0
+    assert body["archived_tokens"] >= owner_row["archived_tokens"]
+    assert body["total_tokens"] >= body["archived_tokens"]
+
+
+def test_admin_settings_hide_api_key(client: TestClient) -> None:
+    _signup(client, "settings-user")
+    assert client.get("/api/admin/settings").status_code == 403
+    client.post("/api/auth/signout")
+    admin = _signup(client, "settings-admin")
+    _promote_admin(admin["email"])
+    settings = client.get("/api/admin/settings")
+    assert settings.status_code == 200
+    body = settings.json()
+    assert "model_api_key" not in body
+    assert "model_path" in body
+    saved = client.patch(
+        "/api/admin/settings",
+        json={"deleted_chat_retention_days": 30, "signup_enabled": True},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["deleted_chat_retention_days"] == 30

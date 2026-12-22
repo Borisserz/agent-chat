@@ -32,10 +32,22 @@ class Settings(BaseSettings):
     model_api_key: str = ""
     model_name: str = ""
     model_path: str = "http://127.0.0.1:1234/v1"
+    model_health_timeout_seconds: float = 4
     auth_rate_limit: int = 10
     auth_rate_window_seconds: int = 600
     chat_rate_limit: int = 30
     chat_rate_window_seconds: int = 60
+    signup_enabled: bool = True
+    message_max_length: int = 8000
+    search_hit_limit: int = 8
+    search_query_max_length: int = 200
+    search_snippet_radius: int = 56
+    chat_title_max_length: int = 120
+    folder_name_max_length: int = 40
+    stream_persist_interval_seconds: float = 0.3
+    generation_poll_interval_seconds: float = 0.4
+    deleted_chat_retention_days: int = 30
+    deleted_chat_purge_interval_seconds: int = 3600
 
     @field_validator("jwt_secret")
     @classmethod
@@ -44,6 +56,24 @@ class Settings(BaseSettings):
         if len(secret) < 32 or secret in INSECURE_JWT_SECRETS:
             raise ValueError("JWT_SECRET must be a random string of at least 32 characters")
         return secret
+
+    @field_validator(
+        "message_max_length",
+        "search_hit_limit",
+        "search_query_max_length",
+        "search_snippet_radius",
+        "chat_title_max_length",
+        "folder_name_max_length",
+        "auth_rate_limit",
+        "chat_rate_limit",
+        "deleted_chat_retention_days",
+        "deleted_chat_purge_interval_seconds",
+    )
+    @classmethod
+    def validate_positive_int(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("limit must be at least 1")
+        return value
 
     @property
     def cors_origins_list(self) -> list[str]:
