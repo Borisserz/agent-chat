@@ -1,7 +1,8 @@
 /** Agent Chat settings modal — current account + reactive theme + live backend/DB status. */
 
 import { useTheme } from "../../shared/hooks/useTheme";
-import { ModalDialog } from "../../shared/ui/ModalDialog";
+import { Button } from "../../shared/ui/Button";
+import { DialogShell } from "../../shared/ui/DialogShell";
 import type { AuthUser } from "../../types/auth";
 import type { HealthSnapshot } from "../../types/system";
 
@@ -93,127 +94,105 @@ export function SettingsModal({
   ] as const;
 
   return (
-    <ModalDialog open={open} onClose={onClose} className="settings-modal">
-      {({ titleId }) => (
-        <div className="settings-modal-sheet">
-          <header className="settings-modal-head">
-            <div>
-              <p className="settings-modal-eyebrow">Agent Chat</p>
-              <h2 id={titleId} className="settings-modal-title">
-                Настройки
-              </h2>
+    <DialogShell
+      open={open}
+      onClose={onClose}
+      eyebrow="Agent Chat"
+      title="Настройки"
+      size="md"
+      footer={
+        <Button variant="primary" className="ui-btn-full" onClick={onClose}>
+          Готово
+        </Button>
+      }
+    >
+      {currentUser ? (
+        <section className="settings-block" aria-labelledby="set-account">
+          <h3 className="settings-block-title" id="set-account">
+            Аккаунт
+          </h3>
+          <dl className="settings-account-list">
+            <div className="settings-account-row">
+              <dt>Имя</dt>
+              <dd>{currentUser.name}</dd>
             </div>
+            <div className="settings-account-row">
+              <dt>Email</dt>
+              <dd>{currentUser.email}</dd>
+            </div>
+            <div className="settings-account-row">
+              <dt>Роль</dt>
+              <dd className="settings-account-role">{currentUser.role}</dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
+
+      <section className="settings-block" aria-labelledby="set-theme">
+        <h3 className="settings-block-title" id="set-theme">
+          Тема оформления
+        </h3>
+        <div className="settings-theme-row" role="radiogroup" aria-label="Тема оформления">
+          {(
+            [
+              ["light", "Светлая"],
+              ["dark", "Тёмная"],
+              ["system", "Система"],
+            ] as const
+          ).map(([id, label]) => (
             <button
+              key={id}
               type="button"
-              className="settings-modal-x"
-              onClick={onClose}
-              aria-label="Закрыть"
+              role="radio"
+              aria-checked={theme === id}
+              className={`settings-theme-btn${theme === id ? " is-active" : ""}`}
+              onClick={() => setTheme(id)}
             >
-              ×
+              {label}
             </button>
-          </header>
-
-          <div className="settings-modal-body">
-            {currentUser ? (
-              <section className="settings-block" aria-labelledby="set-account">
-                <h3 className="settings-block-title" id="set-account">
-                  Аккаунт
-                </h3>
-                <dl className="settings-account-list">
-                  <div className="settings-account-row">
-                    <dt>Имя</dt>
-                    <dd>{currentUser.name}</dd>
-                  </div>
-                  <div className="settings-account-row">
-                    <dt>Email</dt>
-                    <dd>{currentUser.email}</dd>
-                  </div>
-                  <div className="settings-account-row">
-                    <dt>Роль</dt>
-                    <dd className="settings-account-role">{currentUser.role}</dd>
-                  </div>
-                </dl>
-              </section>
-            ) : null}
-
-            <section className="settings-block" aria-labelledby="set-theme">
-              <h3 className="settings-block-title" id="set-theme">
-                Тема
-              </h3>
-              <div className="settings-theme-row" role="radiogroup" aria-label="Тема оформления">
-                {(
-                  [
-                    ["light", "Светлая"],
-                    ["dark", "Тёмная"],
-                    ["system", "Система"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={theme === id}
-                    className={`settings-theme-btn${theme === id ? " is-active" : ""}`}
-                    onClick={() => setTheme(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section
-              className="settings-block settings-health"
-              aria-labelledby="set-health"
-            >
-              <div className="settings-health-head">
-                <h3 className="settings-block-title" id="set-health">
-                  Состояние сервисов
-                </h3>
-                <button
-                  type="button"
-                  className="settings-refresh-btn"
-                  onClick={onRefreshHealth}
-                  disabled={healthChecking}
-                >
-                  {healthChecking ? "Проверяю…" : "Обновить"}
-                </button>
-              </div>
-              <ul className="desk-health-list">
-                {probes.map((p) => (
-                  <li key={p.id} className="desk-health-row">
-                    <span
-                      className={`desk-health-dot is-${p.status}`}
-                      aria-hidden
-                    />
-                    <span className="desk-health-label">{p.label}</span>
-                    <span className={`desk-health-val is-${p.status}`}>
-                      {p.status === "green"
-                        ? "готово"
-                        : p.status === "amber"
-                          ? "проверка"
-                          : "нет"}
-                    </span>
-                    {p.hint ? (
-                      <span className="desk-health-hint">{p.hint}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </div>
-
-          <footer className="settings-modal-foot">
-            <button
-              type="button"
-              className="settings-modal-done"
-              onClick={onClose}
-            >
-              Готово
-            </button>
-          </footer>
+          ))}
         </div>
-      )}
-    </ModalDialog>
+      </section>
+
+      <section
+        className="settings-block settings-health"
+        aria-labelledby="set-health"
+      >
+        <div className="settings-health-head">
+          <h3 className="settings-block-title" id="set-health">
+            Состояние сервисов
+          </h3>
+          <button
+            type="button"
+            className="settings-refresh-btn"
+            onClick={onRefreshHealth}
+            disabled={healthChecking}
+          >
+            {healthChecking ? "Проверяю…" : "Обновить"}
+          </button>
+        </div>
+        <ul className="desk-health-list">
+          {probes.map((p) => (
+            <li key={p.id} className="desk-health-row">
+              <span
+                className={`desk-health-dot is-${p.status}`}
+                aria-hidden="true"
+              />
+              <span className="desk-health-label">{p.label}</span>
+              <span className={`desk-health-val is-${p.status}`}>
+                {p.status === "green"
+                  ? "готово"
+                  : p.status === "amber"
+                    ? "проверка"
+                    : "нет"}
+              </span>
+              {p.hint ? (
+                <span className="desk-health-hint">{p.hint}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </DialogShell>
   );
 }

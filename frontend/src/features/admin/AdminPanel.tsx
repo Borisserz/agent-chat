@@ -1,6 +1,7 @@
 /** Modular Admin Panel shell: left rail navigation + row-based sections. */
 
 import { useState } from "react";
+import { IconX } from "../../shared/ui/icons";
 import { ModalDialog } from "../../shared/ui/ModalDialog";
 import { ArchiveSection } from "./ArchiveSection";
 import { ConnectionSection } from "./ConnectionSection";
@@ -69,8 +70,9 @@ export function AdminPanel({ open, onClose }: Props) {
                 className="admin-panel-x"
                 onClick={onClose}
                 aria-label="Закрыть"
+                title="Закрыть (Esc)"
               >
-                ×
+                <IconX size={16} />
               </button>
             </header>
 

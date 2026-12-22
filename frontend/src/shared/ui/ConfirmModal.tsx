@@ -39,7 +39,7 @@ function normalizeConfirmOptions(
 
   return {
     title: raw.title,
-    eyebrow: raw.eyebrow?.trim() || "agent chat · подтверждение",
+    eyebrow: raw.eyebrow?.trim() || "Подтверждение",
     message: raw.message,
     confirmLabel:
       raw.confirmLabel?.trim() || (isDanger ? "Удалить" : "Подтвердить"),
@@ -95,33 +95,38 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      {active ? (
-        <ConfirmDialog
-          options={active.options}
-          onConfirm={handleConfirm}
-          onCancel={handleCancel}
-        />
-      ) : null}
+      <ConfirmDialog
+        open={Boolean(active)}
+        options={active?.options ?? null}
+        onConfirm={handleConfirm}
+        onCancel={handleCancel}
+      />
     </ConfirmContext.Provider>
   );
 }
 
 interface ConfirmDialogProps {
-  options: NormalizedConfirmOptions;
+  open: boolean;
+  options: NormalizedConfirmOptions | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-function ConfirmDialog({ options, onConfirm, onCancel }: ConfirmDialogProps) {
+function ConfirmDialog({ open, options, onConfirm, onCancel }: ConfirmDialogProps) {
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const lastOptionsRef = useRef<NormalizedConfirmOptions | null>(options);
+  if (options) lastOptionsRef.current = options;
+  const shown = options ?? lastOptionsRef.current;
 
   useEffect(() => {
-    cancelBtnRef.current?.focus();
-  }, []);
+    if (open) cancelBtnRef.current?.focus();
+  }, [open]);
+
+  if (!shown) return null;
 
   return (
     <ModalDialog
-      open
+      open={open}
       onClose={onCancel}
       onKeyDown={(e) => {
         if (e.key === "Enter" && document.activeElement !== cancelBtnRef.current) {
@@ -134,14 +139,14 @@ function ConfirmDialog({ options, onConfirm, onCancel }: ConfirmDialogProps) {
       {({ titleId }) => (
         <div className="confirm-sheet" role="document">
           <header className="confirm-head">
-            <p className="confirm-eyebrow">{options.eyebrow}</p>
+            <p className="confirm-eyebrow">{shown.eyebrow}</p>
             <h3 id={titleId} className="confirm-title">
-              {options.title}
+              {shown.title}
             </h3>
           </header>
 
           <div className="confirm-body">
-            <p className="confirm-message">{options.message}</p>
+            <p className="confirm-message">{shown.message}</p>
           </div>
 
           <footer className="confirm-actions">
@@ -151,14 +156,14 @@ function ConfirmDialog({ options, onConfirm, onCancel }: ConfirmDialogProps) {
               className="confirm-btn is-cancel"
               onClick={onCancel}
             >
-              {options.cancelLabel}
+              {shown.cancelLabel}
             </button>
             <button
               type="button"
-              className={`confirm-btn ${options.danger ? "is-danger" : "is-primary"}`}
+              className={`confirm-btn ${shown.danger ? "is-danger" : "is-primary"}`}
               onClick={onConfirm}
             >
-              {options.confirmLabel}
+              {shown.confirmLabel}
             </button>
           </footer>
         </div>

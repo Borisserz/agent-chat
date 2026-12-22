@@ -18,7 +18,9 @@ type Deps = {
 };
 
 export function useChatWorkspace({ userId, config, showToast }: Deps) {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 1024,
+  );
   const [draft, setDraft] = useState("");
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
 
@@ -42,6 +44,9 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
 
   const openHistoryItem = useCallback(
     (item: HistoryItem) => {
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        setSidebarCollapsed(true);
+      }
       void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
         if (result?.generating) {
           void session.attach(result.chatId);
@@ -116,6 +121,9 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
   const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;
 
   const startNewChat = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setSidebarCollapsed(true);
+    }
     history.startNewChat();
     setDraft("");
   }, [history.startNewChat]);
@@ -150,6 +158,7 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
 
   return {
     sidebarCollapsed,
+    setSidebarCollapsed,
     toggleSidebar: () => setSidebarCollapsed((c) => !c),
     activeChatId: history.activeChatId,
     history: history.history,

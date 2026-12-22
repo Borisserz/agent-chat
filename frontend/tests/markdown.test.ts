@@ -57,6 +57,49 @@ describe("shared/markdown/parser", () => {
     );
   });
 
+  it("handles pipes inside inline code and escaped pipes in tables", () => {
+    const md = [
+      "| Expr | Meaning |",
+      "| --- | --- |",
+      "| `a | b` | union \\| pipe |",
+    ].join("\n");
+    const blocks = parseMarkdownBlocks(md);
+    assert.equal(blocks.length, 1);
+    assert.ok(blocks[0].kind === "html");
+    const html = blocks[0].html;
+    const tdCount = (html.match(/<td>/g) || []).length;
+    assert.equal(tdCount, 2);
+    assert.ok(html.includes('<code class="md-inline-code">a | b</code>'));
+    assert.ok(html.includes("union | pipe"));
+  });
+
+  it("stabilizes unclosed inline code, links, strikethrough, and partial fences while streaming", () => {
+    const openCode = parseMarkdownBlocks("Запусти `npm run", { streaming: true });
+    assert.equal(openCode.length, 1);
+    assert.ok(
+      openCode[0].kind === "html" &&
+        openCode[0].html.includes('<code class="md-inline-code">npm run</code>'),
+    );
+
+    const openLink = parseMarkdownBlocks("Смотри [доку](https://example.com/pa", {
+      streaming: true,
+    });
+    assert.equal(openLink.length, 1);
+    assert.ok(
+      openLink[0].kind === "html" &&
+        openLink[0].html.includes("доку") &&
+        !openLink[0].html.includes("https://"),
+    );
+
+    const partialFence = parseMarkdownBlocks("Текст\n``", { streaming: true });
+    assert.equal(partialFence.length, 1);
+    assert.ok(partialFence[0].kind === "html" && !partialFence[0].html.includes("`"));
+
+    const openStrike = parseMarkdownBlocks("Было ~~старо", { streaming: true });
+    assert.equal(openStrike.length, 1);
+    assert.ok(openStrike[0].kind === "html" && openStrike[0].html.includes("<s>старо</s>"));
+  });
+
   it("extracts fenced code blocks and marks unclosed ones incomplete while streaming", () => {
     const closed = parseMarkdownBlocks("```ts\nconst x = 1;\n```");
     assert.equal(closed.length, 1);

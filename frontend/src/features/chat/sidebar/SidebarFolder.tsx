@@ -1,9 +1,9 @@
-/** Collapsible sidebar folder group with inline rename and delete confirmation. */
+/** Collapsible sidebar folder group with valid inline rename HTML and delete confirmation. */
 
 import { useState } from "react";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
-import { IconChevron, IconFolder } from "../../../shared/ui/icons";
+import { IconChevron, IconEdit, IconFolder, IconTrash } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { SidebarRowList, type ChatRowHandlers } from "./SidebarRowList";
 
@@ -41,67 +41,72 @@ export function SidebarFolder({
   return (
     <section className={`hist-group${open ? " is-open" : ""}`}>
       <div className="hist-group-head">
-        <button
-          type="button"
-          className="hist-group-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <span className={`hist-chev${open ? " is-open" : ""}`}>
-            <IconChevron size={12} />
-          </span>
-          <span className="hist-group-ico" aria-hidden>
-            <IconFolder size={13} />
-          </span>
-          {rename.renaming ? (
+        {rename.renaming ? (
+          <div className="hist-group-rename-row">
+            <span className="hist-group-ico" aria-hidden="true">
+              <IconFolder size={13} />
+            </span>
             <input
               className="hist-rename"
               value={rename.draft}
               autoFocus
               maxLength={nameMaxLength}
-              onClick={(e) => e.stopPropagation()}
+              aria-label="Новое название папки"
               onChange={(e) => rename.setDraft(e.target.value)}
               onBlur={rename.commitRename}
               onKeyDown={rename.handleKeyDown}
             />
-          ) : (
-            <span className="hist-group-title">{title}</span>
-          )}
-          <span className="hist-group-count">{items.length}</span>
-        </button>
-        <div className="hist-group-tools">
-          <button
-            type="button"
-            className="hist-act"
-            title="Переименовать"
-            aria-label="Переименовать папку"
-            onClick={rename.startRename}
-          >
-            <span className="hist-act-glyph" aria-hidden>
-              Aa
-            </span>
-          </button>
-          <button
-            type="button"
-            className="hist-act hist-act-danger"
-            title="Удалить папку"
-            aria-label="Удалить папку"
-            onClick={async () => {
-              const ok = await confirm({
-                title: "Удалить папку?",
-                eyebrow: "папка · удаление",
-                message: `Удалить папку «${title}»? Все чаты сохранятся в истории.`,
-                confirmLabel: "Удалить папку",
-                danger: true,
-              });
-              if (ok) {
-                onDelete();
-              }
-            }}
-          >
-            ×
-          </button>
-        </div>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="hist-group-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+            >
+              <span className={`hist-chev${open ? " is-open" : ""}`}>
+                <IconChevron size={12} />
+              </span>
+              <span className="hist-group-ico" aria-hidden="true">
+                <IconFolder size={13} />
+              </span>
+              <span className="hist-group-title">{title}</span>
+              <span className="hist-group-count">{items.length}</span>
+            </button>
+            <div className="hist-group-tools">
+              <button
+                type="button"
+                className="hist-act"
+                title="Переименовать"
+                aria-label="Переименовать папку"
+                onClick={rename.startRename}
+              >
+                <IconEdit size={13} />
+              </button>
+              <button
+                type="button"
+                className="hist-act hist-act-danger"
+                title="Удалить папку"
+                aria-label="Удалить папку"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Удалить папку?",
+                    eyebrow: "Папка",
+                    message: `Удалить папку «${title}»? Все чаты сохранятся в истории.`,
+                    confirmLabel: "Удалить папку",
+                    danger: true,
+                  });
+                  if (ok) {
+                    onDelete();
+                  }
+                }}
+              >
+                <IconTrash size={13} />
+              </button>
+            </div>
+          </>
+        )}
       </div>
       {open ? (
         <SidebarRowList

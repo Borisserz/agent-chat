@@ -1,4 +1,4 @@
-/** Pure buffered character-reveal pacer for smooth SSE streaming UI. */
+/** Pure buffered character-reveal pacer for smooth rAF-aligned SSE streaming UI. */
 
 type StreamPacerState = {
   text: string;
@@ -13,6 +13,36 @@ type Options = {
   onTick: (state: StreamPacerState) => void;
 };
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function snapToWordAndSurrogate(text: string, target: number, backlog: number): number {
+  let end = Math.min(text.length, Math.max(0, target));
+  if (end <= 0 || end >= text.length) return end;
+
+  // Never split a UTF-16 surrogate pair
+  if (isHighSurrogate(text.charCodeAt(end - 1))) {
+    end = Math.min(text.length, end + 1);
+  }
+
+  // Gently snap forward to a word boundary when backlog is small
+  if (backlog < 180 && end < text.length && !/\s/.test(text[end - 1])) {
+    const lookahead = Math.min(text.length, end + 6);
+    for (let i = end; i < lookahead; i += 1) {
+      if (/\s/.test(text[i])) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+
+  if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1))) {
+    end = Math.min(text.length, end + 1);
+  }
+  return end;
+}
+
 export function createStreamPacer({
   initialText = "",
   tickMs = 36,
@@ -22,21 +52,31 @@ export function createStreamPacer({
   let reply = initialText;
   let shown = initialText.length;
   let replayFloor = initialText.length;
-  let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let rafId: number | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let drainTimer: ReturnType<typeof setTimeout> | null = null;
   let drainResolve: (() => void) | null = null;
+  let lastFrameTs = 0;
+  let carry = 0;
   let done = false;
   let stopped = false;
   let sawChunk = false;
 
-  const paint = (force = false) => {
+  const hasRaf = typeof globalThis.requestAnimationFrame === "function";
+
+  const paint = (force = false, scale = 1) => {
     if (stopped) return;
     if (!force && shown >= reply.length) return;
     const backlog = reply.length - shown;
-    const step = force
-      ? backlog
-      : Math.max(baseChars, backlog > 280 ? Math.ceil(backlog / 10) : baseChars);
-    shown = Math.min(reply.length, shown + step);
+    if (force) {
+      shown = reply.length;
+    } else {
+      const targetChars = Math.max(baseChars, Math.ceil(backlog * 0.14)) * scale + carry;
+      const whole = Math.floor(targetChars);
+      carry = targetChars - whole;
+      if (whole <= 0) return;
+      shown = snapToWordAndSurrogate(reply, shown + whole, backlog);
+    }
     onTick({
       text: reply.slice(0, shown),
       pending: shown === 0,
@@ -45,9 +85,13 @@ export function createStreamPacer({
   };
 
   const clearTimers = () => {
-    if (intervalTimer !== null) {
-      globalThis.clearInterval(intervalTimer);
-      intervalTimer = null;
+    if (rafId !== null && typeof globalThis.cancelAnimationFrame === "function") {
+      globalThis.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (timeoutId !== null) {
+      globalThis.clearTimeout(timeoutId);
+      timeoutId = null;
     }
     if (drainTimer !== null) {
       globalThis.clearTimeout(drainTimer);
@@ -58,16 +102,40 @@ export function createStreamPacer({
       drainResolve = null;
       resolve();
     }
+    lastFrameTs = 0;
+    carry = 0;
   };
 
-  const startTimer = () => {
-    if (stopped || intervalTimer !== null) return;
-    intervalTimer = globalThis.setInterval(() => {
-      paint(false);
-      if (done && shown >= reply.length) {
-        clearTimers();
-      }
+  const scheduleNext = () => {
+    if (stopped || (done && shown >= reply.length)) {
+      clearTimers();
+      return;
+    }
+    if (hasRaf) {
+      if (rafId !== null) return;
+      rafId = globalThis.requestAnimationFrame((ts) => {
+        rafId = null;
+        if (stopped) return;
+        const dt = lastFrameTs > 0 ? Math.min(80, Math.max(4, ts - lastFrameTs)) : tickMs;
+        lastFrameTs = ts;
+        paint(false, dt / tickMs);
+        scheduleNext();
+      });
+      return;
+    }
+    if (timeoutId !== null) return;
+    timeoutId = globalThis.setTimeout(() => {
+      timeoutId = null;
+      paint(false, 1);
+      scheduleNext();
     }, tickMs);
+  };
+
+  const startLoop = () => {
+    if (stopped) return;
+    if (rafId !== null || timeoutId !== null) return;
+    lastFrameTs = 0;
+    scheduleNext();
   };
 
   return {
@@ -89,14 +157,14 @@ export function createStreamPacer({
         if (reply.startsWith(initialText)) {
           shown = replayFloor;
           replayFloor = 0;
-          startTimer();
+          startLoop();
           return;
         }
         replayFloor = 0;
       }
 
-      startTimer();
-      if (shown === 0) paint(false);
+      startLoop();
+      if (shown === 0) paint(false, 1);
     },
     getReply() {
       return reply;
@@ -110,9 +178,13 @@ export function createStreamPacer({
       if (replayFloor > 0) {
         replayFloor = 0;
       }
-      if (intervalTimer !== null) {
-        globalThis.clearInterval(intervalTimer);
-        intervalTimer = null;
+      if (rafId !== null && typeof globalThis.cancelAnimationFrame === "function") {
+        globalThis.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (timeoutId !== null) {
+        globalThis.clearTimeout(timeoutId);
+        timeoutId = null;
       }
       return new Promise<void>((resolve) => {
         drainResolve = resolve;
@@ -127,7 +199,7 @@ export function createStreamPacer({
             }
             return;
           }
-          paint(false);
+          paint(false, 1);
           if (shown >= reply.length || Date.now() - started > maxMs) {
             paint(true);
             if (drainResolve) {

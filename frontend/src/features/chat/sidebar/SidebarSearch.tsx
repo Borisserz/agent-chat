@@ -1,5 +1,6 @@
 /** Sidebar search input and highlighted server-side search results. */
 
+import { IconSearch, IconX } from "../../../shared/ui/icons";
 import type { ChatSearchHit, HistoryItem } from "../../../types/chat";
 import { highlightMatch } from "./highlightMatch";
 
@@ -23,18 +24,33 @@ export function SidebarSearchInput({
 }) {
   return (
     <form
-      className="hist-create"
+      className="hist-search"
       onSubmit={(event) => {
         event.preventDefault();
       }}
     >
+      <span className="hist-search-ico" aria-hidden="true">
+        <IconSearch size={14} />
+      </span>
       <input
+        type="search"
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
-        placeholder="Поиск по чатам…"
+        placeholder="Поиск…"
         aria-label="Поиск по чатам"
         maxLength={maxLength}
       />
+      {query ? (
+        <button
+          type="button"
+          className="hist-search-clear"
+          onClick={() => onQueryChange("")}
+          aria-label="Очистить поиск"
+          title="Очистить"
+        >
+          <IconX size={13} />
+        </button>
+      ) : null}
     </form>
   );
 }
@@ -56,7 +72,7 @@ export function SidebarSearchResults({
       {hits.map((hit) => {
         const snippet = hit.snippet || hit.text;
         return (
-          <li key={hit.message_id}>
+          <li key={hit.message_id} className="hist-row">
             <button
               type="button"
               className="sidebar-history-item"

@@ -1,6 +1,6 @@
 /** Agent Chat — thin composition root wiring global shell, chat workspace, and modals. */
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AdminPanel } from "../features/admin";
 import {
   ChatComposer,
@@ -19,7 +19,7 @@ import {
   ReleaseSheet,
   SettingsModal,
 } from "../features/modals";
-import { IconHelp } from "../shared/ui/icons";
+import { IconArrowDown, IconHelp, IconPanelLeft, IconPlus } from "../shared/ui/icons";
 import { ToastBar } from "../shared/ui/ToastBar";
 import type { AuthUser } from "../types/auth";
 import { useAppConfig } from "./useAppConfig";
@@ -59,6 +59,17 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
       : "Agent Chat";
   }, [workspace.chatTitle]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        event.preventDefault();
+        workspace.toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [workspace.toggleSidebar]);
+
   const composerMultiline = useAutoResize(workspace.draft, chatRef);
   const { showScrollBottom, scrollToBottom } = useChatScroll({
     msgs: workspace.msgs,
@@ -66,17 +77,39 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     stickBottom,
   });
 
+  const lastUserMessage = useMemo(() => {
+    for (let i = workspace.msgs.length - 1; i >= 0; i -= 1) {
+      if (workspace.msgs[i].role === "user") return workspace.msgs[i].text;
+    }
+    return undefined;
+  }, [workspace.msgs]);
+
   const handleOpenRelease = () => {
     markReleaseSeen();
     setReleaseUnseen(false);
     setReleaseOpen(true);
   };
 
+  const handleNewChat = () => {
+    workspace.startNewChat();
+    chatRef.current?.focus();
+  };
+
+  const isEmptyHome = workspace.msgs.length === 0;
+
   return (
-    <div className="app chat-app">
+    <div className="chat-app">
       <ToastBar toast={toast} toastTone={toastTone} />
 
       <div className="app-shell">
+        {!workspace.sidebarCollapsed ? (
+          <div
+            className="sidebar-scrim"
+            aria-hidden="true"
+            onClick={() => workspace.setSidebarCollapsed(true)}
+          />
+        ) : null}
+
         <Sidebar
           collapsed={workspace.sidebarCollapsed}
           onToggle={workspace.toggleSidebar}
@@ -92,10 +125,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
           releaseVersion={RELEASE_VERSION}
           releaseUnseen={releaseUnseen}
           onOpenRelease={handleOpenRelease}
-          onNew={() => {
-            workspace.startNewChat();
-            chatRef.current?.focus();
-          }}
+          onNew={handleNewChat}
           onSettings={() => setSettingsOpen(true)}
           onAdmin={
             currentUser?.role === "admin" ? () => setAdminOpen(true) : undefined
@@ -109,37 +139,70 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
             className="main chat-main"
             style={{ "--chat-fill": String(workspace.contextEstimate.ratio) } as CSSProperties}
           >
-            <div className="desk-split">
-              <div
-                className={`desk chat-desk${workspace.msgs.length === 0 ? " is-empty-home" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="chat-help-btn"
-                  title="Как пользоваться"
-                  aria-label="Как пользоваться Agent Chat"
-                  onClick={() => setHelpOpen(true)}
-                >
-                  <IconHelp size={18} />
-                </button>
+            <div className={`desk chat-desk${isEmptyHome ? " is-empty-home" : ""}`}>
+              <header className="chat-topbar">
+                <div className="chat-topbar-left">
+                  {workspace.sidebarCollapsed ? (
+                    <>
+                      <button
+                        type="button"
+                        className="topbar-icon-btn"
+                        onClick={workspace.toggleSidebar}
+                        aria-label="Открыть меню"
+                        title="Открыть меню (⌘\)"
+                      >
+                        <IconPanelLeft size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        className="topbar-icon-btn"
+                        onClick={handleNewChat}
+                        aria-label="Новый чат"
+                        title="Новый чат"
+                      >
+                        <IconPlus size={17} />
+                      </button>
+                    </>
+                  ) : null}
+                  {!isEmptyHome && workspace.chatTitle ? (
+                    <h1 className="chat-topbar-title" title={workspace.chatTitle}>
+                      {workspace.chatTitle}
+                    </h1>
+                  ) : null}
+                </div>
+                <div className="chat-topbar-right">
+                  <button
+                    type="button"
+                    className="topbar-icon-btn"
+                    title="Справка"
+                    aria-label="Как пользоваться Agent Chat"
+                    onClick={() => setHelpOpen(true)}
+                  >
+                    <IconHelp size={17} />
+                  </button>
+                </div>
+              </header>
 
+              <div className="chat-stage">
                 <ChatMessages
                   msgs={workspace.msgs}
                   sessionTitle={workspace.chatTitle}
                   messagesRef={messagesRef}
-                  onCopied={() => showToast("Скопировано", 1800)}
                 />
 
                 {showScrollBottom ? (
                   <div className="scroll-bottom-slot">
                     <button
                       type="button"
-                      className="scroll-bottom-btn"
+                      className={`scroll-bottom-btn${workspace.composerBusy ? " is-streaming-below" : ""}`}
                       onClick={scrollToBottom}
                       aria-label="Прокрутить вниз"
                       title="Прокрутить вниз"
                     >
-                      ↓ Вниз
+                      <IconArrowDown size={15} />
+                      {workspace.composerBusy ? (
+                        <span className="scroll-bottom-dot" aria-hidden="true" />
+                      ) : null}
                     </button>
                   </div>
                 ) : null}
@@ -159,7 +222,8 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                   maxLength={config.message_max_length}
                   overLimit={workspace.overLimit}
                   contextEstimate={workspace.contextEstimate}
-                  showEmptyStage={workspace.msgs.length === 0 && !workspace.composerBusy}
+                  showEmptyStage={isEmptyHome && !workspace.composerBusy}
+                  lastUserMessage={lastUserMessage}
                   onChatChange={workspace.setDraft}
                   onSend={workspace.send}
                   onStop={workspace.stopActive}
@@ -170,24 +234,22 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
         </div>
       </div>
 
-      {helpOpen ? <HelpModal open onClose={() => setHelpOpen(false)} /> : null}
-      {releaseOpen ? <ReleaseSheet open onClose={() => setReleaseOpen(false)} /> : null}
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <ReleaseSheet open={releaseOpen} onClose={() => setReleaseOpen(false)} />
 
-      {adminOpen && currentUser?.role === "admin" ? (
-        <AdminPanel open onClose={() => setAdminOpen(false)} />
+      {currentUser?.role === "admin" ? (
+        <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
       ) : null}
 
-      {settingsOpen ? (
-        <SettingsModal
-          open
-          onClose={() => setSettingsOpen(false)}
-          currentUser={currentUser}
-          health={health}
-          healthError={healthError}
-          healthChecking={healthChecking}
-          onRefreshHealth={() => void refreshHealth()}
-        />
-      ) : null}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        currentUser={currentUser}
+        health={health}
+        healthError={healthError}
+        healthChecking={healthChecking}
+        onRefreshHealth={() => void refreshHealth()}
+      />
     </div>
   );
 }

@@ -8,8 +8,14 @@
   place-items: center;
   padding: 1rem;
   background: var(--modal-scrim);
-  backdrop-filter: blur(12px) saturate(0.92);
-  -webkit-backdrop-filter: blur(12px) saturate(0.92);
+  backdrop-filter: blur(8px) saturate(0.95);
+  -webkit-backdrop-filter: blur(8px) saturate(0.95);
+  animation: modal-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+.admin-panel[data-state="closing"] {
+  pointer-events: none;
+  animation: modal-fade-out var(--dur-exit) var(--ease-exit) both;
 }
 
 .admin-panel-sheet {
@@ -17,11 +23,16 @@
   height: min(88vh, 840px);
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--sheet);
-  box-shadow: var(--shadow-lift);
+  box-shadow: var(--inset-highlight, none), var(--shadow-lift);
   overflow: hidden;
+  animation: modal-sheet-in var(--dur-base) var(--ease-out) both;
+}
+
+.admin-panel[data-state="closing"] .admin-panel-sheet {
+  animation: modal-sheet-out var(--dur-exit) var(--ease-exit) both;
 }
 
 /* Left navigation rail */
@@ -198,6 +209,16 @@
   background: var(--surface);
   color: var(--ink);
   font-size: 0.85rem;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.admin-search:focus,
+.admin-search:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--focus-ring);
 }
 
 .admin-search::placeholder {
@@ -336,7 +357,7 @@
 
 .admin-data-row {
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition: background var(--dur-micro) var(--ease-out);
 }
 
 .admin-data-row:hover {

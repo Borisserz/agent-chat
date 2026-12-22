@@ -1,7 +1,7 @@
 /** Agent Chat left rail — modular shell composing search, pinned, folders, recent, and footer. */
 
 import { useMemo, useState } from "react";
-import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus } from "../../../shared/ui/icons";
+import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus, IconX } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { useChatSearch } from "../hooks/useChatSearch";
@@ -40,7 +40,7 @@ type Props = {
 };
 
 function SectionLabel({ children }: { children: string }) {
-  return <p className="hist-section-label sidebar-label">{children}</p>;
+  return <p className="hist-section-label">{children}</p>;
 }
 
 export function Sidebar({
@@ -86,64 +86,47 @@ export function Sidebar({
     <aside
       className={`sidebar${collapsed ? " is-collapsed" : ""}`}
       aria-label="Навигация Agent Chat"
+      aria-hidden={collapsed}
     >
-      <div className="sidebar-top">
-        <div className="sidebar-brand">
-          <IconBrandMark size={collapsed ? 26 : 28} />
-          <div className="sidebar-brand-text sidebar-label" aria-hidden={collapsed}>
+      <div className="sidebar-inner">
+        <div className="sidebar-top">
+          <div className="sidebar-brand">
+            <IconBrandMark size={24} />
             <span className="sidebar-word">Agent Chat</span>
           </div>
+          <button
+            type="button"
+            className="sidebar-collapse"
+            onClick={onToggle}
+            aria-label="Свернуть меню"
+            title="Свернуть меню (⌘\)"
+            tabIndex={collapsed ? -1 : 0}
+          >
+            <IconPanelLeft size={16} />
+          </button>
         </div>
-        <button
-          type="button"
-          className={releaseUnseen ? "sidebar-release is-unseen" : "sidebar-release"}
-          onClick={onOpenRelease}
-          title="Что нового"
-          aria-label={
-            releaseUnseen
-              ? `Версия ${releaseVersion}, есть что нового`
-              : `Версия ${releaseVersion}, что нового`
-          }
-        >
-          <span className="sidebar-release-ver">
-            {releaseVersion}
-            {releaseUnseen ? <span className="sidebar-release-dot" aria-hidden /> : null}
-          </span>
-        </button>
-        <button
-          type="button"
-          className="sidebar-collapse"
-          onClick={onToggle}
-          aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
-          title={collapsed ? "Развернуть" : "Свернуть"}
-        >
-          <IconPanelLeft size={16} />
-        </button>
-      </div>
 
-      <button
-        type="button"
-        className="sidebar-new"
-        onClick={onNew}
-        title="Новый чат"
-        aria-label="Новый чат"
-      >
-        <IconPlus size={16} />
-        <span className="sidebar-label">Новый чат</span>
-      </button>
-
-      {!collapsed ? (
-        <div className="sidebar-history" role="navigation" aria-label="Чаты">
-          {history.length === 0 ? (
-            <p className="sidebar-history-empty">Пока пусто — начните первый диалог.</p>
-          ) : null}
+        <div className="sidebar-primary-actions">
+          <button
+            type="button"
+            className="sidebar-new"
+            onClick={onNew}
+            title="Новый чат"
+            aria-label="Новый чат"
+            tabIndex={collapsed ? -1 : 0}
+          >
+            <IconPlus size={15} />
+            <span>Новый чат</span>
+          </button>
 
           <SidebarSearchInput
             query={search.query}
             onQueryChange={search.setQuery}
             maxLength={searchQueryMaxLength}
           />
+        </div>
 
+        <div className="sidebar-history" role="navigation" aria-label="Чаты">
           {search.query.trim() ? (
             <SidebarSearchResults
               query={search.query}
@@ -153,6 +136,10 @@ export function Sidebar({
             />
           ) : (
             <div className="hist-stack">
+              {history.length === 0 ? (
+                <p className="sidebar-history-empty">Пока пусто — начните первый диалог.</p>
+              ) : null}
+
               {pinned.length > 0 ? (
                 <div className="hist-section">
                   <SectionLabel>Закреплённые</SectionLabel>
@@ -178,9 +165,7 @@ export function Sidebar({
                       title="Новая папка"
                       aria-label="Новая папка"
                     >
-                      <span className="hist-add-ico" aria-hidden>
-                        <IconPlus size={11} />
-                      </span>
+                      <IconPlus size={12} />
                     </button>
                   ) : null}
                 </div>
@@ -194,7 +179,7 @@ export function Sidebar({
                     }}
                   >
                     <span className="hist-create-icon" aria-hidden>
-                      <IconFolder size={15} />
+                      <IconFolder size={14} />
                     </span>
                     <input
                       value={folderName}
@@ -221,13 +206,13 @@ export function Sidebar({
                         setFolderName("");
                       }}
                     >
-                      ×
+                      <IconX size={13} />
                     </button>
                   </form>
                 ) : null}
 
                 {folders.length === 0 && !creating ? (
-                  <p className="hist-hint sidebar-label">Нет папок</p>
+                  <p className="hist-hint">Нет папок</p>
                 ) : (
                   <div className="hist-folders">
                     {folders.map((folder) => (
@@ -265,15 +250,18 @@ export function Sidebar({
             </div>
           )}
         </div>
-      ) : null}
 
-      <SidebarFooter
-        collapsed={collapsed}
-        currentUser={currentUser}
-        onAdmin={onAdmin}
-        onSettings={onSettings}
-        onSignOut={onSignOut}
-      />
+        <SidebarFooter
+          collapsed={collapsed}
+          currentUser={currentUser}
+          releaseVersion={releaseVersion}
+          releaseUnseen={releaseUnseen}
+          onOpenRelease={onOpenRelease}
+          onAdmin={onAdmin}
+          onSettings={onSettings}
+          onSignOut={onSignOut}
+        />
+      </div>
     </aside>
   );
 }

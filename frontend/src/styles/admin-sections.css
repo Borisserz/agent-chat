@@ -108,10 +108,20 @@
   height: 2.3rem;
   padding: 0 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--surface);
   color: var(--ink);
   font-size: 0.86rem;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.admin-field input:focus,
+.admin-field input:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--focus-ring);
 }
 
 .admin-actions {
@@ -230,7 +240,7 @@
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition: background var(--dur-micro) var(--ease-out);
 }
 
 .admin-model-row:hover {
@@ -354,6 +364,16 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
   flex-shrink: 0;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.admin-days-input:focus,
+.admin-days-input:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--focus-ring);
 }
 
 /* Theme preview cards */
@@ -407,23 +427,18 @@
 
 .admin-theme-preview.is-light {
   background:
-    radial-gradient(ellipse 90% 55% at 60% -10%, rgba(16, 46, 128, 0.09), transparent 72%),
-    linear-gradient(90deg, #f1f3f7 26%, #f7f8fa 26%);
+    radial-gradient(ellipse 90% 50% at 62% -12%, rgba(36, 86, 198, 0.08), transparent 72%),
+    linear-gradient(90deg, #f1f3f6 26%, #f8f9fb 26%);
 }
 
 .admin-theme-preview.is-dark {
   background:
-    radial-gradient(
-      ellipse 95% 65% at 62% -15%,
-      rgba(12, 46, 138, 0.65),
-      rgba(7, 24, 76, 0.22) 48%,
-      transparent 78%
-    ),
-    linear-gradient(90deg, #0d1017 26%, #090b10 26%);
+    radial-gradient(ellipse 90% 55% at 62% -14%, rgba(107, 155, 245, 0.16), transparent 72%),
+    linear-gradient(90deg, #101218 26%, #0c0d11 26%);
 }
 
 .admin-theme-preview.is-system {
-  background: linear-gradient(115deg, #f7f8fa 0% 50%, #090b10 50% 100%);
+  background: linear-gradient(115deg, #f8f9fb 0% 50%, #0c0d11 50% 100%);
 }
 
 @media (max-width: 820px) {

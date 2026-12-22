@@ -1,4 +1,4 @@
-/** Stick-to-bottom chat scrolling with smooth non-blocking stream follow and table pinning. */
+/** Stick-to-bottom chat scrolling with smooth non-blocking stream follow and active table pinning. */
 
 import {
   useCallback,
@@ -23,10 +23,19 @@ type Deps = {
   stickBottom: MutableRefObject<boolean>;
 };
 
-function lastMessageTableHeader(el: HTMLElement): HTMLElement | null {
+/**
+ * Only returns the active table's thead when the LAST rendered markdown block
+ * inside the last message is a table. Once prose continues after a table,
+ * auto-scroll smoothly resumes instead of freezing forever.
+ */
+function activeTrailingTableHeader(el: HTMLElement): HTMLElement | null {
   const messages = el.querySelectorAll(":scope > [data-msg-row]");
   const last = messages[messages.length - 1];
-  const header = last?.querySelector("thead");
+  if (!last) return null;
+  const blocks = last.querySelectorAll(".msg-md-block");
+  const lastBlock = blocks[blocks.length - 1];
+  if (!lastBlock || !lastBlock.querySelector(".msg-table-wrap")) return null;
+  const header = lastBlock.querySelector("thead");
   return header instanceof HTMLElement ? header : null;
 }
 
@@ -36,6 +45,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const lastScrollTopRef = useRef(0);
   const programmaticScrollRef = useRef(false);
   const prevMsgCountRef = useRef(msgs.length);
+  const prevFirstIdRef = useRef<string | null>(msgs[0]?.id ?? null);
   const touchStartYRef = useRef<number | null>(null);
 
   const stopScrollLoop = useCallback(() => {
@@ -66,7 +76,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const pinToBottom = useCallback(() => {
     const el = messagesRef.current;
     if (!el || !stickBottom.current) return;
-    const header = lastMessageTableHeader(el);
+    const header = activeTrailingTableHeader(el);
     const pad = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0;
     const headerTop = header
       ? header.getBoundingClientRect().top - el.getBoundingClientRect().top
@@ -193,38 +203,78 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   useEffect(() => {
     const el = messagesRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(pinToBottom);
+    const observed = new Set<Element>();
+
+    const followGrowth = () => {
+      if (!stickBottom.current) return;
+      if (activeTrailingTableHeader(el)) {
+        pinToBottom();
+      } else {
+        startSmoothFollow(false);
+      }
+    };
+
+    const ro = new ResizeObserver(followGrowth);
     ro.observe(el);
-    for (const child of el.children) ro.observe(child);
+
+    const syncChildren = () => {
+      const current = new Set(Array.from(el.children));
+      for (const node of observed) {
+        if (!current.has(node)) {
+          ro.unobserve(node);
+          observed.delete(node);
+        }
+      }
+      for (const node of current) {
+        if (!observed.has(node)) {
+          ro.observe(node);
+          observed.add(node);
+        }
+      }
+    };
+
+    syncChildren();
     const mo = new MutationObserver(() => {
-      for (const child of el.children) ro.observe(child);
-      pinToBottom();
+      syncChildren();
+      followGrowth();
     });
     mo.observe(el, { childList: true });
     return () => {
       mo.disconnect();
       ro.disconnect();
+      observed.clear();
     };
-  }, [messagesRef, pinToBottom]);
+  }, [messagesRef, pinToBottom, startSmoothFollow, stickBottom]);
 
   useEffect(() => {
     const el = messagesRef.current;
     const prevCount = prevMsgCountRef.current;
+    const firstId = msgs[0]?.id ?? null;
+    const threadSwitched = prevFirstIdRef.current !== firstId;
     prevMsgCountRef.current = msgs.length;
+    prevFirstIdRef.current = firstId;
+
     if (msgs.length === 0) {
       stickBottom.current = true;
       setShowScrollBottom(false);
       stopScrollLoop();
       return;
     }
-    if (msgs.length > prevCount && msgs.slice(prevCount).some((m) => m.role === "user")) {
+
+    const appendedUser =
+      msgs.length > prevCount && msgs.slice(prevCount).some((m) => m.role === "user");
+    if (threadSwitched || appendedUser) {
       stickBottom.current = true;
       setShowScrollBottom(false);
     }
-    if (stickBottom.current && el && lastMessageTableHeader(el)) {
+
+    const lastMsg = msgs[msgs.length - 1];
+    const isInitialLoad = prevCount === 0 || threadSwitched;
+
+    if (stickBottom.current && el && activeTrailingTableHeader(el)) {
       pinToBottom();
     } else if (stickBottom.current) {
-      startSmoothFollow(true);
+      startSmoothFollow(isInitialLoad && !lastMsg?.streaming);
     } else if (el) {
       syncScrollBottomFlag(el);
     }

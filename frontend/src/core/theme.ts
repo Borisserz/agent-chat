@@ -29,9 +29,31 @@ export function applyTheme(preference: ThemePreference = readThemePreference()):
   return resolved;
 }
 
+export function applyThemeWithTransition(
+  preference: ThemePreference = readThemePreference(),
+): void {
+  if (typeof document === "undefined") {
+    applyTheme(preference);
+    return;
+  }
+  const reduced =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => unknown;
+  };
+  if (reduced || typeof doc.startViewTransition !== "function") {
+    applyTheme(preference);
+    return;
+  }
+  doc.startViewTransition(() => {
+    applyTheme(preference);
+  });
+}
+
 export function saveThemePreference(preference: ThemePreference): ThemePreference {
   writeStorage(STORAGE_KEYS.theme, preference);
-  applyTheme(preference);
+  applyThemeWithTransition(preference);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(THEME_CHANGED_EVENT));
   }
@@ -58,7 +80,10 @@ export function watchSystemTheme(): () => void {
   if (typeof window === "undefined") return () => {};
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const onChange = () => {
-    if (readThemePreference() === "system") applyTheme("system");
+    if (readThemePreference() === "system") {
+      applyTheme("system");
+      window.dispatchEvent(new Event(THEME_CHANGED_EVENT));
+    }
   };
   media.addEventListener("change", onChange);
   return () => media.removeEventListener("change", onChange);

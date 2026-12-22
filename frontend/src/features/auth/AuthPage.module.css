@@ -4,91 +4,84 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
+  padding: var(--space-5) var(--space-4);
   background: var(--bg-canopy), var(--bg-app);
+  overflow-y: auto;
 }
 
 .card {
   width: 100%;
   max-width: 380px;
-  padding: 30px 26px 26px;
+  margin: auto 0;
+  padding: var(--space-5) var(--space-5) var(--space-5);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--sheet) 92%, transparent);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lift);
-  backdrop-filter: blur(12px);
+  background: var(--sheet);
+  border: 1px solid var(--border);
+  box-shadow: var(--inset-highlight, none), var(--shadow-card);
   color: var(--ink);
 }
 
 .brand {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
-  margin-bottom: 20px;
+  align-items: flex-start;
+  text-align: left;
+  margin-bottom: var(--space-5);
 }
 
-.logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  margin-bottom: 12px;
+.logoMark {
+  margin-bottom: var(--space-3);
+  color: var(--primary);
 }
 
 .title {
   margin: 0;
-  font-size: 18px;
+  font-size: 1.2rem;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--ink);
 }
 
 .subtitle {
-  margin: 4px 0 0;
-  font-size: 13px;
+  margin: var(--space-1) 0 0;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
 .notice {
-  margin-bottom: 14px;
-  padding: 9px 12px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 0.82rem;
   color: var(--ink-2);
 }
 
 .error {
-  margin-bottom: 14px;
-  padding: 9px 12px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 10%, var(--sheet));
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
-  font-size: 13px;
+  background: color-mix(in oklch, var(--danger) 10%, var(--sheet));
+  border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
+  font-size: 0.82rem;
   color: var(--danger);
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .label {
-  font-size: 12px;
+  font-size: 0.8rem;
   font-weight: 500;
   color: var(--ink-2);
 }
@@ -101,18 +94,21 @@
 
 .input {
   width: 100%;
-  height: 36px;
-  padding: 0 11px;
-  border-radius: 10px;
+  height: 42px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--paper);
+  background: var(--bg-app);
   color: var(--ink);
-  font-size: 14px;
-  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease, background var(--dur-fast) ease;
+  font-size: 0.9rem;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
 }
 
 .inputWithBtn {
-  padding-right: 36px;
+  padding-right: 42px;
 }
 
 .input::placeholder {
@@ -128,18 +124,21 @@
 
 .eyeBtn {
   position: absolute;
-  right: 6px;
+  right: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    background var(--dur-micro) var(--ease-out);
 }
 
 .eyeBtn:hover {
@@ -148,34 +147,41 @@
 }
 
 .submitBtn {
-  margin-top: 6px;
+  margin-top: var(--space-1);
   width: 100%;
-  height: 38px;
+  height: 42px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--primary);
   color: var(--on-primary);
-  font-size: 14px;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--dur-fast) ease, opacity var(--dur-fast) ease;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
 }
 
 .submitBtn:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 
+.submitBtn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
 .submitBtn:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
 .switchRow {
-  margin-top: 16px;
-  padding-top: 14px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--rule);
   text-align: center;
-  font-size: 13px;
+  font-size: 0.84rem;
   color: var(--muted);
 }
 
@@ -199,5 +205,20 @@
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 767px) {
+  .card {
+    padding: var(--space-4);
+  }
+
+  .input {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .submitBtn {
+    height: 44px;
+  }
 }

@@ -99,9 +99,7 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
     <main className={styles.page}>
       <section className={styles.card} aria-labelledby="auth-heading">
         <div className={styles.brand}>
-          <div className={styles.logo}>
-            <IconBrandMark size={28} />
-          </div>
+          <IconBrandMark size={30} className={styles.logoMark} />
           <h1 id="auth-heading" className={styles.title}>
             {isSignup ? "Регистрация в Agent Chat" : "Вход в Agent Chat"}
           </h1>

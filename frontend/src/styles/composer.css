@@ -1,26 +1,45 @@
-/* Minimal chat composer, 40k context ring, and organic nocturnal-sapphire generation aura. */
+/* Chat composer dock, fade scrim, context ring, and precision Send/Stop morph. */
 
 .composer-wrap {
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  padding: 0.55rem 0.65rem 0.95rem;
-  border-top: 1px solid transparent;
-  background: transparent;
+  padding: 0.45rem 0 0.95rem;
+  background: var(--bg-app);
+  z-index: 6;
+}
+
+/* Soft scroll fade mask above composer */
+.composer-wrap::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -36px;
+  height: 36px;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    var(--bg-app) 14%,
+    color-mix(in oklch, var(--bg-app) 0%, transparent) 100%
+  );
 }
 
 .composer-stack {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  width: 100%;
+  width: min(100% - var(--chat-gutter) * 2, var(--chat-column));
+  margin-inline: auto;
   min-width: 0;
-  box-sizing: border-box;
 }
 
 .composer-limit {
   margin: 0;
-  padding: 0 0.35rem;
+  padding: 0 0.25rem;
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
   color: var(--muted-2);
@@ -36,17 +55,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin: 0 0.85rem 0.35rem;
-  padding: 0.45rem 0.75rem;
-  border-radius: 12px;
+  width: min(100% - var(--chat-gutter) * 2, var(--chat-column));
+  margin: 0 auto 0.35rem;
+  padding: 0.48rem 0.78rem;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--sheet);
   font-size: 0.82rem;
   color: var(--ink-2);
+  flex-shrink: 0;
+  z-index: 7;
 }
 
 .generation-banner-stop {
-  border: 1px solid var(--border-strong);
+  border: 1px solid transparent;
   background: var(--primary);
   color: var(--on-primary);
   border-radius: 999px;
@@ -54,7 +76,7 @@
   font-size: 0.78rem;
   font-weight: 550;
   cursor: pointer;
-  transition: background var(--dur-fast) ease;
+  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .generation-banner-stop:hover {
@@ -68,14 +90,11 @@
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  max-width: 100%;
-  margin-inline: 0;
-  padding: 0.48rem 0.55rem 0.48rem 1rem;
+  padding: 0.5rem 0.55rem 0.5rem 1rem;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 14px;
   background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
-  overflow: visible;
+  box-shadow: var(--inset-highlight, none), var(--shadow-sheet);
   transition:
     box-shadow var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
@@ -85,17 +104,12 @@
   align-items: flex-end;
 }
 
-.composer-wrap.is-stage-wide .composer,
-.composer-wrap.is-empty-stage .composer {
-  max-width: 100%;
-  margin-inline: 0;
-}
-
 .composer:focus-within {
   border-color: var(--border-strong);
   box-shadow:
+    var(--inset-highlight, none),
     var(--shadow-sheet-focus),
-    0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+    0 0 0 1px color-mix(in oklch, var(--accent) 28%, transparent);
 }
 
 .composer-input {
@@ -103,16 +117,16 @@
   min-width: 0;
   width: 100%;
   margin: 0;
-  padding: 0;
+  padding: 0.12rem 0;
   border: none;
   border-radius: 0;
   background: transparent;
   resize: none;
-  min-height: 0;
-  max-height: 8.5rem;
+  min-height: 1.5rem;
+  max-height: 10rem;
   line-height: 1.5;
   font: inherit;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   color: var(--ink);
   overflow-y: auto;
   white-space: pre-wrap;
@@ -145,7 +159,7 @@
   border-radius: 999px;
   cursor: default;
   outline: none;
-  transition: background var(--dur-fast) ease;
+  transition: background var(--dur-fast) var(--ease-out);
 }
 
 .context-ring:hover,
@@ -158,19 +172,19 @@
 }
 
 .context-ring-track {
-  stroke: color-mix(in srgb, var(--border-strong) 75%, transparent);
+  stroke: color-mix(in oklch, var(--border-strong) 75%, transparent);
 }
 
 .context-ring.is-empty .context-ring-track {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 .context-ring-fill {
   stroke: var(--accent);
   transition:
-    stroke-dashoffset 0.35s var(--ease-out),
-    stroke 0.25s ease,
-    opacity 0.2s ease;
+    stroke-dashoffset var(--dur-slow) var(--ease-out),
+    stroke var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
 }
 
 .context-ring.is-empty .context-ring-fill {
@@ -202,7 +216,7 @@
   transform: translateY(4px);
   box-shadow: var(--shadow-card);
   transition:
-    opacity var(--dur-fast) ease,
+    opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
   z-index: 20;
 }
@@ -213,7 +227,7 @@
   transform: translateY(0);
 }
 
-/* Send / Stop button + organic dual-veil "jellyfish / silk" generation aura */
+/* Single morphing Send <-> Stop button + crisp 1.5px GPU arc ring */
 .composer-send-wrap {
   position: relative;
   display: grid;
@@ -223,155 +237,54 @@
   flex-shrink: 0;
 }
 
-.composer-send-wrap button.send {
-  position: relative;
-  z-index: 2;
-}
-
-.composer-aura {
+.composer-stop-ring {
   position: absolute;
-  inset: -9px;
-  z-index: 1;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
   pointer-events: none;
-  opacity: 0;
-  animation: aura-enter 0.45s var(--ease-out) forwards;
+  animation: stop-ring-spin 1.15s linear infinite;
 }
 
-.composer-aura::before,
-.composer-aura::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  will-change: transform, border-radius;
+.composer-stop-track {
+  fill: none;
+  stroke: color-mix(in oklch, var(--accent) 18%, transparent);
+  stroke-width: 1.5;
 }
 
-.composer-aura::before {
-  background: radial-gradient(
-    circle at 38% 36%,
-    rgba(91, 141, 239, 0.56) 0%,
-    rgba(29, 78, 216, 0.36) 48%,
-    rgba(11, 36, 117, 0.08) 82%,
-    transparent 100%
-  );
-  filter: blur(7px);
-  border-radius: 62% 38% 54% 46% / 44% 58% 42% 56%;
-  animation:
-    silk-morph-a 6.8s ease-in-out infinite alternate,
-    silk-drift-a 11s linear infinite;
+.composer-stop-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 28 96;
 }
 
-.composer-aura::after {
-  inset: -3px;
-  background: radial-gradient(
-    circle at 64% 62%,
-    rgba(59, 111, 212, 0.36) 0%,
-    rgba(14, 42, 122, 0.24) 55%,
-    transparent 92%
-  );
-  filter: blur(11px);
-  border-radius: 46% 54% 38% 62% / 60% 40% 56% 44%;
-  animation:
-    silk-morph-b 8.4s ease-in-out infinite alternate,
-    silk-drift-b 15s linear infinite reverse;
-}
-
-:root:not([data-theme="dark"]) .composer-aura::before {
-  background: radial-gradient(
-    circle at 38% 36%,
-    rgba(30, 64, 175, 0.34) 0%,
-    rgba(37, 99, 235, 0.2) 52%,
-    transparent 95%
-  );
-}
-
-:root:not([data-theme="dark"]) .composer-aura::after {
-  background: radial-gradient(
-    circle at 64% 62%,
-    rgba(29, 78, 216, 0.2) 0%,
-    rgba(15, 38, 108, 0.1) 60%,
-    transparent 95%
-  );
-}
-
-@keyframes aura-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.84);
-  }
+@keyframes stop-ring-spin {
   to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes silk-morph-a {
-  0% {
-    border-radius: 62% 38% 54% 46% / 44% 58% 42% 56%;
-    transform: scale(0.96, 1.05);
-  }
-  50% {
-    border-radius: 42% 58% 36% 64% / 56% 42% 58% 44%;
-    transform: scale(1.07, 0.95);
-  }
-  100% {
-    border-radius: 55% 45% 63% 37% / 38% 60% 40% 62%;
-    transform: scale(1.02, 1.06);
-  }
-}
-
-@keyframes silk-morph-b {
-  0% {
-    border-radius: 46% 54% 38% 62% / 60% 40% 56% 44%;
-    transform: scale(1.05, 0.94);
-  }
-  50% {
-    border-radius: 60% 40% 58% 42% / 42% 58% 38% 62%;
-    transform: scale(0.94, 1.08);
-  }
-  100% {
-    border-radius: 38% 62% 48% 52% / 52% 46% 60% 40%;
-    transform: scale(1.06, 0.98);
-  }
-}
-
-@keyframes silk-drift-a {
-  from {
-    rotate: 0deg;
-  }
-  to {
-    rotate: 360deg;
-  }
-}
-
-@keyframes silk-drift-b {
-  from {
-    rotate: 0deg;
-  }
-  to {
-    rotate: 360deg;
+    transform: rotate(360deg);
   }
 }
 
 button.send {
+  position: relative;
+  z-index: 2;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2.1rem;
+  height: 2.1rem;
   padding: 0;
   background: var(--primary);
   color: var(--on-primary);
   border: none;
   border-radius: 999px;
-  font-weight: 600;
   cursor: pointer;
-  box-shadow: none;
   transition:
     background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast),
-    opacity var(--dur-fast),
-    transform var(--dur-fast);
-  white-space: nowrap;
+    color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
 }
 
 button.send:not(:disabled):hover {
@@ -383,40 +296,38 @@ button.send:not(:disabled):active {
 }
 
 button.send:disabled {
-  opacity: 0.28;
+  opacity: 0.3;
   background: var(--surface-3);
   color: var(--muted);
   cursor: not-allowed;
-  box-shadow: none;
 }
 
-button.send.is-stop {
-  width: 2.25rem;
-  height: 2.25rem;
-  background: var(--primary);
-  color: var(--on-primary);
+.send-glyph {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transition:
+    transform var(--dur-fast) var(--ease-tactile),
+    opacity var(--dur-micro) var(--ease-out);
 }
 
-button.send.is-stop:hover:not(:disabled) {
-  background: var(--primary-hover);
+button.send.is-stop .send-glyph-send,
+button.send:not(.is-stop) .send-glyph-stop {
+  opacity: 0;
+  transform: scale(0.55) rotate(-30deg);
+  pointer-events: none;
 }
 
-button.send.is-stop svg {
+button.send svg {
   display: block;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.send:not(:disabled):active {
-    transform: none;
+@media (max-width: 767px) {
+  .composer-wrap {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
-  .composer-aura {
-    animation: none;
-    opacity: 0.72;
-  }
-  .composer-aura::before,
-  .composer-aura::after {
-    animation: none;
-    border-radius: 999px;
-    transform: none;
+
+  .composer-input {
+    font-size: 16px;
   }
 }

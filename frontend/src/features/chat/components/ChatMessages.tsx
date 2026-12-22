@@ -1,10 +1,10 @@
-/** Minimal chat transcript: user bubbles + bot Markdown replies + CSS entrance animations. */
+/** Command-Dock chat transcript: left-border prompts, quiet rhythm, no history stagger, shimmer wait. */
 
-import type { CSSProperties, RefObject } from "react";
-import { CopyButton } from "../../../shared/ui/CopyButton";
-import { IconBrandMark } from "../../../shared/ui/icons";
-import type { ChatMsg } from "../../../types/chat";
+import { useRef, type CSSProperties, type RefObject } from "react";
 import { MarkdownRenderer } from "../../../shared/markdown";
+import { CopyButton } from "../../../shared/ui/CopyButton";
+import { IconChevron } from "../../../shared/ui/icons";
+import type { ChatMsg } from "../../../types/chat";
 import { EmptyState } from "./EmptyState";
 
 type Props = {
@@ -14,45 +14,67 @@ type Props = {
   onCopied?: () => void;
 };
 
-export function ChatMessages({
-  msgs,
-  sessionTitle = null,
-  messagesRef,
-  onCopied,
-}: Props) {
-  const showSessionHead = Boolean(sessionTitle && msgs.length > 0);
+const USER_COLLAPSE_LIMIT = 600;
+
+export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const prevFirstIdRef = useRef<string | null>(null);
+
+  const firstId = msgs[0]?.id ?? null;
+  const threadReset = prevFirstIdRef.current !== firstId || msgs.length === 0;
+  if (threadReset) {
+    seenIdsRef.current = new Set(msgs.map((m) => m.id));
+    prevFirstIdRef.current = firstId;
+  }
+
+  const freshIds = new Set<string>();
+  if (!threadReset) {
+    const newMsgs = msgs.filter((m) => !seenIdsRef.current.has(m.id));
+    // Animate only incremental turns (1–2 new messages), never bulk history loads.
+    if (newMsgs.length > 0 && newMsgs.length <= 2) {
+      for (const m of newMsgs) freshIds.add(m.id);
+    }
+    for (const m of newMsgs) seenIdsRef.current.add(m.id);
+  }
+
+  let lastBotIdx = -1;
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    if (msgs[i].role === "bot") {
+      lastBotIdx = i;
+      break;
+    }
+  }
 
   return (
     <div className="messages" ref={messagesRef}>
-      {showSessionHead ? (
-        <header className="chat-session-head">
-          <h1 className="chat-session-title" title={sessionTitle || undefined}>
-            {sessionTitle}
-          </h1>
-        </header>
-      ) : null}
-
       {msgs.length === 0 ? <EmptyState /> : null}
 
-      {msgs.map((m, mi) => {
-        const userCollapseIntent = m.role === "user" && m.text.length > 180;
+      {msgs.map((m, idx) => {
+        const userCollapseIntent =
+          m.role === "user" && m.text.length > USER_COLLAPSE_LIMIT;
+        const animateEnter = freshIds.has(m.id);
+        const isLastBot = m.role === "bot" && idx === lastBotIdx;
 
         return (
           <div
             key={m.id}
             data-msg-row=""
-            className={`msg ${m.role}`}
-            style={{ "--msg-delay": `${Math.min(mi * 25, 140)}ms` } as CSSProperties}
+            className={`msg ${m.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}`}
+            style={animateEnter ? ({ "--msg-delay": "0ms" } as CSSProperties) : undefined}
           >
             {m.role === "user" ? (
               <div className="msg-user-stack">
                 {userCollapseIntent ? (
                   <details className="msg-intent-fold">
                     <summary className="msg-intent-summary">
-                      <span className="msg-intent-label">Запрос</span>
+                      <span className="msg-intent-head">
+                        <IconChevron size={13} className="msg-intent-chev" />
+                        <span className="msg-intent-label">
+                          Длинный запрос ({m.text.length} симв.) · Показать полностью
+                        </span>
+                      </span>
                       <span className="msg-intent-preview">
-                        {m.text.slice(0, 88).trim()}
-                        {m.text.length > 88 ? "…" : ""}
+                        {m.text.slice(0, 140).trim()}…
                       </span>
                     </summary>
                     <div className="msg-body msg-pre">{m.text}</div>
@@ -70,40 +92,37 @@ export function ChatMessages({
                 </div>
               </div>
             ) : (
-              <div className="msg-row">
-                <span className="msg-avatar">
-                  <IconBrandMark size={28} />
-                </span>
-                <div className="msg-bot-stack">
-                  {m.pending && !m.text.trim() ? (
-                    <p className="agent-wait">Отвечаю…</p>
-                  ) : null}
+              <div className="msg-bot-stack">
+                {m.pending && !m.text.trim() ? (
+                  <p className="agent-wait">Думает…</p>
+                ) : null}
 
-                  {m.text.trim() ? (
-                    <MarkdownRenderer
+                {m.text.trim() ? (
+                  <MarkdownRenderer
+                    text={m.text}
+                    streaming={Boolean(m.streaming)}
+                    onCopied={onCopied}
+                  />
+                ) : null}
+
+                {m.error ? (
+                  <div className="msg-error-block">
+                    <p className="err">{m.error}</p>
+                  </div>
+                ) : null}
+
+                {!m.error ? (
+                  <div
+                    className={`msg-actions${m.pending || m.streaming || !m.text.trim() ? " is-hidden" : ""}`}
+                  >
+                    <CopyButton
                       text={m.text}
-                      streaming={Boolean(m.streaming)}
+                      label="Копировать"
+                      copiedLabel="Скопировано"
                       onCopied={onCopied}
                     />
-                  ) : null}
-
-                  {m.error ? (
-                    <div className="msg-error-block">
-                      <p className="err">{m.error}</p>
-                    </div>
-                  ) : null}
-
-                  {!m.pending && !m.error && m.text.trim() ? (
-                    <div className="msg-actions">
-                      <CopyButton
-                        text={m.text}
-                        label="Копировать"
-                        copiedLabel="Скопировано"
-                        onCopied={onCopied}
-                      />
-                    </div>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>

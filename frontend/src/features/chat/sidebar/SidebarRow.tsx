@@ -1,10 +1,11 @@
-/** Sidebar chat history row with inline rename, context menu, pin, and folder move. */
+/** Sidebar chat history row with hover/touch menu trigger, portal context menu, and pin. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatDateTime } from "../../../core/format";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
-import { IconChevron, IconPin } from "../../../shared/ui/icons";
+import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { clampMenuPoint } from "./menuPosition";
 
@@ -63,28 +64,23 @@ export function SidebarRow({
     };
   }, [menu]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menu || !menuRef.current) return;
-    const id = window.requestAnimationFrame(() => {
-      const node = menuRef.current;
-      if (!node) return;
-      const box = node.getBoundingClientRect();
-      const next = clampMenuPoint(
-        { x: menu.x, y: menu.y },
-        { width: box.width, height: box.height },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      if (next.x === menu.x && next.y === menu.y) return;
-      setMenu((cur) => (cur ? { ...cur, x: next.x, y: next.y } : cur));
-    });
-    return () => window.cancelAnimationFrame(id);
+    const box = menuRef.current.getBoundingClientRect();
+    const next = clampMenuPoint(
+      { x: menu.x, y: menu.y },
+      { width: box.width, height: box.height },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    if (next.x === menu.x && next.y === menu.y) return;
+    setMenu((cur) => (cur ? { ...cur, x: next.x, y: next.y } : cur));
   }, [menu]);
 
   const askDelete = () => {
     void (async () => {
       const ok = await confirm({
         title: "Удалить чат?",
-        eyebrow: "чат · удаление",
+        eyebrow: "Чат",
         message: `Чат «${item.title}» пропадёт из списка.`,
         confirmLabel: "Удалить",
         danger: true,
@@ -95,7 +91,7 @@ export function SidebarRow({
 
   return (
     <li
-      className={`hist-row${item.pinned ? " is-pinned" : ""}${active ? " is-active" : ""}`}
+      className={`hist-row${item.pinned ? " is-pinned" : ""}${active ? " is-active" : ""}${menu ? " is-menu-open" : ""}`}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -112,121 +108,153 @@ export function SidebarRow({
           value={rename.draft}
           autoFocus
           maxLength={titleMaxLength}
+          aria-label="Новое название чата"
           onChange={(e) => rename.setDraft(e.target.value)}
           onBlur={rename.commitRename}
           onKeyDown={rename.handleKeyDown}
         />
       ) : (
-        <button
-          type="button"
-          className="sidebar-history-item"
-          aria-current={active ? "page" : undefined}
-          onClick={onOpen}
-          title={item.title}
-        >
-          {item.pinned ? <IconPin size={12} className="hist-pin-mark" /> : null}
-          <span className="sidebar-history-title">{item.title}</span>
-          <span className="sidebar-history-meta">
-            {generating ? "Пишет ответ…" : formatDateTime(item.savedAt)}
-          </span>
-        </button>
+        <>
+          <button
+            type="button"
+            className="sidebar-history-item"
+            aria-current={active ? "page" : undefined}
+            onClick={onOpen}
+            title={item.title}
+          >
+            <span className="sidebar-history-title-row">
+              {item.pinned ? <IconPin size={12} className="hist-pin-mark" /> : null}
+              <span className="sidebar-history-title">{item.title}</span>
+            </span>
+            <span className="sidebar-history-meta">
+              {generating ? "Пишет ответ…" : formatDateTime(item.savedAt)}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="hist-row-more"
+            aria-label="Действия с чатом"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(menu)}
+            title="Действия"
+            onClick={(event) => {
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMenu((cur) =>
+                cur
+                  ? null
+                  : {
+                      x: rect.right - 168,
+                      y: rect.bottom + 4,
+                      folderOpen: false,
+                    },
+              );
+            }}
+          >
+            <IconMoreHorizontal size={15} />
+          </button>
+        </>
       )}
-      {menu ? (
-        <div
-          ref={menuRef}
-          className="hist-context"
-          role="menu"
-          style={{ left: menu.x, top: menu.y }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onTogglePin();
-              setMenu(null);
-            }}
-          >
-            {item.pinned ? "Открепить" : "Закрепить"}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              rename.startRename();
-              setMenu(null);
-            }}
-          >
-            Переименовать
-          </button>
-          {generating && onStop ? (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onStop();
-                setMenu(null);
-              }}
+
+      {menu && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="hist-context"
+              role="menu"
+              style={{ left: menu.x, top: menu.y }}
             >
-              Остановить
-            </button>
-          ) : null}
-          <div className="hist-context-sub">
-            <button
-              type="button"
-              role="menuitem"
-              aria-expanded={menu.folderOpen}
-              onClick={() =>
-                setMenu((cur) =>
-                  cur ? { ...cur, folderOpen: !cur.folderOpen } : cur,
-                )
-              }
-            >
-              В папку
-              <IconChevron size={12} className={menu.folderOpen ? "is-open" : ""} />
-            </button>
-            {menu.folderOpen ? (
-              <div className="hist-context-folders" role="group">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onTogglePin();
+                  setMenu(null);
+                }}
+              >
+                {item.pinned ? "Открепить" : "Закрепить"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  rename.startRename();
+                  setMenu(null);
+                }}
+              >
+                Переименовать
+              </button>
+              {generating && onStop ? (
                 <button
                   type="button"
                   role="menuitem"
-                  className={!item.folderId ? "is-active" : undefined}
                   onClick={() => {
-                    onMoveToFolder(null);
+                    onStop();
                     setMenu(null);
                   }}
                 >
-                  Без папки
+                  Остановить
                 </button>
-                {folders.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    role="menuitem"
-                    className={item.folderId === f.id ? "is-active" : undefined}
-                    onClick={() => {
-                      onMoveToFolder(f.id);
-                      setMenu(null);
-                    }}
-                  >
-                    {f.name}
-                  </button>
-                ))}
+              ) : null}
+              <div className="hist-context-sub">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={menu.folderOpen}
+                  onClick={() =>
+                    setMenu((cur) =>
+                      cur ? { ...cur, folderOpen: !cur.folderOpen } : cur,
+                    )
+                  }
+                >
+                  В папку
+                  <IconChevron size={12} className={menu.folderOpen ? "is-open" : ""} />
+                </button>
+                {menu.folderOpen ? (
+                  <div className="hist-context-folders" role="group">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={!item.folderId ? "is-active" : undefined}
+                      onClick={() => {
+                        onMoveToFolder(null);
+                        setMenu(null);
+                      }}
+                    >
+                      Без папки
+                    </button>
+                    {folders.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="menuitem"
+                        className={item.folderId === f.id ? "is-active" : undefined}
+                        onClick={() => {
+                          onMoveToFolder(f.id);
+                          setMenu(null);
+                        }}
+                      >
+                        {f.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            className="is-danger"
-            onClick={() => {
-              setMenu(null);
-              askDelete();
-            }}
-          >
-            Удалить
-          </button>
-        </div>
-      ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                onClick={() => {
+                  setMenu(null);
+                  askDelete();
+                }}
+              >
+                Удалить
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
     </li>
   );
 }

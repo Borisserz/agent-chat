@@ -46,7 +46,7 @@
   border: 1px solid var(--code-border);
   background: var(--code-bg);
   overflow: hidden;
-  box-shadow: 0 1px 2px rgba(8, 12, 24, 0.08);
+  box-shadow: var(--inset-highlight, none), var(--shadow-card);
 }
 
 .md-code-head {
@@ -93,8 +93,9 @@
   padding: 0.9rem 1rem;
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: 0.84rem;
-  line-height: 1.62;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  font-feature-settings: "liga" 0, "calt" 1;
   tab-size: 2;
   color: var(--ink-2);
 }
@@ -110,11 +111,11 @@
 /* Inline code pill */
 .md-inline-code {
   font-family: var(--mono);
-  font-size: 0.86em;
-  padding: 0.14em 0.42em;
-  border-radius: 6px;
-  border: 1px solid var(--code-border);
-  background: var(--surface-2);
+  font-size: 0.875em;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+  border: 1px solid color-mix(in oklch, var(--ink) 9%, transparent);
+  background: color-mix(in oklch, var(--ink) 5.5%, transparent);
   color: var(--ink);
   word-break: break-word;
 }
@@ -153,28 +154,28 @@
   padding-left: 1.4em;
 }
 
-/* Syntax highlighting — Light theme (Sapphire & Slate) */
+/* Syntax highlighting — Light theme (Obsidian Linear Pro) */
 :root {
   --hl-keyword: #1e40af;
-  --hl-string: #047857;
-  --hl-number: #b45309;
-  --hl-title: #0f4c81;
-  --hl-attr: #0369a1;
-  --hl-comment: #6b7280;
+  --hl-string: #166534;
+  --hl-number: #9a4a12;
+  --hl-title: #0f5c6e;
+  --hl-attr: #334155;
+  --hl-comment: #5b6578;
   --hl-built: #0f766e;
-  --hl-meta: #334155;
+  --hl-meta: #475569;
   --hl-add: #047857;
-  --hl-del: #dc2626;
+  --hl-del: #c81e1e;
 }
 
-/* Syntax highlighting — Dark theme (Nocturnal Sapphire & Ice) */
+/* Syntax highlighting — Dark theme (Obsidian Linear Pro) */
 :root[data-theme="dark"] {
-  --hl-keyword: #74a3f7;
-  --hl-string: #6ee7b7;
-  --hl-number: #fbbf24;
-  --hl-title: #93c5fd;
-  --hl-attr: #7dd3fc;
-  --hl-comment: #7c8aa6;
+  --hl-keyword: #7aa2f7;
+  --hl-string: #7dd8a5;
+  --hl-number: #e5a858;
+  --hl-title: #7dcfff;
+  --hl-attr: #b4c2dc;
+  --hl-comment: #7d89a0;
   --hl-built: #5eead4;
   --hl-meta: #94a3b8;
   --hl-add: #34d399;

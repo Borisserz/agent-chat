@@ -17,12 +17,31 @@ export type MarkdownBlock =
     };
 
 function splitTableRow(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((cell) => cell.trim());
+  const inner = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let buf = "";
+  let inCode = false;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === "\\" && i + 1 < inner.length && inner[i + 1] === "|") {
+      buf += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      buf += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(buf.trim());
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  cells.push(buf.trim());
+  return cells;
 }
 
 function finishPipeRow(line: string): string {
@@ -83,6 +102,7 @@ function stabilizeProseForStream(raw: string): string {
   text = text.replace(/!\[[^\]]*\]\([^)\n]*$/g, "");
   text = text.replace(/!\[[^\]]*$/g, "");
   text = text.replace(/(?:^|\n)#{1,6}[ \t]*$/, "");
+  text = text.replace(/(?:^|\n)[ \t]*(`{1,2}|~{1,2})[ \t]*$/, "");
 
   const lines = text.split("\n");
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
@@ -111,6 +131,21 @@ function stabilizeProseForStream(raw: string): string {
   const lastBreak = text.lastIndexOf("\n\n");
   const head = lastBreak >= 0 ? text.slice(0, lastBreak + 2) : "";
   let tail = lastBreak >= 0 ? text.slice(lastBreak + 2) : text;
+
+  // Mask incomplete trailing markdown links: [label](https://... -> label
+  tail = tail.replace(/\[([^\]\n]+)\]\([^)\n]*$/g, "$1");
+
+  // Auto-close single trailing inline code backtick in tail
+  const singleTicks = (tail.match(/(?<!`)`(?!`)/g) || []).length;
+  if (singleTicks % 2 === 1) {
+    tail = tail.endsWith("`") ? tail.slice(0, -1) : `${tail}\``;
+  }
+
+  // Auto-close trailing strikethrough
+  const strikes = (tail.match(/~~/g) || []).length;
+  if (strikes % 2 === 1) {
+    tail = tail.endsWith("~~") ? tail.slice(0, -2) : `${tail}~~`;
+  }
 
   if (tail.endsWith("**")) {
     const boldMarkers = (tail.match(/\*\*/g) || []).length;
