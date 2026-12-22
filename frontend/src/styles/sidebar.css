@@ -185,8 +185,8 @@
   height: 2.05rem;
   padding: 0 0.45rem 0 0.6rem;
   border-radius: 9px;
-  border: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--sheet) 60%, var(--sidebar-bg));
+  border: 1px solid var(--border);
+  background: var(--bg-app);
   transition:
     border-color var(--dur-fast) var(--ease-out),
     background var(--dur-fast) var(--ease-out),
