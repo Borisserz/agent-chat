@@ -69,15 +69,15 @@ export function HelpModal({ open, onClose }: Props) {
           <h3 className="help-block-title" id={`help-h-${sec.id}`}>
             {sec.title}
           </h3>
-          {sec.paragraphs?.map((p) => (
-            <p key={p.slice(0, 48)} className="help-block-p">
+          {sec.paragraphs?.map((p, idx) => (
+            <p key={`${sec.id}-p-${idx}`} className="help-block-p">
               {p}
             </p>
           ))}
           {sec.bullets?.length ? (
             <ul className="help-block-list">
-              {sec.bullets.map((item) => (
-                <li key={item.slice(0, 64)}>{item}</li>
+              {sec.bullets.map((item, idx) => (
+                <li key={`${sec.id}-b-${idx}`}>{item}</li>
               ))}
             </ul>
           ) : null}

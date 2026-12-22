@@ -47,7 +47,7 @@ export function CopyButton({
   title,
   onCopied,
 }: Props) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -60,24 +60,30 @@ export function CopyButton({
 
   async function handleCopy() {
     const ok = await writeClipboard(text);
-    if (!ok) return;
-    setCopied(true);
-    onCopied?.();
+    setStatus(ok ? "copied" : "error");
+    if (ok) onCopied?.();
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
     timerRef.current = window.setTimeout(() => {
-      setCopied(false);
+      setStatus("idle");
       timerRef.current = null;
     }, 1600);
   }
 
-  const accessibleLabel = copied ? copiedLabel : title || label;
+  const copied = status === "copied";
+  const failed = status === "error";
+  const errorLabel = "Ошибка копирования";
+  const accessibleLabel = copied
+    ? copiedLabel
+    : failed
+      ? errorLabel
+      : title || label;
 
   return (
     <button
       type="button"
-      className={`copy-btn${compact ? " is-compact" : ""}${copied ? " is-copied" : ""}${className ? ` ${className}` : ""}`}
+      className={`copy-btn${compact ? " is-compact" : ""}${copied ? " is-copied" : ""}${failed ? " is-error" : ""}${className ? ` ${className}` : ""}`}
       title={accessibleLabel}
       aria-label={accessibleLabel}
       onClick={() => void handleCopy()}
@@ -88,8 +94,9 @@ export function CopyButton({
       </span>
       {!compact ? (
         <span className="copy-btn-label">
-          <span className={copied ? "is-hidden" : undefined}>{label}</span>
+          <span className={status !== "idle" ? "is-hidden" : undefined}>{label}</span>
           <span className={!copied ? "is-hidden" : undefined}>{copiedLabel}</span>
+          {failed ? <span>Ошибка</span> : null}
         </span>
       ) : null}
     </button>

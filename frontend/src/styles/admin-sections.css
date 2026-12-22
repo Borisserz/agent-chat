@@ -106,7 +106,7 @@
   padding: 0 0.75rem;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: var(--surface);
+  background: var(--sheet);
   color: var(--ink);
   font-size: 0.86rem;
   transition:
@@ -128,42 +128,6 @@
   gap: 0.55rem;
 }
 
-.admin-primary-btn {
-  height: 2.2rem;
-  padding: 0 0.95rem;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--dur-fast) ease;
-}
-
-.admin-primary-btn:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-
-.admin-ghost-btn {
-  height: 2.2rem;
-  padding: 0 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 0.84rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
-}
-
-.admin-ghost-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--ink);
-}
-
 .admin-saved-pill {
   font-size: 0.78rem;
   font-weight: 500;
@@ -173,8 +137,8 @@
 .admin-test-card {
   padding: 0.85rem 1rem;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ok) 30%, var(--border));
-  background: color-mix(in srgb, var(--ok) 7%, var(--sheet));
+  border: 1px solid color-mix(in oklch, var(--ok) 30%, var(--border));
+  background: color-mix(in oklch, var(--ok) 7%, var(--sheet));
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
@@ -218,7 +182,7 @@
   overflow-y: auto;
   border: 1px solid var(--rule);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--sheet);
 }
 
 .admin-model-list li + li {
@@ -279,7 +243,7 @@
   padding: 0.95rem 1.05rem;
   border-radius: 12px;
   border: 1px solid var(--rule);
-  background: var(--surface);
+  background: var(--sheet);
 }
 
 .admin-setting-copy {
@@ -388,7 +352,7 @@
   padding: 0.8rem;
   border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--sheet);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;

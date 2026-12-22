@@ -10,7 +10,6 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
   chat_title_max_length: 120,
   folder_name_max_length: 40,
   signup_enabled: true,
-  generation_poll_interval_ms: 400,
 };
 
 export function useAppConfig() {

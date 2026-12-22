@@ -29,6 +29,8 @@ type Props = {
   titleMaxLength: number;
 };
 
+const MENU_MIN_WIDTH = 180;
+
 export function SidebarRow({
   item,
   folders,
@@ -44,6 +46,7 @@ export function SidebarRow({
 }: Props) {
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
   const rename = useInlineRename(item.title, onRename);
   const confirm = useConfirm();
 
@@ -52,15 +55,28 @@ export function SidebarRow({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMenu(null);
     };
-    const onPointer = (event: MouseEvent) => {
-      if (menuRef.current?.contains(event.target as Node)) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (menuRef.current?.contains(target) || moreBtnRef.current?.contains(target))) {
+        return;
+      }
+      setMenu(null);
+    };
+    const onResize = () => setMenu(null);
+    const onScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && menuRef.current?.contains(target)) return;
       setMenu(null);
     };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onPointer);
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [menu]);
 
@@ -131,6 +147,7 @@ export function SidebarRow({
             </span>
           </button>
           <button
+            ref={moreBtnRef}
             type="button"
             className="hist-row-more"
             aria-label="Действия с чатом"
@@ -144,7 +161,7 @@ export function SidebarRow({
                 cur
                   ? null
                   : {
-                      x: rect.right - 168,
+                      x: rect.right - MENU_MIN_WIDTH,
                       y: rect.bottom + 4,
                       folderOpen: false,
                     },

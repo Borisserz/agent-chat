@@ -53,11 +53,8 @@ export default defineConfig(({ mode }) => {
             proxy.on("proxyRes", (proxyRes, req) => {
               warnedProxyDown = false;
               const url = String(req.url || "");
-              if (
-                !url.includes("/stream") &&
-                !url.includes("/events") &&
-                !url.includes("/chat")
-              ) {
+              const pathname = url.split("?", 1)[0];
+              if (pathname !== "/api/chat" && !/\/stream$/.test(pathname)) {
                 return;
               }
               proxyRes.headers["cache-control"] = "no-cache, no-transform";

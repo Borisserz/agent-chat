@@ -13,10 +13,25 @@ type Props = {
   onError: (value: string | null) => void;
 };
 
-function clampRetention(raw: string): number {
-  const value = Number(raw);
-  if (!raw.trim() || !Number.isFinite(value)) return 1;
-  return Math.min(3650, Math.max(1, Math.trunc(value)));
+const RETENTION_MIN = 1;
+const RETENTION_MAX = 3650;
+
+function parseRetention(raw: string): { value: number | null; error: string | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      value: null,
+      error: `Укажите число дней от ${RETENTION_MIN} до ${RETENTION_MAX}`,
+    };
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < RETENTION_MIN || value > RETENTION_MAX) {
+    return {
+      value: null,
+      error: `Введите целое число от ${RETENTION_MIN} до ${RETENTION_MAX}`,
+    };
+  }
+  return { value, error: null };
 }
 
 export function GeneralSection({ onError }: Props) {
@@ -43,11 +58,11 @@ export function GeneralSection({ onError }: Props) {
     },
   );
 
-  const parsedRetention = clampRetention(retentionDraft);
+  const retention = parseRetention(retentionDraft);
   const isDirty = Boolean(
     settings &&
       (signup !== settings.signup_enabled ||
-        parsedRetention !== settings.deleted_chat_retention_days),
+        retentionDraft.trim() !== String(settings.deleted_chat_retention_days)),
   );
 
   function resetDraft() {
@@ -58,17 +73,17 @@ export function GeneralSection({ onError }: Props) {
   }
 
   async function save() {
-    const safeRetention = clampRetention(retentionDraft);
-    setRetentionDraft(String(safeRetention));
+    if (retention.value === null) return;
     setSaving(true);
     setSavedNotice(false);
     onError(null);
     try {
       const next = await adminApi.saveSettings({
         signup_enabled: signup,
-        deleted_chat_retention_days: safeRetention,
+        deleted_chat_retention_days: retention.value,
       });
       setSettings(next);
+      setSignup(next.signup_enabled);
       setRetentionDraft(String(next.deleted_chat_retention_days));
       setSavedNotice(true);
     } catch (err) {
@@ -129,20 +144,28 @@ export function GeneralSection({ onError }: Props) {
             После срока хранения удалённые чаты очищаются, а расход токенов остаётся в статистике.
           </small>
         </div>
-        <input
-          className="admin-days-input"
-          type="number"
-          inputMode="numeric"
-          min={1}
-          max={3650}
-          aria-label="Хранение архива чатов, дней"
-          value={retentionDraft}
-          onChange={(event) => {
-            setRetentionDraft(event.target.value);
-            setSavedNotice(false);
-          }}
-          onBlur={() => setRetentionDraft(String(clampRetention(retentionDraft)))}
-        />
+        <div>
+          <input
+            className="admin-days-input"
+            type="number"
+            inputMode="numeric"
+            min={RETENTION_MIN}
+            max={RETENTION_MAX}
+            step={1}
+            aria-label="Хранение архива чатов, дней"
+            aria-invalid={Boolean(retention.error)}
+            value={retentionDraft}
+            onChange={(event) => {
+              setRetentionDraft(event.target.value);
+              setSavedNotice(false);
+            }}
+          />
+          {retention.error ? (
+            <div className="admin-field-error" role="alert">
+              {retention.error}
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {isDirty ? (
@@ -152,28 +175,23 @@ export function GeneralSection({ onError }: Props) {
             <Button variant="ghost" size="sm" onClick={resetDraft} disabled={saving}>
               Сбросить
             </Button>
-            <Button variant="primary" size="sm" onClick={() => void save()} disabled={saving}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void save()}
+              disabled={saving || Boolean(retention.error)}
+            >
               {saving ? "Сохраняю…" : "Сохранить"}
             </Button>
           </div>
         </div>
-      ) : null}
-
-      <div className="admin-actions">
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void save()}
-          disabled={saving || !isDirty}
-        >
-          {saving ? "Сохраняю…" : "Сохранить"}
-        </Button>
-        {savedNotice && !isDirty ? (
+      ) : savedNotice ? (
+        <div className="admin-actions">
           <span className="admin-saved-pill" role="status">
             Сохранено
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

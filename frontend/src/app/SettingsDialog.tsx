@@ -7,6 +7,7 @@ import {
   GeneralSection,
   UsageSection,
 } from "../features/admin";
+import { getInitials } from "../core/format";
 import { Badge } from "../shared/ui/Badge";
 import { Button } from "../shared/ui/Button";
 import {
@@ -55,6 +56,116 @@ const SYSTEM_ITEMS: NavItem[] = [
   { id: "general", label: "Общие", hint: "Регистрация и хранение архива", icon: <IconSliders size={16} /> },
 ];
 
+type ProbeStatus = "green" | "amber" | "red";
+
+type ProbeRow = {
+  id: string;
+  label: string;
+  status: ProbeStatus;
+  hint: string | null;
+};
+
+const PROBE_META: Record<ProbeStatus, { tone: "ok" | "warn" | "danger"; label: string }> = {
+  green: { tone: "ok", label: "Готово" },
+  amber: { tone: "warn", label: "Проверка" },
+  red: { tone: "danger", label: "Нет связи" },
+};
+
+function componentProbe(
+  id: string,
+  label: string,
+  value: string | undefined,
+  health: HealthSnapshot | null,
+  healthError: boolean,
+  healthChecking: boolean,
+  missingHint: string,
+): ProbeRow {
+  if (healthChecking && !health) {
+    return { id, label, status: "amber", hint: "Проверяю…" };
+  }
+  if (healthError) {
+    return { id, label, status: "red", hint: "Нет ответа от /api/health" };
+  }
+  if (!health) {
+    return { id, label, status: "amber", hint: "Проверяю…" };
+  }
+  if (value === "ok") {
+    return { id, label, status: "green", hint: null };
+  }
+  return {
+    id,
+    label,
+    status: "red",
+    hint: value ? `${missingHint} (${value})` : missingHint,
+  };
+}
+
+function buildHealthProbes(
+  health: HealthSnapshot | null,
+  healthError: boolean,
+  healthChecking: boolean,
+): ProbeRow[] {
+  const db = componentProbe(
+    "db",
+    "База данных PostgreSQL",
+    health?.db,
+    health,
+    healthError,
+    healthChecking,
+    "Нет соединения с БД",
+  );
+  const graph = componentProbe(
+    "graph",
+    "Граф агента",
+    health?.graph,
+    health,
+    healthError,
+    healthChecking,
+    "Не готов",
+  );
+  const checkpointer = componentProbe(
+    "checkpointer",
+    "Чекпоинтер",
+    health?.checkpointer,
+    health,
+    healthError,
+    healthChecking,
+    "Не готов",
+  );
+  const model = componentProbe(
+    "model",
+    "Модель LLM",
+    health?.model,
+    health,
+    healthError,
+    healthChecking,
+    "Недоступна",
+  );
+
+  const subChecks = [db, graph, checkpointer, model];
+  const anySubRed = subChecks.some((row) => row.status === "red");
+  const apiStatus: ProbeStatus =
+    healthChecking && !health
+      ? "amber"
+      : healthError
+        ? "red"
+        : health === null
+          ? "amber"
+          : health.ok === false || anySubRed
+            ? "red"
+            : "green";
+  const apiHint =
+    apiStatus === "green"
+      ? null
+      : healthError
+        ? "Сервер недоступен"
+        : health !== null && (health.ok === false || anySubRed)
+          ? "Часть сервисов недоступна"
+          : "Проверяю…";
+
+  return [{ id: "api", label: "API сервер", status: apiStatus, hint: apiHint }, ...subChecks];
+}
+
 type Props = {
   open: boolean;
   initialTab: SettingsTab;
@@ -94,66 +205,7 @@ export function SettingsDialog({
   const allItems = isAdmin ? [...PERSONAL_ITEMS, ...SYSTEM_ITEMS] : PERSONAL_ITEMS;
   const activeMeta = allItems.find((item) => item.id === tab) ?? PERSONAL_ITEMS[0];
 
-  const apiStatus =
-    healthChecking && !health ? "amber" : healthError ? "red" : health !== null ? "green" : "amber";
-  const dbStatus =
-    healthChecking && !health
-      ? "amber"
-      : healthError || (health !== null && health.db !== "ok")
-        ? "red"
-        : health?.db === "ok"
-          ? "green"
-          : "amber";
-  const modelStatus =
-    healthChecking && !health
-      ? "amber"
-      : healthError
-        ? "red"
-        : health?.model === "ok"
-          ? "green"
-          : health !== null && health.model
-            ? "red"
-            : "amber";
-
-  const probes = [
-    {
-      id: "api",
-      label: "API сервер",
-      status: apiStatus,
-      hint: apiStatus === "green" ? null : healthError ? "Сервер недоступен" : "Проверяю…",
-    },
-    {
-      id: "db",
-      label: "База данных PostgreSQL",
-      status: dbStatus,
-      hint:
-        dbStatus === "green"
-          ? null
-          : healthError
-            ? "Нет ответа от /api/health"
-            : health !== null
-              ? "Нет соединения с БД"
-              : "Проверяю…",
-    },
-    {
-      id: "model",
-      label: "Модель LLM",
-      status: modelStatus,
-      hint:
-        modelStatus === "green"
-          ? null
-          : healthError
-            ? "Нет ответа от /api/health"
-            : health !== null && health.model
-              ? `Недоступна (${health.model})`
-              : "Проверяю…",
-    },
-  ] as const;
-
-  const statusTone = (status: "green" | "amber" | "red") =>
-    status === "green" ? "ok" : status === "amber" ? "warn" : "danger";
-  const statusLabel = (status: "green" | "amber" | "red") =>
-    status === "green" ? "Готово" : status === "amber" ? "Проверка" : "Нет связи";
+  const probes = buildHealthProbes(health, healthError, healthChecking);
 
   const switchTab = (next: SettingsTab) => {
     setTab(next);
@@ -163,14 +215,27 @@ export function SettingsDialog({
     }
   };
 
-  const userInitials = currentUser
-    ? (currentUser.name || currentUser.email)
-        .trim()
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((p) => p[0]?.toUpperCase() ?? "")
-        .join("") || "A"
-    : "A";
+  const userInitials = currentUser ? getInitials(currentUser.name, currentUser.email) : "?";
+
+  const renderNavGroup = (label: string, items: NavItem[], spaced = false) => (
+    <>
+      <p className={`admin-nav-group-label${spaced ? " is-spaced" : ""}`}>{label}</p>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          aria-current={tab === item.id ? "page" : undefined}
+          className={`admin-nav-item${tab === item.id ? " is-active" : ""}`}
+          onClick={() => switchTab(item.id)}
+        >
+          <span className="admin-nav-ico" aria-hidden="true">
+            {item.icon}
+          </span>
+          <span>{item.label}</span>
+        </button>
+      ))}
+    </>
+  );
 
   return (
     <ModalDialog open={open} onClose={onClose} className="admin-panel">
@@ -185,41 +250,8 @@ export function SettingsDialog({
             </div>
 
             <nav className="admin-nav-list" aria-label="Разделы настроек">
-              <p className="admin-nav-group-label">Личное</p>
-              {PERSONAL_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={tab === item.id ? "page" : undefined}
-                  className={`admin-nav-item${tab === item.id ? " is-active" : ""}`}
-                  onClick={() => switchTab(item.id)}
-                >
-                  <span className="admin-nav-ico" aria-hidden="true">
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
-                </button>
-              ))}
-
-              {isAdmin ? (
-                <>
-                  <p className="admin-nav-group-label is-spaced">Система</p>
-                  {SYSTEM_ITEMS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-current={tab === item.id ? "page" : undefined}
-                      className={`admin-nav-item${tab === item.id ? " is-active" : ""}`}
-                      onClick={() => switchTab(item.id)}
-                    >
-                      <span className="admin-nav-ico" aria-hidden="true">
-                        {item.icon}
-                      </span>
-                      <span>{item.label}</span>
-                    </button>
-                  ))}
-                </>
-              ) : null}
+              {renderNavGroup("Личное", PERSONAL_ITEMS)}
+              {isAdmin ? renderNavGroup("Система", SYSTEM_ITEMS, true) : null}
             </nav>
           </aside>
 
@@ -316,8 +348,8 @@ export function SettingsDialog({
                     <li key={p.id} className="desk-health-row">
                       <span className={`desk-health-dot is-${p.status}`} aria-hidden="true" />
                       <span className="desk-health-label">{p.label}</span>
-                      <Badge tone={statusTone(p.status)} dot>
-                        {statusLabel(p.status)}
+                      <Badge tone={PROBE_META[p.status].tone} dot>
+                        {PROBE_META[p.status].label}
                       </Badge>
                       {p.hint ? <span className="desk-health-hint">{p.hint}</span> : null}
                     </li>
@@ -346,7 +378,7 @@ export function SettingsDialog({
             ) : null}
 
             {isAdmin && tab === "connection" ? (
-              <ConnectionSection onError={setError} />
+              <ConnectionSection onError={setError} onSaved={onRefreshHealth} />
             ) : null}
 
             {isAdmin && tab === "general" ? (

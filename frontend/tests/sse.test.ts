@@ -23,7 +23,7 @@ describe("api/sse", () => {
     const res = makeStreamResponse([
       ": keep-alive\r\n\r\ndata: {\"type\":\"chat\",\"chat_id\":\"c1\"}\r\n",
       "\r\ndata: {\"type\":\"message\",",
-      "\n data: \"content\":\"Привет\"}\n\n",
+      "\ndata: \"content\":\"Привет\"}\n\n",
       "data: {\"type\":\"done\"}",
     ]);
 
@@ -64,10 +64,43 @@ describe("api/sse", () => {
     );
   });
 
-  it("ignores non-event objects and empty data lines", async () => {
+  it("ignores non-event objects, malformed event shapes, and empty data lines", async () => {
     const events: ChatStreamEvent[] = [];
     const res = makeStreamResponse([
-      ": ping\n\ndata: \n\ndata: {\"foo\":1}\n\ndata: {\"type\":\"done\"}\n\n",
+      ': ping\n\ndata: \n\ndata: {"foo":1}\n\ndata: {"type":"message"}\n\ndata: {"type":"chat"}\n\ndata: {"type":"error","detail":42}\n\ndata: {"type":"done"}\n\n',
+    ]);
+
+    await readChatStream(res, (event) => {
+      events.push(event);
+    });
+
+    assert.deepEqual(events, [{ type: "done" }]);
+  });
+
+  it("handles CRLF split across chunks, standalone CR, and stops early on done", async () => {
+    const events: ChatStreamEvent[] = [];
+    const res = makeStreamResponse([
+      'data: {"type":"chat","chat_id":"c1"}\r',
+      '\n\r',
+      '\ndata: {"type":"message","content":"ok"}\r\rdata: {"type":"done"}\n\n',
+      'data: {"type":"message","content":"after-done"}\n\n',
+    ]);
+
+    await readChatStream(res, (event) => {
+      events.push(event);
+    });
+
+    assert.deepEqual(events, [
+      { type: "chat", chat_id: "c1" },
+      { type: "message", content: "ok" },
+      { type: "done" },
+    ]);
+  });
+
+  it("rejects leading whitespace before data field per SSE spec", async () => {
+    const events: ChatStreamEvent[] = [];
+    const res = makeStreamResponse([
+      '  data: {"type":"message","content":"ignored"}\n\ndata: {"type":"done"}\n\n',
     ]);
 
     await readChatStream(res, (event) => {

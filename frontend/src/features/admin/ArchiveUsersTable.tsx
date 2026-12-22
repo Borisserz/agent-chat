@@ -1,18 +1,19 @@
 /** Level 1 archive view: searchable full-width users table with skeletons and keyboard nav. */
 
-import { formatDateShort } from "../../core/format";
+import { formatDateShort, getInitials } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUser } from "../../types/admin";
-import { chatCountLabel, userInitials } from "./adminFormat";
+import { chatCountLabel } from "./adminFormat";
 
 type Props = {
   users: AdminUser[];
   totalCount: number;
   query: string;
   loading: boolean;
+  error: string | null;
   onQueryChange: (value: string) => void;
   onSelectUser: (userId: string) => void;
   onRefresh: () => void;
@@ -23,6 +24,7 @@ export function ArchiveUsersTable({
   totalCount,
   query,
   loading,
+  error,
   onQueryChange,
   onSelectUser,
   onRefresh,
@@ -72,6 +74,14 @@ export function ArchiveUsersTable({
           <div className="admin-skeleton-pad">
             <SkeletonRows count={5} />
           </div>
+        ) : error ? (
+          <div className="admin-empty-state" role="alert">
+            <p className="admin-empty-title">{error}</p>
+            <Button variant="secondary" size="sm" onClick={onRefresh}>
+              <IconRefresh size={14} />
+              <span>Повторить</span>
+            </Button>
+          </div>
         ) : users.length === 0 ? (
           <div className="admin-empty-state">
             <p className="admin-empty-title">
@@ -95,7 +105,9 @@ export function ArchiveUsersTable({
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => (
+              {users.map((user) => {
+                const activeCount = Math.max(0, user.chat_count - user.deleted_chat_count);
+                return (
                 <tr
                   key={user.id}
                   className="admin-data-row"
@@ -111,7 +123,7 @@ export function ArchiveUsersTable({
                   <td>
                     <div className="admin-user-cell">
                       <span className="admin-avatar" aria-hidden="true">
-                        {userInitials(user.name, user.email)}
+                        {getInitials(user.name, user.email)}
                       </span>
                       <div className="admin-user-meta">
                         <span className="admin-user-name-row">
@@ -132,9 +144,9 @@ export function ArchiveUsersTable({
                   <td className="admin-td-muted admin-td-num">
                     {formatDateShort(user.created_at)}
                   </td>
-                  <td className="admin-td-num">
+                  <td className="admin-td-num" title={`Всего: ${user.chat_count}`}>
                     <span className="admin-chats-stat">
-                      {user.chat_count} {chatCountLabel(user.chat_count)}
+                      {activeCount} {chatCountLabel(activeCount)}
                     </span>
                     {user.deleted_chat_count > 0 ? (
                       <span className="admin-archive-stat">
@@ -152,7 +164,8 @@ export function ArchiveUsersTable({
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

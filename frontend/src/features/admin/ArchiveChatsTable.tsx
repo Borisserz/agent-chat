@@ -3,7 +3,7 @@
 import { formatDateTime } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
-import { IconSearch, IconX } from "../../shared/ui/icons";
+import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChat, AdminUser } from "../../types/admin";
 
@@ -16,10 +16,12 @@ type Props = {
   chatQuery: string;
   filter: ArchiveChatFilter;
   loading: boolean;
+  error: string | null;
   restoringId: string | null;
   onChatQueryChange: (value: string) => void;
   onFilterChange: (filter: ArchiveChatFilter) => void;
   onBack: () => void;
+  onRetry: () => void;
   onSelectChat: (chatId: string) => void;
   onRestore: (chatId: string) => void;
 };
@@ -31,10 +33,12 @@ export function ArchiveChatsTable({
   chatQuery,
   filter,
   loading,
+  error,
   restoringId,
   onChatQueryChange,
   onFilterChange,
   onBack,
+  onRetry,
   onSelectChat,
   onRestore,
 }: Props) {
@@ -100,6 +104,14 @@ export function ArchiveChatsTable({
         {loading ? (
           <div className="admin-skeleton-pad">
             <SkeletonRows count={5} />
+          </div>
+        ) : error ? (
+          <div className="admin-empty-state" role="alert">
+            <p className="admin-empty-title">{error}</p>
+            <Button variant="secondary" size="sm" onClick={onRetry}>
+              <IconRefresh size={14} />
+              <span>Повторить</span>
+            </Button>
           </div>
         ) : visibleChats.length === 0 ? (
           <div className="admin-empty-state">

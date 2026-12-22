@@ -18,18 +18,24 @@ import type {
 
 type Props = {
   onError: (value: string | null) => void;
+  onSaved?: () => void;
 };
 
 function validateUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (!/^https?:\/\/\S+$/i.test(trimmed)) {
+  if (!trimmed) return "Укажите адрес API";
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+      return "Адрес должен начинаться с http:// или https://";
+    }
+    return null;
+  } catch {
     return "Адрес должен начинаться с http:// или https://";
   }
-  return null;
 }
 
-export function ConnectionSection({ onError }: Props) {
+export function ConnectionSection({ onError, onSaved }: Props) {
   const [path, setPath] = useState("");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -67,6 +73,7 @@ export function ConnectionSection({ onError }: Props) {
   }, [modelQuery, models]);
 
   const urlError = validateUrl(path);
+  const modelError = !model.trim() ? "Укажите имя модели" : null;
   const isDirty = Boolean(
     settings &&
       (path.trim() !== settings.model_path ||
@@ -91,7 +98,7 @@ export function ConnectionSection({ onError }: Props) {
   }
 
   async function save() {
-    if (urlError) return;
+    if (urlError || modelError) return;
     setBusy("save");
     setSavedNotice(false);
     onError(null);
@@ -102,8 +109,11 @@ export function ConnectionSection({ onError }: Props) {
         ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
       });
       setSettings(next);
+      setPath(next.model_path);
+      setModel(next.model_name);
       setApiKey("");
       setSavedNotice(true);
+      onSaved?.();
     } catch (err) {
       onError(getErrorMessage(err, "Не удалось сохранить подключение"));
     } finally {
@@ -126,8 +136,11 @@ export function ConnectionSection({ onError }: Props) {
     try {
       const next = await adminApi.saveSettings({ clear_api_key: true });
       setSettings(next);
+      setPath(next.model_path);
+      setModel(next.model_name);
       setApiKey("");
       setSavedNotice(true);
+      onSaved?.();
     } catch (err) {
       onError(getErrorMessage(err, "Не удалось очистить API-ключ"));
     } finally {
@@ -149,7 +162,7 @@ export function ConnectionSection({ onError }: Props) {
   }
 
   async function runTest() {
-    if (urlError) return;
+    if (urlError || modelError) return;
     setBusy("test");
     onError(null);
     setTest(null);
@@ -233,12 +246,14 @@ export function ConnectionSection({ onError }: Props) {
           <span>Модель</span>
           <Input
             value={model}
+            aria-invalid={Boolean(modelError)}
             onChange={(event) => {
               setModel(event.target.value);
               setSavedNotice(false);
             }}
             placeholder="provider/model-name"
           />
+          {modelError ? <span className="admin-field-error">{modelError}</span> : null}
         </label>
       </div>
 
@@ -253,7 +268,7 @@ export function ConnectionSection({ onError }: Props) {
               variant="primary"
               size="sm"
               onClick={() => void save()}
-              disabled={busy !== null || Boolean(urlError)}
+              disabled={busy !== null || Boolean(urlError || modelError)}
             >
               {busy === "save" ? "Сохраняю…" : "Сохранить"}
             </Button>
@@ -262,14 +277,6 @@ export function ConnectionSection({ onError }: Props) {
       ) : null}
 
       <div className="admin-actions">
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void save()}
-          disabled={busy !== null || !isDirty || Boolean(urlError)}
-        >
-          {busy === "save" ? "Сохраняю…" : "Сохранить"}
-        </Button>
         <Button
           variant="secondary"
           size="sm"
@@ -282,7 +289,7 @@ export function ConnectionSection({ onError }: Props) {
           variant="secondary"
           size="sm"
           onClick={() => void runTest()}
-          disabled={busy !== null || Boolean(urlError)}
+          disabled={busy !== null || Boolean(urlError || modelError)}
         >
           {busy === "test" ? "Проверяю…" : "Тест модели"}
         </Button>
@@ -294,16 +301,28 @@ export function ConnectionSection({ onError }: Props) {
       </div>
 
       {test ? (
-        <div className="admin-test-card" role="status">
-          <div className="admin-test-head">
-            <strong>Модель ответила за {test.latency_ms} мс</strong>
-            {test.total_tokens ? (
-              <span className="admin-td-num">
-                {formatNumber(test.total_tokens)} токенов
-              </span>
-            ) : null}
-          </div>
-          <p>{test.reply || "Пустой ответ, но запрос прошёл."}</p>
+        <div
+          className={test.ok ? "admin-test-card" : "admin-panel-error"}
+          role={test.ok ? "status" : "alert"}
+        >
+          {test.ok ? (
+            <>
+              <div className="admin-test-head">
+                <strong>Модель ответила за {test.latency_ms} мс</strong>
+                {test.total_tokens ? (
+                  <span className="admin-td-num">
+                    {formatNumber(test.total_tokens)} токенов
+                  </span>
+                ) : null}
+              </div>
+              <p>{test.reply || "Пустой ответ, но запрос прошёл."}</p>
+            </>
+          ) : (
+            <span>
+              Проверка модели {test.model} не прошла ({test.latency_ms} мс)
+              {test.reply ? `: ${test.reply}` : ""}
+            </span>
+          )}
         </div>
       ) : null}
 

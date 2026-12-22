@@ -142,6 +142,29 @@ describe("shared/markdown/parser", () => {
       incomplete: true,
     });
   });
+
+  it("omits inline style attrs on tables and preserves URLs with underscores, tildes, and parens", () => {
+    const table = parseMarkdownBlocks("| A | B |\n| --- | --- |\n| 1 | 2 |");
+    assert.equal(table.length, 1);
+    assert.ok(table[0].kind === "html" && !table[0].html.includes("style="));
+
+    const links = parseMarkdownBlocks(
+      "See [api](https://example.com/_api_/v1), [t](https://example.com/~~x~~), and [wiki](https://en.wikipedia.org/wiki/Foo_(bar))",
+    );
+    assert.equal(links.length, 1);
+    assert.ok(links[0].kind === "html");
+    assert.ok(links[0].html.includes('href="https://example.com/_api_/v1"'));
+    assert.ok(links[0].html.includes('href="https://example.com/~~x~~"'));
+    assert.ok(links[0].html.includes('href="https://en.wikipedia.org/wiki/Foo_(bar)"'));
+  });
+
+  it("does not collide with literal placeholder text", () => {
+    const blocks = parseMarkdownBlocks("Literal @@INLINECODE0@@ and `real`");
+    assert.equal(blocks.length, 1);
+    assert.ok(blocks[0].kind === "html");
+    assert.ok(blocks[0].html.includes("Literal @@INLINECODE0@@"));
+    assert.ok(blocks[0].html.includes('<code class="md-inline-code">real</code>'));
+  });
 });
 
 describe("shared/markdown/highlight", () => {

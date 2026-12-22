@@ -7,27 +7,36 @@ export type ChatStreamEvent =
   | { type: "error"; detail?: string };
 
 function isStreamEvent(value: unknown): value is ChatStreamEvent {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    "type" in value &&
-    typeof (value as { type?: unknown }).type === "string"
-  );
+  if (value === null || typeof value !== "object" || !("type" in value)) {
+    return false;
+  }
+  const event = value as Record<string, unknown>;
+  switch (event.type) {
+    case "chat":
+      return typeof event.chat_id === "string";
+    case "message":
+      return typeof event.content === "string";
+    case "done":
+      return true;
+    case "error":
+      return event.detail === undefined || typeof event.detail === "string";
+    default:
+      return false;
+  }
 }
 
-function emitBlock(block: string, onEvent: (event: ChatStreamEvent) => void): void {
+function emitBlock(block: string, onEvent: (event: ChatStreamEvent) => void): boolean {
   const dataLines: string[] = [];
-  for (const rawLine of block.split("\n")) {
-    const line = rawLine.trimStart();
+  for (const line of block.split("\n")) {
     if (!line || line.startsWith(":")) continue;
     if (line.startsWith("data:")) {
       const value = line.slice(5);
       dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
     }
   }
-  if (dataLines.length === 0) return;
+  if (dataLines.length === 0) return false;
   const raw = dataLines.join("\n").trim();
-  if (!raw) return;
+  if (!raw) return false;
 
   let parsed: unknown;
   try {
@@ -35,8 +44,13 @@ function emitBlock(block: string, onEvent: (event: ChatStreamEvent) => void): vo
   } catch {
     throw new Error("Некорректный формат события SSE");
   }
-  if (!isStreamEvent(parsed)) return;
+  if (!isStreamEvent(parsed)) return false;
   onEvent(parsed);
+  return parsed.type === "done" || parsed.type === "error";
+}
+
+function normalizeNewlines(chunk: string): string {
+  return chunk.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
 export async function readChatStream(
@@ -50,23 +64,40 @@ export async function readChatStream(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let pendingCR = false;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let chunk = decoder.decode(value, { stream: true });
+      if (pendingCR) {
+        chunk = `\r${chunk}`;
+        pendingCR = false;
+      }
+      if (chunk.endsWith("\r")) {
+        pendingCR = true;
+        chunk = chunk.slice(0, -1);
+      }
+      buffer += normalizeNewlines(chunk);
       const parts = buffer.split("\n\n");
       buffer = parts.pop() ?? "";
       for (const part of parts) {
-        emitBlock(part, onEvent);
+        if (emitBlock(part, onEvent)) {
+          await reader.cancel().catch(() => {});
+          return;
+        }
       }
     }
-    buffer += decoder.decode().replace(/\r\n/g, "\n");
+    let tail = decoder.decode();
+    if (pendingCR) {
+      tail = `\r${tail}`;
+    }
+    buffer += normalizeNewlines(tail);
     const trailing = buffer.trim();
     if (trailing) {
       for (const part of trailing.split("\n\n")) {
-        emitBlock(part, onEvent);
+        if (emitBlock(part, onEvent)) return;
       }
     }
   } finally {

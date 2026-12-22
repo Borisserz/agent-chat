@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-export type BadgeTone = "neutral" | "accent" | "ok" | "warn" | "danger";
+type BadgeTone = "neutral" | "accent" | "ok" | "warn" | "danger";
 
 type Props = {
   tone?: BadgeTone;

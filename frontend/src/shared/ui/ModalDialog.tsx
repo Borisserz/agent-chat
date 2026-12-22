@@ -1,6 +1,6 @@
 /** Shared accessible modal dialog shell backed by useModalDialog and exit-safe usePresence. */
 
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { usePresence } from "../hooks/usePresence";
 
@@ -9,6 +9,7 @@ type Props = {
   onClose: () => void;
   onOpen?: () => void;
   onKeyDown?: (event: KeyboardEvent) => void;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   className: string;
   exitMs?: number;
   children: (ctx: { titleId: string }) => ReactNode;
@@ -19,6 +20,7 @@ export function ModalDialog({
   onClose,
   onOpen,
   onKeyDown,
+  initialFocusRef,
   className,
   exitMs = 120,
   children,
@@ -29,6 +31,7 @@ export function ModalDialog({
     onClose,
     onOpen,
     onKeyDown,
+    initialFocusRef,
   });
 
   if (!mounted) return null;

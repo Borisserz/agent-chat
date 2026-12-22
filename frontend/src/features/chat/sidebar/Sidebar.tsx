@@ -115,6 +115,7 @@ export function Sidebar({
       className={`sidebar${collapsed ? " is-collapsed" : ""}`}
       aria-label="Навигация Agent Chat"
       aria-hidden={collapsed}
+      inert={collapsed}
     >
       <div className="sidebar-inner">
         <div className="sidebar-top">

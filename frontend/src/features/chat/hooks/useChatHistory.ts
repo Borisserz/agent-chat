@@ -23,14 +23,19 @@ export function useChatHistory({ userId, showToast }: Deps) {
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [chatTitle, setChatTitle] = useState<string | null>(null);
   const openSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
   const historyRef = useRef(history);
   historyRef.current = history;
   const activeChatIdRef = useRef(activeChatId);
   activeChatIdRef.current = activeChatId;
 
   const refreshHistory = useCallback(async () => {
+    const seq = refreshSeqRef.current + 1;
+    refreshSeqRef.current = seq;
     const chats = await chatApi.list();
-    setHistory(chats.map(toHistoryItem));
+    if (refreshSeqRef.current === seq) {
+      setHistory(chats.map(toHistoryItem));
+    }
     return chats;
   }, []);
 
@@ -38,7 +43,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
     async (
       item: HistoryItem,
       liveMsgs?: ChatMsg[] | null,
-    ): Promise<{ chatId: string; generating: boolean } | null> => {
+    ): Promise<{ chatId: string; generating: boolean; messages: ChatMsg[] } | null> => {
       const seq = openSeqRef.current + 1;
       openSeqRef.current = seq;
       try {
@@ -47,21 +52,24 @@ export function useChatHistory({ userId, showToast }: Deps) {
           setChatTitle(item.title);
           setMsgs(liveMsgs);
           rememberOpenChat(item.id, userId);
-          return { chatId: item.id, generating: false };
+          return { chatId: item.id, generating: false, messages: liveMsgs };
         }
         const detail = await chatApi.get(item.id);
         if (openSeqRef.current !== seq) return null;
+        const loaded = withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating));
         setActiveChatId(detail.id);
         setChatTitle(detail.title);
-        setMsgs(withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating)));
+        setMsgs(loaded);
         rememberOpenChat(detail.id, userId);
-        return { chatId: detail.id, generating: Boolean(detail.generating) };
+        return { chatId: detail.id, generating: Boolean(detail.generating), messages: loaded };
       } catch (err) {
         if (openSeqRef.current !== seq) return null;
-        setActiveChatId(null);
-        setChatTitle(null);
-        setMsgs([]);
-        clearOpenChat(userId);
+        if (activeChatIdRef.current === null || activeChatIdRef.current === item.id) {
+          setActiveChatId(null);
+          setChatTitle(null);
+          setMsgs([]);
+          clearOpenChat(userId);
+        }
         showToast(getErrorMessage(err, "Не удалось открыть чат"), 3200, "warn");
         return null;
       }
@@ -79,9 +87,11 @@ export function useChatHistory({ userId, showToast }: Deps) {
 
   const persistChatTurn = useCallback(
     (chatId: string, titleSource?: string) => {
-      rememberOpenChat(chatId, userId);
-      const title = titleSource ? deriveChatTitle(titleSource) : undefined;
-      if (title) setChatTitle((prev) => prev || title);
+      if (activeChatIdRef.current === chatId) {
+        rememberOpenChat(chatId, userId);
+        const title = titleSource ? deriveChatTitle(titleSource) : undefined;
+        if (title) setChatTitle((prev) => prev || title);
+      }
       void refreshHistory().catch(() => {});
     },
     [refreshHistory, userId],
@@ -91,6 +101,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
     (chatId: string, title: string) => {
       const nextTitle = title.trim();
       if (!nextTitle) return;
+      refreshSeqRef.current += 1;
       setHistory((prev) =>
         prev.map((item) => (item.id === chatId ? { ...item, title: nextTitle } : item)),
       );
@@ -106,8 +117,13 @@ export function useChatHistory({ userId, showToast }: Deps) {
   const togglePin = useCallback(
     (chatId: string) => {
       const current = historyRef.current.find((item) => item.id === chatId);
+      const nextPinned = !current?.pinned;
+      refreshSeqRef.current += 1;
+      setHistory((prev) =>
+        prev.map((item) => (item.id === chatId ? { ...item, pinned: nextPinned } : item)),
+      );
       void chatApi
-        .update(chatId, { pinned: !current?.pinned })
+        .update(chatId, { pinned: nextPinned })
         .then(() => refreshHistory())
         .catch((err) => {
           showToast(getErrorMessage(err, "Не удалось изменить закрепление"), 3200, "warn");
@@ -119,6 +135,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
 
   const moveToFolder = useCallback(
     (chatId: string, folderId: string | null) => {
+      refreshSeqRef.current += 1;
       setHistory((prev) =>
         prev.map((item) => (item.id === chatId ? { ...item, folderId } : item)),
       );
@@ -131,10 +148,12 @@ export function useChatHistory({ userId, showToast }: Deps) {
   );
 
   const deleteChat = useCallback(
-    (chatId: string) => {
+    (chatId: string, onDeleted?: () => void) => {
       void chatApi
         .remove(chatId)
         .then(() => {
+          refreshSeqRef.current += 1;
+          onDeleted?.();
           setHistory((prev) => prev.filter((item) => item.id !== chatId));
           if (activeChatIdRef.current === chatId) {
             startNewChat();
@@ -162,7 +181,6 @@ export function useChatHistory({ userId, showToast }: Deps) {
     msgs,
     setMsgs,
     chatTitle,
-    setChatTitle,
     refreshHistory,
     openChat,
     startNewChat,

@@ -17,50 +17,64 @@ export function AuthGate({ children }: AuthGateProps) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState<boolean>(FEATURES.enableAuth);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState(false);
   const signingOutRef = useRef(false);
+  const requestIdRef = useRef(0);
 
-  useEffect(() => {
+  const checkSession = useCallback(() => {
     if (!FEATURES.enableAuth) {
       setChecking(false);
       return;
     }
 
-    let cancelled = false;
+    const requestId = ++requestIdRef.current;
     setChecking(true);
+    setSessionError(false);
 
     authApi
       .me()
       .then((me) => {
-        if (cancelled) return;
+        if (requestId !== requestIdRef.current) return;
         setUser(me);
         setNotice(null);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (requestId !== requestIdRef.current) return;
         setUser(null);
         if (err instanceof ApiError && err.status === 401) {
           setNotice(null);
         } else {
+          setSessionError(true);
           setNotice("Сервер авторизации недоступен. Проверьте, запущен ли бэкенд.");
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (requestId === requestIdRef.current) {
           setChecking(false);
         }
       });
+  }, []);
+
+  useEffect(() => {
+    checkSession();
+
+    if (!FEATURES.enableAuth) {
+      return;
+    }
 
     const onExpired = () => {
+      if (signingOutRef.current) return;
       setUser(null);
+      setSessionError(false);
       setNotice("Сессия истекла. Войдите снова.");
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
 
     return () => {
-      cancelled = true;
+      requestIdRef.current += 1;
       window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
     };
-  }, []);
+  }, [checkSession]);
 
   const handleSignOut = useCallback(() => {
     if (signingOutRef.current) return;
@@ -71,6 +85,7 @@ export function AuthGate({ children }: AuthGateProps) {
       .finally(() => {
         signingOutRef.current = false;
         setUser(null);
+        setSessionError(false);
         setNotice(null);
       });
   }, []);
@@ -91,8 +106,10 @@ export function AuthGate({ children }: AuthGateProps) {
     return (
       <AuthPage
         initialNotice={notice}
+        onRetrySession={sessionError ? checkSession : undefined}
         onAuthenticated={(authenticated) => {
           setNotice(null);
+          setSessionError(false);
           setUser(authenticated);
         }}
       />

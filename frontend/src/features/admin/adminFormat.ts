@@ -7,15 +7,3 @@ export function chatCountLabel(count: number): string {
   if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return "чата";
   return "чатов";
 }
-
-export function userInitials(name: string, email: string): string {
-  const clean = name.trim();
-  if (clean) {
-    const parts = clean.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    }
-    return clean.slice(0, 2).toUpperCase();
-  }
-  return (email.trim().slice(0, 2) || "?").toUpperCase();
-}

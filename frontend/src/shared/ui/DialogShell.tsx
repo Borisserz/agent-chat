@@ -4,7 +4,7 @@ import type { ReactNode, RefObject } from "react";
 import { IconX } from "./icons";
 import { ModalDialog } from "./ModalDialog";
 
-export type DialogSize = "sm" | "md" | "lg" | "xl";
+type DialogSize = "sm" | "md" | "lg" | "xl";
 
 type Props = {
   open: boolean;

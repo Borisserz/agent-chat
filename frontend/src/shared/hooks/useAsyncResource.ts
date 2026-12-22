@@ -19,7 +19,7 @@ type Options<T> = {
 };
 
 export function useAsyncResource<T>(
-  loader: () => Promise<T>,
+  loader: (signal?: AbortSignal) => Promise<T>,
   deps: DependencyList,
   options: Options<T>,
 ): {
@@ -37,6 +37,7 @@ export function useAsyncResource<T>(
   const errorFallbackRef = useRef(errorFallback);
   const onErrorRef = useRef(onError);
   const onSuccessRef = useRef(onSuccess);
+  const lastTickRef = useRef(tick);
 
   loaderRef.current = loader;
   errorFallbackRef.current = errorFallback;
@@ -44,6 +45,9 @@ export function useAsyncResource<T>(
   onSuccessRef.current = onSuccess;
 
   useEffect(() => {
+    const isManualReload = tick !== lastTickRef.current;
+    lastTickRef.current = tick;
+
     if (!enabled) {
       setData(null);
       setLoading(false);
@@ -51,19 +55,22 @@ export function useAsyncResource<T>(
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     onErrorRef.current?.(null);
 
     void loaderRef
-      .current()
+      .current(controller.signal)
       .then((next) => {
         if (cancelled) return;
         setData(next);
         onSuccessRef.current?.(next);
       })
       .catch((err) => {
-        if (cancelled) return;
-        setData(null);
+        if (cancelled || controller.signal.aborted) return;
+        if (!isManualReload) {
+          setData(null);
+        }
         onErrorRef.current?.(getErrorMessage(err, errorFallbackRef.current));
       })
       .finally(() => {
@@ -74,6 +81,7 @@ export function useAsyncResource<T>(
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, tick, ...deps]);

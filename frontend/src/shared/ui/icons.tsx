@@ -344,17 +344,6 @@ export function IconAlertCircle(p: IconProps) {
   );
 }
 
-export function IconInfo(p: IconProps) {
-  const s = strokeProps(p);
-  return (
-    <svg {...base(p)}>
-      <circle {...s} cx="12" cy="12" r="9" />
-      <path {...s} d="M12 11v5" />
-      <circle cx="12" cy="7.7" r="0.9" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
 export function IconBrandMark({
   size = 28,
   className,

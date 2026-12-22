@@ -240,7 +240,7 @@
 .ui-dialog {
   position: fixed;
   inset: 0;
-  z-index: 1250;
+  z-index: var(--z-dialog);
   display: grid;
   place-items: center;
   padding: 1.25rem;
@@ -366,14 +366,6 @@
 }
 
 /* ——— Settings content ——— */
-.settings-block-title {
-  margin: 0 0 0.5rem;
-  font-family: var(--font);
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .settings-account-list {
   margin: 0;
   display: flex;
@@ -404,48 +396,12 @@
   overflow-wrap: anywhere;
 }
 
-.settings-account-row dd.settings-account-role {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--ink);
-  background: var(--surface-2);
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-}
-
 .settings-health-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   margin-bottom: 0.5rem;
-}
-
-.settings-health-head .settings-block-title {
-  margin: 0;
-}
-
-.settings-refresh-btn {
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: transparent;
-  padding: 0.22rem 0.7rem;
-  font-size: 0.74rem;
-  font-weight: 500;
-  color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.settings-refresh-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--ink);
 }
 
 /* Keyboard shortcut chip */
@@ -513,26 +469,6 @@
   grid-column: 2;
   grid-row: 1;
   color: var(--ink);
-}
-
-.desk-health-val {
-  grid-column: 3;
-  grid-row: 1;
-  font-size: 0.75rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.desk-health-val.is-green {
-  color: var(--ok);
-}
-
-.desk-health-val.is-amber {
-  color: var(--warn);
-}
-
-.desk-health-val.is-red {
-  color: var(--danger);
 }
 
 .desk-health-hint {
@@ -780,7 +716,7 @@
 .confirm-modal {
   position: fixed;
   inset: 0;
-  z-index: 1350;
+  z-index: var(--z-confirm);
   display: grid;
   place-items: center;
   padding: 1.25rem;

@@ -45,7 +45,6 @@ const ALLOWED_ATTR = [
   "rel",
   "rowspan",
   "scope",
-  "style",
   "target",
   "title",
 ];
@@ -57,7 +56,8 @@ export function escapeHtml(value: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function sanitizeHtml(dirty: string): string {

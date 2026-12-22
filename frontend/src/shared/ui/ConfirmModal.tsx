@@ -2,7 +2,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -60,7 +59,7 @@ const ConfirmContext = createContext<
 export function useConfirm(): (opts: ConfirmOptions) => Promise<boolean> {
   const ctx = useContext(ConfirmContext);
   if (!ctx) {
-    return () => Promise.resolve(false);
+    throw new Error("useConfirm must be used within ConfirmProvider");
   }
   return ctx;
 }
@@ -118,22 +117,13 @@ function ConfirmDialog({ open, options, onConfirm, onCancel }: ConfirmDialogProp
   if (options) lastOptionsRef.current = options;
   const shown = options ?? lastOptionsRef.current;
 
-  useEffect(() => {
-    if (open) cancelBtnRef.current?.focus();
-  }, [open]);
-
   if (!shown) return null;
 
   return (
     <ModalDialog
       open={open}
       onClose={onCancel}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && document.activeElement !== cancelBtnRef.current) {
-          e.preventDefault();
-          onConfirm();
-        }
-      }}
+      initialFocusRef={cancelBtnRef}
       className="confirm-modal"
     >
       {({ titleId }) => (

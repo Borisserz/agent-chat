@@ -1,6 +1,6 @@
 /** Command-Dock chat transcript: left-border prompts, reuse/retry actions, no history stagger, shimmer wait. */
 
-import { useRef, type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
@@ -9,7 +9,6 @@ import { EmptyState } from "./EmptyState";
 
 type Props = {
   msgs: ChatMsg[];
-  sessionTitle?: string | null;
   messagesRef: RefObject<HTMLDivElement | null>;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
@@ -30,10 +29,6 @@ export function ChatMessages({
 
   const firstId = msgs[0]?.id ?? null;
   const threadReset = prevFirstIdRef.current !== firstId || msgs.length === 0;
-  if (threadReset) {
-    seenIdsRef.current = new Set(msgs.map((m) => m.id));
-    prevFirstIdRef.current = firstId;
-  }
 
   const freshIds = new Set<string>();
   if (!threadReset) {
@@ -41,8 +36,16 @@ export function ChatMessages({
     if (newMsgs.length > 0 && newMsgs.length <= 2) {
       for (const m of newMsgs) freshIds.add(m.id);
     }
-    for (const m of newMsgs) seenIdsRef.current.add(m.id);
   }
+
+  useEffect(() => {
+    if (prevFirstIdRef.current !== firstId || msgs.length === 0) {
+      seenIdsRef.current = new Set(msgs.map((m) => m.id));
+      prevFirstIdRef.current = firstId;
+      return;
+    }
+    for (const m of msgs) seenIdsRef.current.add(m.id);
+  }, [msgs, firstId]);
 
   let lastBotIdx = -1;
   for (let i = msgs.length - 1; i >= 0; i -= 1) {

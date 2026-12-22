@@ -2,6 +2,17 @@
 
 export type AuthMode = "signin" | "signup";
 
+export type SigninRequest = {
+  email: string;
+  password: string;
+};
+
+export type SignupRequest = {
+  name: string;
+  email: string;
+  password: string;
+};
+
 export type AuthUser = {
   id: string;
   email: string;

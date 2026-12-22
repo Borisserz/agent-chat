@@ -112,7 +112,7 @@ function renderTables(src: string): string {
         })
         .join("");
       out.push(
-        `<div class="msg-table-wrap"><table class="msg-table" style="--msg-cols:${head.length}"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`,
+        `<div class="msg-table-wrap"><table class="msg-table"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`,
       );
       continue;
     }
@@ -191,26 +191,39 @@ function stabilizeProseForStream(raw: string): string {
 }
 
 function renderInline(escaped: string): string {
-  const inlineCode: string[] = [];
-  let s = escaped.replace(/`([^`\n]+)`/g, (_m, code: string) => {
-    const idx = inlineCode.length;
-    inlineCode.push(`<code class="md-inline-code">${code}</code>`);
-    return `@@INLINECODE${idx}@@`;
-  });
+  const placeholders: string[] = [];
+  let tokenPrefix = "\u0000MD";
+  while (escaped.includes(tokenPrefix)) {
+    tokenPrefix += "_";
+  }
+  const stash = (html: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(html);
+    return `${tokenPrefix}${idx}\u0000`;
+  };
 
+  let s = escaped.replace(/`([^`\n]+)`/g, (_m, code: string) =>
+    stash(`<code class="md-inline-code">${code}</code>`),
+  );
+
+  // Extract links before emphasis so `_`, `*`, and `~~` never corrupt `href`.
   s = s.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+    /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g,
+    (_m, label: string, url: string) =>
+      stash(
+        `<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`,
+      ),
   );
   s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/~~(.+?)~~/g, "<s>$1</s>");
   s = s.replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, "<em>$1</em>");
   s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
 
-  return s.replace(
-    /@@INLINECODE(\d+)@@/g,
-    (_m, idx: string) => inlineCode[Number(idx)] ?? "",
+  const restoreRe = new RegExp(
+    `${tokenPrefix.replace(/\u0000/g, "\\u0000")}(\\d+)\\u0000`,
+    "g",
   );
+  return s.replace(restoreRe, (_m, idx: string) => placeholders[Number(idx)] ?? "");
 }
 
 const TABLE_BLOCK_RE =

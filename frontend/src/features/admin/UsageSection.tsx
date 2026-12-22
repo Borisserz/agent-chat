@@ -2,13 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { adminApi } from "../../api";
-import { formatNumber } from "../../core/format";
+import { formatNumber, getInitials } from "../../core/format";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
 import { Button } from "../../shared/ui/Button";
 import { IconRefresh } from "../../shared/ui/icons";
 import { Skeleton, SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUsage } from "../../types/admin";
-import { userInitials } from "./adminFormat";
 
 type Props = {
   onError: (value: string | null) => void;
@@ -60,6 +59,11 @@ export function UsageSection({ onError, onSelectUser }: Props) {
   const sortMark = (key: SortKey) => {
     if (sortKey !== key) return "";
     return sortDir === "asc" ? " ↑" : " ↓";
+  };
+
+  const ariaSort = (key: SortKey): "ascending" | "descending" | "none" => {
+    if (sortKey !== key) return "none";
+    return sortDir === "asc" ? "ascending" : "descending";
   };
 
   if (loading) {
@@ -143,11 +147,18 @@ export function UsageSection({ onError, onSelectUser }: Props) {
           viewBox="0 0 100 6"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Prompt: ${pct(usage.prompt_tokens, promptCompletionSum)}%, Completion: ${pct(usage.completion_tokens, promptCompletionSum)}%`}
+          aria-label={`Входящие: ${pct(usage.prompt_tokens, promptCompletionSum)}%, исходящие: ${pct(usage.completion_tokens, promptCompletionSum)}%`}
         >
           <rect x="0" y="0" width="100" height="6" rx="3" className="admin-dist-track" />
           {promptPct > 0 ? (
-            <rect x="0" y="0" width={promptPct} height="6" rx="2" className="is-accent" />
+            <rect
+              x="0"
+              y="0"
+              width={promptPct}
+              height="6"
+              rx="2"
+              style={{ fill: "var(--ink-2)" }}
+            />
           ) : null}
           {completionPct > 0 ? (
             <rect x={promptPct} y="0" width={completionPct} height="6" rx="2" className="is-ok" />
@@ -155,7 +166,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
         </svg>
         <div className="admin-dist-legend">
           <span>
-            <i className="admin-legend-dot is-accent" />
+            <i className="admin-legend-dot" style={{ background: "var(--ink-2)" }} />
             Входящие (Prompt): <b>{formatNumber(usage.prompt_tokens)}</b> (
             {pct(usage.prompt_tokens, promptCompletionSum)}%)
           </span>
@@ -164,6 +175,12 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             Исходящие (Completion): <b>{formatNumber(usage.completion_tokens)}</b> (
             {pct(usage.completion_tokens, promptCompletionSum)}%)
           </span>
+          {usage.provider_tokens > 0 || usage.estimated_tokens > 0 ? (
+            <span>
+              От провайдера: <b>{formatNumber(usage.provider_tokens)}</b> · Оценка:{" "}
+              <b>{formatNumber(usage.estimated_tokens)}</b>
+            </span>
+          ) : null}
         </div>
       </article>
 
@@ -171,7 +188,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
         <table className="admin-data-table">
           <thead>
             <tr>
-              <th>
+              <th aria-sort={ariaSort("name")}>
                 <button
                   type="button"
                   className="admin-sort-btn"
@@ -181,7 +198,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                 </button>
               </th>
               <th>Доля от общего</th>
-              <th className="is-right">
+              <th className="is-right" aria-sort={ariaSort("total_tokens")}>
                 <button
                   type="button"
                   className="admin-sort-btn"
@@ -190,7 +207,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                   Всего{sortMark("total_tokens")}
                 </button>
               </th>
-              <th className="is-right">
+              <th className="is-right" aria-sort={ariaSort("live_tokens")}>
                 <button
                   type="button"
                   className="admin-sort-btn"
@@ -199,7 +216,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                   Живые{sortMark("live_tokens")}
                 </button>
               </th>
-              <th className="is-right">
+              <th className="is-right" aria-sort={ariaSort("archived_tokens")}>
                 <button
                   type="button"
                   className="admin-sort-btn"
@@ -244,7 +261,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                     <td>
                       <div className="admin-user-cell">
                         <span className="admin-avatar" aria-hidden="true">
-                          {userInitials(user.name, user.email)}
+                          {getInitials(user.name, user.email)}
                         </span>
                         <div className="admin-user-meta">
                           <span className="admin-user-name">{user.name}</span>

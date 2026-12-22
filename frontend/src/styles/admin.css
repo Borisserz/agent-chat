@@ -3,7 +3,7 @@
 .admin-panel {
   position: fixed;
   inset: 0;
-  z-index: 1260;
+  z-index: var(--z-admin);
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -260,7 +260,7 @@
   padding: 0 0.7rem;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: var(--surface);
+  background: var(--sheet);
   color: var(--ink);
   font-size: 0.85rem;
   transition:
@@ -483,23 +483,6 @@
   white-space: nowrap;
 }
 
-.admin-role-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.16rem 0.52rem;
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  font-weight: 500;
-  background: var(--surface-2);
-  color: var(--muted);
-}
-
-.admin-role-pill.is-admin {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .admin-chats-stat {
   color: var(--ink);
   font-weight: 500;
@@ -526,18 +509,6 @@
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admin-deleted-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.14rem 0.48rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-  font-size: 0.7rem;
-  font-weight: 600;
   white-space: nowrap;
 }
 

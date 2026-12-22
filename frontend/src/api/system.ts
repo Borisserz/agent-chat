@@ -4,6 +4,7 @@ import type { HealthSnapshot, PublicConfig } from "../types/system";
 import { apiJson } from "./client";
 
 export const systemApi = {
-  health: () => apiJson<HealthSnapshot>("/api/health"),
+  health: (signal?: AbortSignal) =>
+    apiJson<HealthSnapshot>("/api/health", signal ? { signal } : undefined),
   config: () => apiJson<PublicConfig>("/api/config"),
 };

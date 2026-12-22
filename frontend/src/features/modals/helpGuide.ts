@@ -15,12 +15,18 @@ export type HelpShortcut = {
 export const HELP_GUIDE_TITLE = "Как пользоваться Agent Chat";
 export const HELP_GUIDE_EYEBROW = "Справка";
 
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
+const PRIMARY_MOD_KEY = IS_MAC ? "⌘" : "Ctrl";
+
 export const HELP_SHORTCUTS: HelpShortcut[] = [
   { keys: ["Enter"], label: "Отправить сообщение" },
   { keys: ["Shift", "Enter"], label: "Перенести строку" },
   { keys: ["Esc"], label: "Остановить генерацию или закрыть окно" },
   { keys: ["↑"], label: "Вернуть последний запрос в пустое поле" },
-  { keys: ["⌘", "\\"], label: "Свернуть или открыть боковое меню" },
+  { keys: [PRIMARY_MOD_KEY, "\\"], label: "Свернуть или открыть боковое меню" },
 ];
 
 export const HELP_GUIDE_SECTIONS: HelpSection[] = [

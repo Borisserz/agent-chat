@@ -21,6 +21,7 @@ export function ArchiveSection({ onError, initialUserId = null, onToast }: Props
         user={archive.selectedUser}
         detail={archive.detail}
         loading={archive.loadingChat}
+        error={archive.transcriptError}
         restoring={archive.restoringId === archive.detail?.id}
         onBackUsers={archive.backToUsers}
         onBackChats={archive.backToChats}
@@ -39,10 +40,12 @@ export function ArchiveSection({ onError, initialUserId = null, onToast }: Props
         chatQuery={archive.chatQuery}
         filter={archive.chatFilter}
         loading={archive.loadingChats}
+        error={archive.chatsError}
         restoringId={archive.restoringId}
         onChatQueryChange={archive.setChatQuery}
         onFilterChange={archive.setChatFilter}
         onBack={archive.backToUsers}
+        onRetry={archive.reloadChats}
         onSelectChat={archive.selectChat}
         onRestore={(chatId) => void archive.restoreChat(chatId)}
       />
@@ -55,6 +58,7 @@ export function ArchiveSection({ onError, initialUserId = null, onToast }: Props
       totalCount={archive.users.length}
       query={archive.query}
       loading={archive.loadingUsers}
+      error={archive.usersError}
       onQueryChange={archive.setQuery}
       onSelectUser={archive.selectUser}
       onRefresh={archive.reloadUsers}

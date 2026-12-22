@@ -26,7 +26,13 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
 
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
-  { active }: { active: boolean },
+  {
+    active,
+    initialFocusRef,
+  }: {
+    active: boolean;
+    initialFocusRef?: RefObject<HTMLElement | null>;
+  },
 ): void {
   useEffect(() => {
     if (!active) return;
@@ -39,6 +45,11 @@ export function useFocusTrap(
         : null;
 
     const focusFirst = () => {
+      const target = initialFocusRef?.current;
+      if (target && container.contains(target) && isVisible(target)) {
+        target.focus();
+        return;
+      }
       const activeEl = document.activeElement;
       if (activeEl instanceof HTMLElement && container.contains(activeEl)) return;
       const nodes = getFocusable(container);
@@ -90,5 +101,5 @@ export function useFocusTrap(
         previouslyFocused.focus();
       }
     };
-  }, [active, containerRef]);
+  }, [active, containerRef, initialFocusRef]);
 }

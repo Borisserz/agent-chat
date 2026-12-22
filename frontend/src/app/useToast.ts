@@ -10,6 +10,7 @@ export function useToast() {
   const timerRef = useRef<number | null>(null);
   const remainingRef = useRef(0);
   const startedAtRef = useRef(0);
+  const activeRef = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -20,6 +21,7 @@ export function useToast() {
 
   const dismissToast = useCallback(() => {
     clearTimer();
+    activeRef.current = false;
     setToast(null);
     remainingRef.current = 0;
   }, [clearTimer]);
@@ -30,6 +32,7 @@ export function useToast() {
       remainingRef.current = ms;
       startedAtRef.current = Date.now();
       timerRef.current = window.setTimeout(() => {
+        activeRef.current = false;
         setToast(null);
         timerRef.current = null;
         remainingRef.current = 0;
@@ -40,6 +43,7 @@ export function useToast() {
 
   const showToast = useCallback(
     (msg: string, ms = 2200, tone: ToastTone = "default") => {
+      activeRef.current = true;
       setToastId((prev) => prev + 1);
       setToastTone(tone);
       setToast(msg);
@@ -56,9 +60,9 @@ export function useToast() {
   }, [clearTimer]);
 
   const resumeToast = useCallback(() => {
-    if (!toast || remainingRef.current <= 0 || timerRef.current !== null) return;
+    if (!activeRef.current || remainingRef.current <= 0 || timerRef.current !== null) return;
     scheduleDismiss(remainingRef.current);
-  }, [scheduleDismiss, toast]);
+  }, [scheduleDismiss]);
 
   useEffect(() => () => clearTimer(), [clearTimer]);
 

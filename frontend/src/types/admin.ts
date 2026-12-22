@@ -20,7 +20,7 @@ export type AdminChat = ChatPublic & {
 
 export type AdminChatDetail = AdminChat & {
   messages: ChatMessagePublic[];
-  generating?: boolean;
+  generating: boolean;
 };
 
 export type AdminSettings = {

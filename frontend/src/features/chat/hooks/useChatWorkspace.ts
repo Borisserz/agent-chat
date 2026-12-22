@@ -49,7 +49,7 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
       }
       void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
         if (result?.generating) {
-          void session.attach(result.chatId);
+          void session.attach(result.chatId, result.messages);
         }
       });
     },
@@ -103,8 +103,7 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
 
   const deleteChat = useCallback(
     (chatId: string) => {
-      session.detach(chatId);
-      history.deleteChat(chatId);
+      history.deleteChat(chatId, () => session.detach(chatId));
     },
     [history.deleteChat, session.detach],
   );
@@ -159,10 +158,17 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
     [folders.createFolder, folders.deleteFolder, folders.renameFolder],
   );
 
+  const toggleSidebar = useCallback(() => setSidebarCollapsed((c) => !c), []);
+  const send = useCallback(() => void session.send(draft), [draft, session.send]);
+  const stopActive = useCallback(
+    () => session.stop(history.activeChatId),
+    [history.activeChatId, session.stop],
+  );
+
   return {
     sidebarCollapsed,
     setSidebarCollapsed,
-    toggleSidebar: () => setSidebarCollapsed((c) => !c),
+    toggleSidebar,
     activeChatId: history.activeChatId,
     history: history.history,
     folders: folders.folders,
@@ -177,9 +183,9 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
     overLimit,
     canSend,
     startNewChat,
-    send: () => void session.send(draft),
-    stopActive: () => session.stop(history.activeChatId),
-    stopChat: (chatId: string) => session.stop(chatId),
+    send,
+    stopActive,
+    stopChat: session.stop,
     chatHandlers,
     folderHandlers,
   };

@@ -16,10 +16,13 @@ import { apiJson, jsonInit } from "./client";
 export const adminApi = {
   users: () => apiJson<AdminUser[]>("/api/admin/users"),
   userChats: (userId: string) =>
-    apiJson<AdminChat[]>(`/api/admin/users/${userId}/chats`),
-  chat: (chatId: string) => apiJson<AdminChatDetail>(`/api/admin/chats/${chatId}`),
+    apiJson<AdminChat[]>(`/api/admin/users/${encodeURIComponent(userId)}/chats`),
+  chat: (chatId: string) =>
+    apiJson<AdminChatDetail>(`/api/admin/chats/${encodeURIComponent(chatId)}`),
   restore: (chatId: string) =>
-    apiJson<AdminChat>(`/api/admin/chats/${chatId}/restore`, { method: "POST" }),
+    apiJson<AdminChat>(`/api/admin/chats/${encodeURIComponent(chatId)}/restore`, {
+      method: "POST",
+    }),
   usage: () => apiJson<AdminUsage>("/api/admin/usage"),
   settings: () => apiJson<AdminSettings>("/api/admin/settings"),
   saveSettings: (payload: AdminSettingsUpdate) =>

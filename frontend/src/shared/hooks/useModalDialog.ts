@@ -1,6 +1,6 @@
 /** Shared modal behavior: focus trap, Escape handling, backdrop close, and ref-counted body scroll lock. */
 
-import { useCallback, useEffect, useId, useRef, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useRef, type MouseEvent, type RefObject } from "react";
 import { useFocusTrap } from "./useFocusTrap";
 
 let scrollLockCount = 0;
@@ -29,9 +29,16 @@ type Options = {
   onClose: () => void;
   onOpen?: () => void;
   onKeyDown?: (event: KeyboardEvent) => void;
+  initialFocusRef?: RefObject<HTMLElement | null>;
 };
 
-export function useModalDialog({ open, onClose, onOpen, onKeyDown }: Options) {
+export function useModalDialog({
+  open,
+  onClose,
+  onOpen,
+  onKeyDown,
+  initialFocusRef,
+}: Options) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -42,7 +49,7 @@ export function useModalDialog({ open, onClose, onOpen, onKeyDown }: Options) {
   onOpenRef.current = onOpen;
   onKeyDownRef.current = onKeyDown;
 
-  useFocusTrap(dialogRef, { active: open });
+  useFocusTrap(dialogRef, { active: open, initialFocusRef });
 
   useEffect(() => {
     if (!open) return;

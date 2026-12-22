@@ -1,6 +1,6 @@
 /** Agent Chat — thin composition root wiring global shell, chat workspace, and unified settings dialog. */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ChatComposer,
   ChatMessages,
@@ -26,11 +26,11 @@ import { useHealthStatus } from "./useHealthStatus";
 import { useToast } from "./useToast";
 
 type AppProps = {
-  currentUser?: AuthUser | null;
+  currentUser: AuthUser | null;
   onSignOut?: () => void;
 };
 
-export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
+export default function App({ currentUser, onSignOut }: AppProps) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
@@ -39,6 +39,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
   const chatRef = useRef<HTMLTextAreaElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
+  const reuseRafRef = useRef<number | null>(null);
 
   const {
     toast,
@@ -51,7 +52,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
   } = useToast();
   const config = useAppConfig();
   const { health, healthError, checking: healthChecking, refresh: refreshHealth } =
-    useHealthStatus();
+    useHealthStatus(settingsTab !== null);
 
   const workspace = useChatWorkspace({
     userId: currentUser?.id ?? null,
@@ -107,12 +108,36 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     chatRef.current?.focus();
   };
 
-  const handleReusePrompt = (text: string) => {
-    workspace.setDraft(text);
-    window.requestAnimationFrame(() => {
-      chatRef.current?.focus();
-    });
-  };
+  const handleReusePrompt = useCallback(
+    (text: string) => {
+      workspace.setDraft(text);
+      if (reuseRafRef.current !== null) {
+        window.cancelAnimationFrame(reuseRafRef.current);
+      }
+      reuseRafRef.current = window.requestAnimationFrame(() => {
+        reuseRafRef.current = null;
+        chatRef.current?.focus();
+      });
+    },
+    [workspace.setDraft],
+  );
+
+  useEffect(
+    () => () => {
+      if (reuseRafRef.current !== null) {
+        window.cancelAnimationFrame(reuseRafRef.current);
+        reuseRafRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const handleCloseHelp = useCallback(() => setHelpOpen(false), []);
+  const handleCloseRelease = useCallback(() => setReleaseOpen(false), []);
+  const handleCloseSettings = useCallback(() => setSettingsTab(null), []);
+  const handleRefreshHealth = useCallback(() => {
+    void refreshHealth();
+  }, [refreshHealth]);
 
   const isEmptyHome = workspace.msgs.length === 0;
 
@@ -212,7 +237,6 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
               <div className="chat-stage">
                 <ChatMessages
                   msgs={workspace.msgs}
-                  sessionTitle={workspace.chatTitle}
                   messagesRef={messagesRef}
                   onReusePrompt={handleReusePrompt}
                   onRetry={handleReusePrompt}
@@ -269,18 +293,18 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
         </div>
       </div>
 
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <ReleaseSheet open={releaseOpen} onClose={() => setReleaseOpen(false)} />
+      <HelpModal open={helpOpen} onClose={handleCloseHelp} />
+      <ReleaseSheet open={releaseOpen} onClose={handleCloseRelease} />
 
       <SettingsDialog
         open={settingsTab !== null}
         initialTab={settingsTab ?? "profile"}
-        onClose={() => setSettingsTab(null)}
+        onClose={handleCloseSettings}
         currentUser={currentUser}
         health={health}
         healthError={healthError}
         healthChecking={healthChecking}
-        onRefreshHealth={() => void refreshHealth()}
+        onRefreshHealth={handleRefreshHealth}
         onToast={showToast}
       />
     </div>

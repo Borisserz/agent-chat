@@ -5,9 +5,18 @@ import { ApiError, formatErrorDetail } from "../core/errors";
 
 export const AUTH_EXPIRED_EVENT = "agent-chat:unauthorized";
 
+const AUTH_EXPIRED_EXCLUDED = new Set([
+  "/api/auth/signin",
+  "/api/auth/signup",
+  "/api/auth/me",
+  "/api/auth/signout",
+]);
+
 function apiUrl(path: string): string {
   if (!path) return FEATURES.apiBaseUrl || "/";
-  if (/^https?:\/\//i.test(path)) return path;
+  if (/^https?:\/\//i.test(path) || path.startsWith("//")) {
+    throw new Error(`Refusing cross-origin API request to absolute URL: ${path}`);
+  }
   const normalized = path.startsWith("/") ? path : `/${path}`;
   return FEATURES.apiBaseUrl ? `${FEATURES.apiBaseUrl}${normalized}` : normalized;
 }
@@ -42,12 +51,8 @@ export async function apiFetch(
     ...init,
     credentials: init.credentials ?? "include",
   });
-  if (
-    response.status === 401 &&
-    !path.includes("/api/auth/signin") &&
-    !path.includes("/api/auth/signup") &&
-    !path.includes("/api/auth/me")
-  ) {
+  const pathname = (path.startsWith("/") ? path : `/${path}`).split(/[?#]/, 1)[0];
+  if (response.status === 401 && !AUTH_EXPIRED_EXCLUDED.has(pathname)) {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
     }
@@ -55,33 +60,7 @@ export async function apiFetch(
   return response;
 }
 
-export async function apiJson<T = unknown>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
-  const res = await apiFetch(path, init);
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  const payload = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw toApiError(res, payload);
-  }
-  return payload as T;
-}
-
-export async function apiVoid(
-  path: string,
-  init: RequestInit = {},
-): Promise<void> {
-  const res = await apiFetch(path, init);
-  if (!res.ok) {
-    const payload = await res.json().catch(() => null);
-    throw toApiError(res, payload);
-  }
-}
-
-export async function apiStream(
+async function apiChecked(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
@@ -91,4 +70,30 @@ export async function apiStream(
     throw toApiError(res, payload);
   }
   return res;
+}
+
+export async function apiJson<T = unknown>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const res = await apiChecked(path, init);
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json().catch(() => null)) as T;
+}
+
+export async function apiStream(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return apiChecked(path, init);
+}
+
+export async function apiStreamOrNoContent(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response | null> {
+  const res = await apiChecked(path, init);
+  return res.status === 204 ? null : res;
 }

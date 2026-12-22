@@ -16,12 +16,12 @@ function openChatKey(userId?: string | null): string {
 export function rememberOpenChat(chatId: string, userId?: string | null): void {
   const id = chatId.trim();
   if (!id) return;
-  writeStorage(openChatKey(userId), id, getBrowserStorage("local"));
+  writeStorage(openChatKey(userId), id);
   removeStorage(STORAGE_KEYS.chatFresh, getBrowserStorage("session"));
 }
 
 export function clearOpenChat(userId?: string | null): void {
-  removeStorage(openChatKey(userId), getBrowserStorage("local"));
+  removeStorage(openChatKey(userId));
   writeStorage(STORAGE_KEYS.chatFresh, "1", getBrowserStorage("session"));
 }
 
@@ -29,5 +29,5 @@ export function loadOpenChat(userId?: string | null): string {
   if (readStorage(STORAGE_KEYS.chatFresh, getBrowserStorage("session")) === "1") {
     return "";
   }
-  return (readStorage(openChatKey(userId), getBrowserStorage("local")) || "").trim();
+  return (readStorage(openChatKey(userId)) || "").trim();
 }

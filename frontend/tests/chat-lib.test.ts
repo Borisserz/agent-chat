@@ -8,6 +8,7 @@ import {
   withGeneratingState,
 } from "../src/features/chat/lib/chatMappers.ts";
 import {
+  canConsumeWheelScroll,
   computeScrollGap,
   nextStickOnScroll,
   nextStickOnWheel,
@@ -119,6 +120,29 @@ describe("chat/lib/chatScroll", () => {
     const next = stepSmoothScroll(0, 200, 16);
     assert.ok(next > 0 && next < 200);
     assert.equal(stepSmoothScroll(199.5, 200, 16), 200);
+  });
+
+  it("detects when a nested scroll container can consume wheel scroll", () => {
+    assert.equal(
+      canConsumeWheelScroll({ scrollHeight: 400, scrollTop: 50, clientHeight: 200 }, -12),
+      true,
+    );
+    assert.equal(
+      canConsumeWheelScroll({ scrollHeight: 400, scrollTop: 0, clientHeight: 200 }, -12),
+      false,
+    );
+    assert.equal(
+      canConsumeWheelScroll({ scrollHeight: 400, scrollTop: 199, clientHeight: 200 }, 12),
+      false,
+    );
+    assert.equal(
+      canConsumeWheelScroll({ scrollHeight: 400, scrollTop: 100, clientHeight: 200 }, 12),
+      true,
+    );
+    assert.equal(
+      canConsumeWheelScroll({ scrollHeight: 200, scrollTop: 0, clientHeight: 200 }, -12),
+      false,
+    );
   });
 });
 
@@ -232,5 +256,23 @@ describe("chat/lib/streamPacer", () => {
       `Expected no tick shorter than initialText, got: ${JSON.stringify(ticks)}`,
     );
     assert.equal(ticks[ticks.length - 1], "Привет мир, продолжение ответа.");
+  });
+
+  it("cancels an active drain immediately when stopped", async () => {
+    const ticks: string[] = [];
+    const pacer = createStreamPacer({
+      tickMs: 50,
+      baseChars: 1,
+      onTick: (state) => {
+        ticks.push(state.text);
+      },
+    });
+    pacer.push("a".repeat(200));
+    const started = Date.now();
+    const drainPromise = pacer.drain(1500);
+    pacer.stop(false);
+    await drainPromise;
+    assert.ok(Date.now() - started < 200);
+    assert.equal(pacer.isStopped(), true);
   });
 });

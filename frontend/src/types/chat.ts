@@ -19,13 +19,19 @@ export type ChatSearchHit = {
   message_id: string;
   role: string;
   text: string;
-  snippet?: string;
+  snippet: string;
   created_at: string;
 };
 
 export type ChatSendRequest = {
   message: string;
   chat_id: string;
+};
+
+export type ChatUpdateRequest = {
+  title?: string;
+  pinned?: boolean;
+  folder_id?: string | null;
 };
 
 export type ChatPublic = {
@@ -45,7 +51,7 @@ export type FolderPublic = {
 
 export type ChatDetail = ChatPublic & {
   messages: ChatMessagePublic[];
-  generating?: boolean;
+  generating: boolean;
 };
 
 export type HistoryItem = {

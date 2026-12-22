@@ -14,7 +14,10 @@ export function readThemePreference(): ThemePreference {
 
 function resolveTheme(preference: ThemePreference): "light" | "dark" {
   if (preference === "light" || preference === "dark") return preference;
-  if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+  ) {
     return "dark";
   }
   return "light";
@@ -78,7 +81,8 @@ export function subscribeTheme(listener: () => void): () => void {
 
 export function watchSystemTheme(): () => void {
   if (typeof window === "undefined") return () => {};
-  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!media) return () => {};
   const onChange = () => {
     if (readThemePreference() === "system") {
       applyTheme("system");

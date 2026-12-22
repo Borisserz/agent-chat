@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { ChatMsg } from "../../../types/chat";
 import {
+  canConsumeWheelScroll,
   computeScrollGap,
   nextStickOnScroll,
   nextStickOnWheel,
@@ -39,11 +40,40 @@ function activeTrailingTableHeader(el: HTMLElement): HTMLElement | null {
   return header instanceof HTMLElement ? header : null;
 }
 
+function hasNestedVerticalScroll(
+  target: EventTarget | null,
+  root: HTMLElement,
+  deltaY: number,
+): boolean {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== root) {
+    if (node instanceof HTMLElement) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") &&
+        canConsumeWheelScroll(
+          {
+            scrollHeight: node.scrollHeight,
+            scrollTop: node.scrollTop,
+            clientHeight: node.clientHeight,
+          },
+          deltaY,
+        )
+      ) {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
 export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const rafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
-  const programmaticScrollRef = useRef(false);
+  const msgsLengthRef = useRef(msgs.length);
+  msgsLengthRef.current = msgs.length;
   const prevMsgCountRef = useRef(msgs.length);
   const prevFirstIdRef = useRef<string | null>(msgs[0]?.id ?? null);
   const touchStartYRef = useRef<number | null>(null);
@@ -57,21 +87,16 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
 
   const syncScrollBottomFlag = useCallback(
     (el: HTMLDivElement) => {
-      const show = !stickBottom.current && computeScrollGap(el) > 160 && msgs.length > 0;
+      const show = !stickBottom.current && computeScrollGap(el) > 160 && msgsLengthRef.current > 0;
       setShowScrollBottom((prev) => (prev === show ? prev : show));
     },
-    [msgs.length, stickBottom],
+    [stickBottom],
   );
 
-  const setScrollTopProgrammatically = useCallback(
-    (el: HTMLDivElement, targetTop: number) => {
-      programmaticScrollRef.current = true;
-      el.scrollTop = targetTop;
-      lastScrollTopRef.current = el.scrollTop;
-      programmaticScrollRef.current = false;
-    },
-    [],
-  );
+  const setScrollTopProgrammatically = useCallback((el: HTMLDivElement, targetTop: number) => {
+    el.scrollTop = targetTop;
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
 
   const pinToBottom = useCallback(() => {
     const el = messagesRef.current;
@@ -153,6 +178,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (hasNestedVerticalScroll(e.target, el, e.deltaY)) return;
       if (!nextStickOnWheel(e.deltaY, stickBottom.current)) disengage();
     };
     const onTouchStart = (e: TouchEvent) => {
@@ -165,10 +191,6 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
       touchStartYRef.current = y;
     };
     const onScroll = () => {
-      if (programmaticScrollRef.current) {
-        lastScrollTopRef.current = el.scrollTop;
-        return;
-      }
       const next = nextStickOnScroll(
         stickBottom.current,
         {

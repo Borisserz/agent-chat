@@ -13,6 +13,7 @@ type Props = {
   user: AdminUser;
   detail: AdminChatDetail | null;
   loading: boolean;
+  error: string | null;
   restoring: boolean;
   onBackUsers: () => void;
   onBackChats: () => void;
@@ -24,6 +25,7 @@ export function ArchiveTranscript({
   user,
   detail,
   loading,
+  error,
   restoring,
   onBackUsers,
   onBackChats,
@@ -91,16 +93,18 @@ export function ArchiveTranscript({
           <div className="admin-skeleton-pad">
             <SkeletonRows count={4} />
           </div>
-        ) : !detail ? (
-          <div className="admin-empty-state">
-            <p className="admin-empty-title">Чат недоступен</p>
+        ) : error || !detail ? (
+          <div className="admin-empty-state" role="alert">
+            <p className="admin-empty-title">{error || "Чат недоступен"}</p>
             <Button variant="secondary" size="sm" onClick={onRetry}>
               <IconRefresh size={14} />
               <span>Повторить</span>
             </Button>
           </div>
         ) : detail.messages.length === 0 ? (
-          <p className="admin-empty">Сообщений в этом чате нет</p>
+          <div className="admin-empty-state">
+            <p className="admin-empty-title">Сообщений в этом чате нет</p>
+          </div>
         ) : (
           <div className="admin-transcript-col">
             {detail.messages.map((message) => (
@@ -118,10 +122,10 @@ export function ArchiveTranscript({
                     title="Копировать сообщение"
                   />
                 </header>
-                {message.role === "bot" ? (
-                  <MarkdownRenderer text={message.text} />
-                ) : (
+                {message.role === "user" ? (
                   <p className="admin-transcript-user-text">{message.text}</p>
+                ) : (
+                  <MarkdownRenderer text={message.text} />
                 )}
               </article>
             ))}

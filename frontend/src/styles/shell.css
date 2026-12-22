@@ -36,7 +36,7 @@ button:disabled {
   position: fixed;
   top: 1rem;
   left: 50%;
-  z-index: 1500;
+  z-index: var(--z-toast);
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -326,10 +326,10 @@ button:disabled {
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 50;
+    z-index: var(--z-scrim);
     background: var(--modal-scrim);
     backdrop-filter: blur(2px);
-    animation: modal-fade var(--dur-fast) var(--ease-out);
+    animation: modal-fade-in var(--dur-fast) var(--ease-out);
   }
 }
 

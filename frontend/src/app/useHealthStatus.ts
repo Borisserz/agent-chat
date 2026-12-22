@@ -1,31 +1,55 @@
-/** Live backend health probe (`GET /api/health`). */
+/** Live backend health probe (`GET /api/health`), fetched lazily when needed. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { systemApi } from "../api";
+import { isAbortError } from "../core/errors";
 import type { HealthSnapshot } from "../types/system";
 
-export function useHealthStatus() {
+export function useHealthStatus(autoProbe = false) {
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [checking, setChecking] = useState(false);
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++seqRef.current;
+
     setChecking(true);
     try {
-      const snap = await systemApi.health();
+      const snap = await systemApi.health(controller.signal);
+      if (seq !== seqRef.current) return;
       setHealth(snap);
       setHealthError(false);
-    } catch {
+    } catch (err) {
+      if (seq !== seqRef.current || isAbortError(err)) return;
       setHealth(null);
       setHealthError(true);
     } finally {
-      setChecking(false);
+      if (seq === seqRef.current) {
+        abortRef.current = null;
+        setChecking(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (autoProbe) {
+      void refresh();
+    }
+  }, [autoProbe, refresh]);
+
+  useEffect(
+    () => () => {
+      seqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    },
+    [],
+  );
 
   return { health, healthError, checking, refresh };
 }

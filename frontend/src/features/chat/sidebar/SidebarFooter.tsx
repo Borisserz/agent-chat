@@ -1,6 +1,7 @@
 /** Sidebar footer profile trigger opening a quiet popover menu (separates Settings & SignOut). */
 
 import { useEffect, useRef, useState } from "react";
+import { getInitials } from "../../../core/format";
 import { IconChevron, IconLogOut, IconSettings, IconShield } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
 
@@ -14,13 +15,6 @@ type Props = {
   onSettings: () => void;
   onSignOut?: () => void;
 };
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "A";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
 
 export function SidebarFooter({
   collapsed,
@@ -136,7 +130,7 @@ export function SidebarFooter({
         tabIndex={collapsed ? -1 : 0}
       >
         <span className="sidebar-avatar" aria-hidden="true">
-          {getInitials(displayName)}
+          {getInitials(currentUser?.name, currentUser?.email)}
           {releaseUnseen ? <span className="sidebar-avatar-dot" /> : null}
         </span>
         <span className="sidebar-profile-copy">

@@ -1,6 +1,6 @@
 /** State and data-fetching hook for the Admin Archive Master-Detail workspace. */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
@@ -24,12 +24,25 @@ export function useAdminArchive(
   const [chatQuery, setChatQuery] = useState("");
   const [chatFilter, setChatFilter] = useState<ArchiveChatFilter>("all");
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [chatsError, setChatsError] = useState<string | null>(null);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (initialUserId) {
       setSelectedUserId(initialUserId);
       setSelectedChatId(null);
       setChatQuery("");
+      setChatsError(null);
+      setTranscriptError(null);
     }
   }, [initialUserId]);
 
@@ -38,17 +51,24 @@ export function useAdminArchive(
     [],
     {
       errorFallback: "Не удалось загрузить пользователей",
-      onError,
+      onError: setUsersError,
     },
   );
 
+  const users = usersRes.data ?? [];
+
+  const selectedUser = useMemo(
+    () => users.find((user) => user.id === selectedUserId) ?? null,
+    [users, selectedUserId],
+  );
+
   const chatsRes = useAsyncResource<AdminChat[]>(
-    () => adminApi.userChats(selectedUserId!),
-    [selectedUserId],
+    () => adminApi.userChats(selectedUser!.id),
+    [selectedUser?.id],
     {
-      enabled: Boolean(selectedUserId),
+      enabled: Boolean(selectedUser),
       errorFallback: "Не удалось загрузить чаты пользователя",
-      onError,
+      onError: setChatsError,
     },
   );
 
@@ -56,20 +76,14 @@ export function useAdminArchive(
     () => adminApi.chat(selectedChatId!),
     [selectedChatId],
     {
-      enabled: Boolean(selectedChatId),
+      enabled: Boolean(selectedUser && selectedChatId),
       errorFallback: "Не удалось открыть переписку",
-      onError,
+      onError: setTranscriptError,
     },
   );
 
-  const users = usersRes.data ?? [];
   const chats = chatsRes.data ?? [];
   const detail = detailRes.data;
-
-  const selectedUser = useMemo(
-    () => users.find((user) => user.id === selectedUserId) ?? null,
-    [users, selectedUserId],
-  );
 
   const visibleUsers = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -95,6 +109,8 @@ export function useAdminArchive(
     setSelectedChatId(null);
     setChatQuery("");
     setChatFilter("all");
+    setChatsError(null);
+    setTranscriptError(null);
     setSelectedUserId(userId);
   }, []);
 
@@ -105,26 +121,32 @@ export function useAdminArchive(
       onError(null);
       try {
         const restored = await adminApi.restore(chatId);
+        if (!mountedRef.current) return;
         chatsRes.setData((rows) =>
           (rows ?? []).map((row) =>
-            row.id === restored.id ? { ...row, deleted_at: restored.deleted_at } : row,
+            row.id === restored.id ? { ...row, ...restored } : row,
           ),
         );
         detailRes.setData((prev) =>
-          prev?.id === restored.id
-            ? { ...prev, deleted_at: restored.deleted_at }
-            : prev,
+          prev?.id === restored.id ? { ...prev, ...restored } : prev,
         );
         onToast?.("Чат восстановлен", 2200, "ok");
         try {
-          usersRes.setData(await adminApi.users());
+          const nextUsers = await adminApi.users();
+          if (mountedRef.current) {
+            usersRes.setData(nextUsers);
+          }
         } catch {
           // Restore succeeded; ignore secondary counter refresh failure.
         }
       } catch (err) {
-        onError(getErrorMessage(err, "Не удалось восстановить чат"));
+        if (mountedRef.current) {
+          onError(getErrorMessage(err, "Не удалось восстановить чат"));
+        }
       } finally {
-        setRestoringId(null);
+        if (mountedRef.current) {
+          setRestoringId(null);
+        }
       }
     },
     [chatsRes.setData, detailRes.setData, onError, onToast, restoringId, usersRes.setData],
@@ -135,11 +157,16 @@ export function useAdminArchive(
     setSelectedUserId(null);
     setChatFilter("all");
     setChatQuery("");
-  }, []);
+    setChatsError(null);
+    setTranscriptError(null);
+    onError(null);
+  }, [onError]);
 
   const backToChats = useCallback(() => {
     setSelectedChatId(null);
-  }, []);
+    setTranscriptError(null);
+    onError(null);
+  }, [onError]);
 
   return {
     users,
@@ -158,6 +185,9 @@ export function useAdminArchive(
     loadingUsers: usersRes.loading,
     loadingChats: chatsRes.loading,
     loadingChat: detailRes.loading,
+    usersError,
+    chatsError,
+    transcriptError,
     restoringId,
     reloadUsers: usersRes.reload,
     reloadChats: chatsRes.reload,

@@ -5,8 +5,9 @@ import type {
   ChatPublic,
   ChatSearchHit,
   ChatSendRequest,
+  ChatUpdateRequest,
 } from "../types/chat";
-import { apiFetch, apiJson, apiStream, apiVoid, jsonInit } from "./client";
+import { apiJson, apiStream, apiStreamOrNoContent, jsonInit } from "./client";
 
 export const chatApi = {
   list: () => apiJson<ChatPublic[]>("/api/chats"),
@@ -14,18 +15,22 @@ export const chatApi = {
     apiJson<ChatSearchHit[]>(`/api/chats/search?q=${encodeURIComponent(query)}`),
   create: (title?: string) =>
     apiJson<ChatPublic>("/api/chats", jsonInit("POST", title ? { title } : {})),
-  get: (chatId: string) => apiJson<ChatDetail>(`/api/chats/${chatId}`),
-  update: (
-    chatId: string,
-    payload: { title?: string; pinned?: boolean; folder_id?: string | null },
-  ) => apiJson<ChatPublic>(`/api/chats/${chatId}`, jsonInit("PATCH", payload)),
-  remove: (chatId: string) => apiVoid(`/api/chats/${chatId}`, { method: "DELETE" }),
+  get: (chatId: string) =>
+    apiJson<ChatDetail>(`/api/chats/${encodeURIComponent(chatId)}`),
+  update: (chatId: string, payload: ChatUpdateRequest) =>
+    apiJson<ChatPublic>(
+      `/api/chats/${encodeURIComponent(chatId)}`,
+      jsonInit("PATCH", payload),
+    ),
+  remove: (chatId: string) =>
+    apiJson<void>(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" }),
   send: (payload: ChatSendRequest, signal?: AbortSignal) =>
     apiStream("/api/chat", jsonInit("POST", payload, signal)),
   stream: (chatId: string, signal?: AbortSignal) =>
-    apiFetch(`/api/chats/${chatId}/stream`, { signal }),
+    apiStreamOrNoContent(`/api/chats/${encodeURIComponent(chatId)}/stream`, { signal }),
   stop: (chatId: string) =>
-    apiJson<{ ok: boolean; stopped: boolean }>(`/api/chats/${chatId}/stop`, {
-      method: "POST",
-    }),
+    apiJson<{ ok: boolean; stopped: boolean }>(
+      `/api/chats/${encodeURIComponent(chatId)}/stop`,
+      { method: "POST" },
+    ),
 };

@@ -18,6 +18,16 @@ export function nextStickOnWheel(deltaY: number, prevStick: boolean): boolean {
   return prevStick;
 }
 
+/** True when a nested scroll container still has room to scroll in deltaY's direction. */
+export function canConsumeWheelScroll(
+  metrics: ScrollMetrics,
+  deltaY: number,
+): boolean {
+  if (deltaY === 0 || metrics.scrollHeight <= metrics.clientHeight + 1) return false;
+  if (deltaY < 0) return metrics.scrollTop > 0;
+  return computeScrollGap(metrics) > 1;
+}
+
 export function nextStickOnScroll(
   prevStick: boolean,
   metrics: ScrollMetrics,

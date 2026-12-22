@@ -8,41 +8,70 @@ import styles from "./AuthPage.module.css";
 type AuthPageProps = {
   onAuthenticated: (user: AuthUser) => void;
   initialNotice?: string | null;
+  onRetrySession?: () => void;
 };
 
-export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
+type FieldErrorKey = "name" | "email" | "password" | "confirmPassword";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const NAME_MAX_LENGTH = 120;
+const PASSWORD_MAX_LENGTH = 128;
+
+export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: AuthPageProps) {
   const [mode, setMode] = useState<AuthMode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [signupEnabled, setSignupEnabled] = useState(true);
+  const [invalidField, setInvalidField] = useState<FieldErrorKey | null>(null);
+  const [signupEnabled, setSignupEnabled] = useState<boolean | null>(null);
 
-  const isSignup = mode === "signup" && signupEnabled;
+  const canSignup = signupEnabled === true;
+  const isSignup = mode === "signup" && canSignup;
+
+  useEffect(() => {
+    setNotice(initialNotice ?? null);
+  }, [initialNotice]);
 
   useEffect(() => {
     let cancelled = false;
     void systemApi
       .config()
       .then((config) => {
-        if (!cancelled) setSignupEnabled(config.signup_enabled);
+        if (cancelled) return;
+        setSignupEnabled(config.signup_enabled);
+        if (!config.signup_enabled) {
+          setMode("signin");
+        }
       })
       .catch(() => {
-        if (!cancelled) setSignupEnabled(true);
+        if (!cancelled) setSignupEnabled(false);
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  const clearFeedback = () => {
+    if (error) setError(null);
+    if (invalidField) setInvalidField(null);
+    if (notice && !onRetrySession) setNotice(null);
+  };
+
   const switchMode = () => {
     setMode((prev) => (prev === "signin" ? "signup" : "signin"));
     setError(null);
+    setInvalidField(null);
+    setNotice(null);
     setPassword("");
     setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -52,21 +81,32 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
     const trimmedEmail = email.trim();
     const trimmedName = name.trim();
 
-    if (!trimmedEmail || !password) {
-      setError("Введите email и пароль");
+    if (isSignup && !trimmedName) {
+      setInvalidField("name");
+      setError("Введите ваше имя");
+      return;
+    }
+
+    if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
+      setInvalidField("email");
+      setError("Введите корректный email");
+      return;
+    }
+
+    if (!password) {
+      setInvalidField("password");
+      setError("Введите пароль");
       return;
     }
 
     if (isSignup) {
-      if (!trimmedName) {
-        setError("Введите ваше имя");
-        return;
-      }
       if (password.length < 8) {
+        setInvalidField("password");
         setError("Пароль должен содержать минимум 8 символов");
         return;
       }
       if (password !== confirmPassword) {
+        setInvalidField("confirmPassword");
         setError("Пароли не совпадают");
         return;
       }
@@ -74,6 +114,8 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
 
     setSubmitting(true);
     setError(null);
+    setInvalidField(null);
+    if (!onRetrySession) setNotice(null);
     try {
       const data = isSignup
         ? await authApi.signup({
@@ -110,9 +152,14 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
           </p>
         </div>
 
-        {initialNotice ? (
+        {notice && !error ? (
           <div className={styles.notice} role="status">
-            {initialNotice}
+            <span>{notice}</span>
+            {onRetrySession ? (
+              <button type="button" className={styles.retryBtn} onClick={onRetrySession}>
+                Повторить проверку
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -133,10 +180,15 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
                 name="name"
                 type="text"
                 autoComplete="name"
+                maxLength={NAME_MAX_LENGTH}
+                aria-invalid={invalidField === "name"}
                 className={styles.input}
                 placeholder="Иван Иванов"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearFeedback();
+                }}
                 required
               />
             </div>
@@ -155,10 +207,14 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
+              aria-invalid={invalidField === "email"}
               className={styles.input}
               placeholder="name@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFeedback();
+              }}
               required
             />
           </div>
@@ -173,10 +229,15 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
                 name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete={isSignup ? "new-password" : "current-password"}
+                maxLength={PASSWORD_MAX_LENGTH}
+                aria-invalid={invalidField === "password"}
                 className={`${styles.input} ${styles.inputWithBtn}`}
                 placeholder={isSignup ? "Минимум 8 символов" : "Введите пароль"}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  clearFeedback();
+                }}
                 required
               />
               <button
@@ -196,17 +257,35 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
               <label htmlFor="auth-confirm-password" className={styles.label}>
                 Подтверждение пароля
               </label>
-              <input
-                id="auth-confirm-password"
-                name="confirmPassword"
-                type={showPassword ? "text" : "password"}
-                autoComplete="new-password"
-                className={styles.input}
-                placeholder="Повторите пароль"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-              />
+              <div className={styles.inputWrap}>
+                <input
+                  id="auth-confirm-password"
+                  name="confirmPassword"
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  maxLength={PASSWORD_MAX_LENGTH}
+                  aria-invalid={invalidField === "confirmPassword"}
+                  className={`${styles.input} ${styles.inputWithBtn}`}
+                  placeholder="Повторите пароль"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    clearFeedback();
+                  }}
+                  required
+                />
+                <button
+                  type="button"
+                  className={styles.eyeBtn}
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={
+                    showConfirmPassword ? "Скрыть подтверждение пароля" : "Показать подтверждение пароля"
+                  }
+                  title={showConfirmPassword ? "Скрыть пароль" : "Показать пароль"}
+                >
+                  {showConfirmPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -219,7 +298,7 @@ export function AuthPage({ onAuthenticated, initialNotice }: AuthPageProps) {
           </button>
         </form>
 
-        {signupEnabled ? (
+        {canSignup ? (
           <div className={styles.switchRow}>
             {isSignup ? "Уже есть аккаунт? " : "Нет аккаунта? "}
             <button type="button" className={styles.switchBtn} onClick={switchMode}>

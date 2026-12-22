@@ -1,7 +1,6 @@
 /** Product version, release notes, and read-state helpers. */
 
 import {
-  getBrowserStorage,
   readStorage,
   STORAGE_KEYS,
   writeStorage,
@@ -26,18 +25,17 @@ export const releaseNotes: ReleaseNote[] = [
     date: "17 декабря 2026",
     groups: [
       {
-        title: "База и авторизация",
+        title: "Доступ и настройки",
         items: [
-          "Экран входа и регистрации на базе FastAPI + PostgreSQL.",
-          "Сессия через HttpOnly cookie и Bearer JWT.",
+          "Вход и регистрация с защищённой cookie-сессией.",
+          "Единое окно настроек: профиль, тема оформления, статус сервисов и панель администратора.",
         ],
       },
       {
-        title: "Минимальный чат",
+        title: "Чаты",
         items: [
-          "Чистый интерфейс диалога с поддержкой Markdown и таблиц.",
-          "Боковая панель с чатами, закреплением и папками.",
-          "Готовность к подключению LangChain / LangGraph через POST /api/chat.",
+          "Потоковые ответы ассистента с поддержкой Markdown, таблиц и блоков кода.",
+          "История переписок с закреплением, папками и поиском по сообщениям.",
         ],
       },
     ],
@@ -45,9 +43,9 @@ export const releaseNotes: ReleaseNote[] = [
 ];
 
 export function releaseIsUnseen(version: string = RELEASE_VERSION): boolean {
-  return readStorage(STORAGE_KEYS.releaseSeen, getBrowserStorage("local")) !== version;
+  return readStorage(STORAGE_KEYS.releaseSeen) !== version;
 }
 
 export function markReleaseSeen(version: string = RELEASE_VERSION): void {
-  writeStorage(STORAGE_KEYS.releaseSeen, version, getBrowserStorage("local"));
+  writeStorage(STORAGE_KEYS.releaseSeen, version);
 }
