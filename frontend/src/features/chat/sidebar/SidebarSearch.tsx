@@ -9,6 +9,7 @@ type Props = {
   onQueryChange: (value: string) => void;
   hits: ChatSearchHit[];
   searching: boolean;
+  error?: boolean;
   maxLength: number;
   onOpenHistory: (item: HistoryItem) => void;
 };
@@ -59,10 +60,14 @@ export function SidebarSearchResults({
   query,
   hits,
   searching,
+  error = false,
   onOpenHistory,
 }: Omit<Props, "onQueryChange" | "maxLength">) {
   if (searching) {
     return <p className="sidebar-history-empty">Ищу…</p>;
+  }
+  if (error) {
+    return <p className="sidebar-history-empty">Не удалось выполнить поиск</p>;
   }
   if (hits.length === 0) {
     return <p className="sidebar-history-empty">Ничего не найдено</p>;

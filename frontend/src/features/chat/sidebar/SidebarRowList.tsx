@@ -1,29 +1,23 @@
-/** Shared list wrapper rendering SidebarRow items from grouped handlers. */
+/** Shared list wrapper rendering memoized SidebarRow items from grouped handlers. */
 
+import { memo } from "react";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
-import { SidebarRow } from "./SidebarRow";
+import { SidebarRow, type ChatRowHandlers } from "./SidebarRow";
 
-export type ChatRowHandlers = {
-  onOpenHistory: (item: HistoryItem) => void;
-  onTogglePin: (chatId: string) => void;
-  onRenameChat: (chatId: string, title: string) => void;
-  onMoveToFolder: (chatId: string, folderId: string | null) => void;
-  onDeleteChat: (chatId: string) => void;
-  onStopChat?: (chatId: string) => void;
-};
+export type { ChatRowHandlers };
 
 type Props = {
   items: HistoryItem[];
   folders: HistoryFolder[];
   activeChatId?: string | null;
   handlers: ChatRowHandlers;
-  generatingChatIds: string[];
+  generatingChatIds: ReadonlySet<string>;
   titleMaxLength: number;
   className?: string;
   emptyLabel?: string;
 };
 
-export function SidebarRowList({
+export const SidebarRowList = memo(function SidebarRowList({
   items,
   folders,
   activeChatId = null,
@@ -44,17 +38,12 @@ export function SidebarRowList({
             item={item}
             folders={folders}
             active={item.id === activeChatId}
-            generating={generatingChatIds.includes(item.id)}
+            generating={generatingChatIds.has(item.id)}
             titleMaxLength={titleMaxLength}
-            onOpen={() => handlers.onOpenHistory(item)}
-            onTogglePin={() => handlers.onTogglePin(item.id)}
-            onRename={(title) => handlers.onRenameChat(item.id, title)}
-            onMoveToFolder={(fid) => handlers.onMoveToFolder(item.id, fid)}
-            onDelete={() => handlers.onDeleteChat(item.id)}
-            onStop={handlers.onStopChat ? () => handlers.onStopChat?.(item.id) : undefined}
+            handlers={handlers}
           />
         ))
       )}
     </ul>
   );
-}
+});

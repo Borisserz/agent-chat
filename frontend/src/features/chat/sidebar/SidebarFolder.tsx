@@ -1,6 +1,6 @@
 /** Collapsible sidebar folder group with valid inline rename HTML and delete confirmation. */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconEdit, IconFolder, IconTrash } from "../../../shared/ui/icons";
@@ -16,12 +16,12 @@ type Props = {
   defaultOpen?: boolean;
   onRename: (name: string) => void;
   onDelete: () => void;
-  generatingChatIds: string[];
+  generatingChatIds: ReadonlySet<string>;
   titleMaxLength: number;
   nameMaxLength: number;
 };
 
-export function SidebarFolder({
+export const SidebarFolder = memo(function SidebarFolder({
   title,
   items,
   folders,
@@ -124,4 +124,4 @@ export function SidebarFolder({
       </div>
     </section>
   );
-}
+});

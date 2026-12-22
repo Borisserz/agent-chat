@@ -1,11 +1,10 @@
 /** Agent Chat left rail — modular shell composing search, pinned, folders, recent, and footer. */
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus, IconX } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { useChatSearch } from "../hooks/useChatSearch";
-import { historyInFolder } from "../lib/chatMappers";
 import { SidebarFolder } from "./SidebarFolder";
 import { SidebarFooter } from "./SidebarFooter";
 import { SidebarRowList, type ChatRowHandlers } from "./SidebarRowList";
@@ -70,7 +69,7 @@ function SectionLabel({ children }: { children: string }) {
   return <p className="hist-section-label">{children}</p>;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   collapsed,
   onToggle,
   activeChatId = null,
@@ -95,6 +94,17 @@ export function Sidebar({
   const [folderName, setFolderName] = useState("");
   const search = useChatSearch();
 
+  const generatingSet = useMemo(() => new Set(generatingChatIds), [generatingChatIds]);
+  const itemsByFolder = useMemo(() => {
+    const map = new Map<string, HistoryItem[]>();
+    for (const item of history) {
+      if (!item.folderId) continue;
+      const list = map.get(item.folderId);
+      if (list) list.push(item);
+      else map.set(item.folderId, [item]);
+    }
+    return map;
+  }, [history]);
   const pinned = useMemo(() => history.filter((h) => h.pinned), [history]);
   const loose = useMemo(() => history.filter((h) => !h.pinned && !h.folderId), [history]);
   const dateGroups = useMemo(() => groupByDate(loose), [loose]);
@@ -161,6 +171,7 @@ export function Sidebar({
               query={search.query}
               hits={search.hits}
               searching={search.searching}
+              error={search.error}
               onOpenHistory={chatHandlers.onOpenHistory}
             />
           ) : (
@@ -177,7 +188,7 @@ export function Sidebar({
                     folders={folders}
                     activeChatId={activeChatId}
                     handlers={chatHandlers}
-                    generatingChatIds={generatingChatIds}
+                    generatingChatIds={generatingSet}
                     titleMaxLength={chatTitleMaxLength}
                   />
                 </div>
@@ -248,13 +259,13 @@ export function Sidebar({
                       <SidebarFolder
                         key={folder.id}
                         title={folder.name}
-                        items={historyInFolder(history, folder.id)}
+                        items={itemsByFolder.get(folder.id) ?? []}
                         folders={folders}
                         activeChatId={activeChatId}
                         handlers={chatHandlers}
                         onRename={(name) => folderHandlers.onRenameFolder(folder.id, name)}
                         onDelete={() => folderHandlers.onDeleteFolder(folder.id)}
-                        generatingChatIds={generatingChatIds}
+                        generatingChatIds={generatingSet}
                         titleMaxLength={chatTitleMaxLength}
                         nameMaxLength={folderNameMaxLength}
                       />
@@ -271,7 +282,7 @@ export function Sidebar({
                     folders={folders}
                     activeChatId={activeChatId}
                     handlers={chatHandlers}
-                    generatingChatIds={generatingChatIds}
+                    generatingChatIds={generatingSet}
                     titleMaxLength={chatTitleMaxLength}
                   />
                 </div>
@@ -293,4 +304,4 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});

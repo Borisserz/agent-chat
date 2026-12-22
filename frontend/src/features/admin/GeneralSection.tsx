@@ -1,13 +1,10 @@
 /** Admin general runtime settings: string-draft retention, registration toggle, isDirty bar. */
 
-import { useState } from "react";
-import { adminApi } from "../../api";
-import { getErrorMessage } from "../../core/errors";
-import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
-import { Button } from "../../shared/ui/Button";
-import { IconRefresh } from "../../shared/ui/icons";
+import { useCallback, useState } from "react";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminSettings } from "../../types/admin";
+import { AdminEmptyState, DirtySaveBar } from "./AdminPrimitives";
+import { useAdminSettings } from "./useAdminSettings";
 
 type Props = {
   onError: (value: string | null) => void;
@@ -38,25 +35,24 @@ export function GeneralSection({ onError }: Props) {
   const [signup, setSignup] = useState(true);
   const [retentionDraft, setRetentionDraft] = useState("30");
   const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+
+  const hydrate = useCallback((next: AdminSettings) => {
+    setSignup(next.signup_enabled);
+    setRetentionDraft(String(next.deleted_chat_retention_days));
+  }, []);
 
   const {
-    data: settings,
-    setData: setSettings,
+    settings,
     loading,
     reload,
-  } = useAsyncResource<AdminSettings>(
-    () => adminApi.settings(),
-    [],
-    {
-      errorFallback: "Не удалось загрузить общие настройки",
-      onError,
-      onSuccess: (next) => {
-        setSignup(next.signup_enabled);
-        setRetentionDraft(String(next.deleted_chat_retention_days));
-      },
-    },
-  );
+    savedNotice,
+    clearSavedNotice,
+    saveSettings,
+  } = useAdminSettings({
+    errorFallback: "Не удалось загрузить общие настройки",
+    onError,
+    onHydrate: hydrate,
+  });
 
   const retention = parseRetention(retentionDraft);
   const isDirty = Boolean(
@@ -67,27 +63,21 @@ export function GeneralSection({ onError }: Props) {
 
   function resetDraft() {
     if (!settings) return;
-    setSignup(settings.signup_enabled);
-    setRetentionDraft(String(settings.deleted_chat_retention_days));
-    setSavedNotice(false);
+    hydrate(settings);
+    clearSavedNotice();
   }
 
   async function save() {
     if (retention.value === null) return;
     setSaving(true);
-    setSavedNotice(false);
-    onError(null);
     try {
-      const next = await adminApi.saveSettings({
-        signup_enabled: signup,
-        deleted_chat_retention_days: retention.value,
-      });
-      setSettings(next);
-      setSignup(next.signup_enabled);
-      setRetentionDraft(String(next.deleted_chat_retention_days));
-      setSavedNotice(true);
-    } catch (err) {
-      onError(getErrorMessage(err, "Не удалось сохранить настройки"));
+      await saveSettings(
+        {
+          signup_enabled: signup,
+          deleted_chat_retention_days: retention.value,
+        },
+        "Не удалось сохранить настройки",
+      );
     } finally {
       setSaving(false);
     }
@@ -103,13 +93,10 @@ export function GeneralSection({ onError }: Props) {
 
   if (!settings) {
     return (
-      <div className="admin-empty-state">
-        <p className="admin-empty-title">Общие настройки недоступны</p>
-        <Button variant="secondary" size="sm" onClick={reload}>
-          <IconRefresh size={14} />
-          <span>Повторить</span>
-        </Button>
-      </div>
+      <AdminEmptyState
+        message="Общие настройки недоступны"
+        onRetry={reload}
+      />
     );
   }
 
@@ -130,7 +117,7 @@ export function GeneralSection({ onError }: Props) {
             checked={signup}
             onChange={(event) => {
               setSignup(event.target.checked);
-              setSavedNotice(false);
+              clearSavedNotice();
             }}
           />
           <span className="admin-toggle-track" aria-hidden="true" />
@@ -157,7 +144,7 @@ export function GeneralSection({ onError }: Props) {
             value={retentionDraft}
             onChange={(event) => {
               setRetentionDraft(event.target.value);
-              setSavedNotice(false);
+              clearSavedNotice();
             }}
           />
           {retention.error ? (
@@ -168,30 +155,15 @@ export function GeneralSection({ onError }: Props) {
         </div>
       </div>
 
-      {isDirty ? (
-        <div className="admin-dirty-bar" role="status">
-          <span>Есть несохранённые изменения</span>
-          <div className="admin-dirty-actions">
-            <Button variant="ghost" size="sm" onClick={resetDraft} disabled={saving}>
-              Сбросить
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void save()}
-              disabled={saving || Boolean(retention.error)}
-            >
-              {saving ? "Сохраняю…" : "Сохранить"}
-            </Button>
-          </div>
-        </div>
-      ) : savedNotice ? (
-        <div className="admin-actions">
-          <span className="admin-saved-pill" role="status">
-            Сохранено
-          </span>
-        </div>
-      ) : null}
+      <DirtySaveBar
+        dirty={isDirty}
+        saving={saving}
+        savedNotice={savedNotice}
+        saveDisabled={Boolean(retention.error)}
+        controlsDisabled={saving}
+        onSave={() => void save()}
+        onReset={resetDraft}
+      />
     </div>
   );
 }

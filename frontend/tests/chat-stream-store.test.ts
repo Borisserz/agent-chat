@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { ChatStreamEvent } from "../src/api/sse.ts";
+import {
+  createChatStreamStore,
+  type ChatStreamApi,
+} from "../src/features/chat/lib/chatStreamStore.ts";
+import type { ChatMsg } from "../src/types/chat.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function abortError(): DOMException {
+  return new DOMException("Aborted", "AbortError");
+}
+
+function makeHarness(overrides?: {
+  api?: Partial<ChatStreamApi>;
+  readStream?: (response: Response, onEvent: (event: ChatStreamEvent) => void) => Promise<void>;
+}) {
+  let activeChatId: string | null = null;
+  let activeMsgs: ChatMsg[] = [];
+  let draftClears = 0;
+  const persisted: Array<{ chatId: string; titleSource?: string }> = [];
+  const toasts: Array<{ message: string; tone?: string }> = [];
+  const stoppedIds: string[] = [];
+
+  const api: ChatStreamApi = {
+    create: async () => ({ id: "new-1" }),
+    get: async () => ({ messages: [], generating: false }),
+    send: async () => new Response(""),
+    stream: async () => new Response(""),
+    stop: async (chatId) => {
+      stoppedIds.push(chatId);
+      return { ok: true, stopped: true };
+    },
+    remove: async () => undefined,
+    ...overrides?.api,
+  };
+
+  const store = createChatStreamStore({
+    api,
+    readStream: overrides?.readStream ?? (async () => {}),
+    getActiveChatId: () => activeChatId,
+    setActiveChatId: (id) => {
+      activeChatId = id;
+    },
+    getActiveMsgs: () => activeMsgs,
+    setActiveMsgs: (next) => {
+      activeMsgs = next;
+    },
+    clearDraft: () => {
+      draftClears += 1;
+    },
+    persistChatTurn: (chatId, titleSource) => {
+      persisted.push({ chatId, titleSource });
+    },
+    refreshHistory: async () => [],
+    getMessageMaxLength: () => 4000,
+    showToast: (message, _ms, tone) => {
+      toasts.push({ message, tone });
+    },
+  });
+
+  return {
+    store,
+    getActiveChatId: () => activeChatId,
+    setActiveChatId: (id: string | null) => {
+      activeChatId = id;
+    },
+    getActiveMsgs: () => activeMsgs,
+    setActiveMsgs: (msgs: ChatMsg[]) => {
+      activeMsgs = msgs;
+    },
+    getDraftClears: () => draftClears,
+    persisted,
+    toasts,
+    stoppedIds,
+  };
+}
+
+describe("chat/lib/chatStreamStore", () => {
+  it("attach(chatId, initialMsgs) preserves loaded history instead of wiping it", async () => {
+    const initial: ChatMsg[] = [
+      { id: "u1", role: "user", text: "Привет" },
+      { id: "b1", role: "bot", text: "Ответ", pending: false, streaming: true },
+    ];
+    const h = makeHarness({
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "Ответ продолжается" });
+      },
+    });
+    h.setActiveChatId("c1");
+    h.setActiveMsgs(initial);
+
+    await h.store.attach("c1", initial);
+
+    assert.equal(h.getActiveMsgs().length, 2);
+    assert.equal(h.getActiveMsgs()[0].text, "Привет");
+    assert.equal(h.getActiveMsgs()[1].text, "Ответ продолжается");
+    assert.equal(h.getActiveMsgs()[1].streaming, false);
+    assert.equal(h.store.getBusyChatIds().length, 0);
+  });
+
+  it("switching active chat mid-send never corrupts the new chat's messages, draft, or id", async () => {
+    const createGate = deferred<{ id: string }>();
+    const sendGate = deferred<Response>();
+    const h = makeHarness({
+      api: {
+        create: () => createGate.promise,
+        send: () => sendGate.promise,
+      },
+    });
+
+    const sendPromise = h.store.send("Первый вопрос");
+    // User switches to another chat while create() is still pending
+    const otherMsgs: ChatMsg[] = [{ id: "ou1", role: "user", text: "Чужой чат" }];
+    h.setActiveChatId("other-chat");
+    h.setActiveMsgs(otherMsgs);
+
+    createGate.resolve({ id: "created-1" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Send fails after create()
+    sendGate.reject(new Error("boom"));
+    await sendPromise;
+
+    assert.equal(h.getActiveChatId(), "other-chat");
+    assert.deepEqual(h.getActiveMsgs(), otherMsgs);
+    assert.equal(h.getDraftClears(), 0);
+    assert.equal(h.toasts.length, 1);
+  });
+
+  it("stop() before stream headers or on failed abort recovery clears pending/streaming", async () => {
+    const streamGate = deferred<Response | null>();
+    let signalRef: AbortSignal | undefined;
+    const h = makeHarness({
+      api: {
+        stream: (_id, signal) => {
+          signalRef = signal;
+          signal?.addEventListener("abort", () => streamGate.reject(abortError()), { once: true });
+          return streamGate.promise;
+        },
+        get: async () => {
+          throw new Error("offline");
+        },
+      },
+    });
+
+    const initial: ChatMsg[] = [
+      { id: "u1", role: "user", text: "Q" },
+      { id: "b1", role: "bot", text: "", pending: true, streaming: true },
+    ];
+    h.setActiveChatId("c1");
+    h.setActiveMsgs(initial);
+
+    const attachPromise = h.store.attach("c1", initial);
+    assert.ok(h.store.getBusyChatIds().includes("c1"));
+
+    h.store.stop("c1");
+    assert.equal(signalRef?.aborted, true);
+    await attachPromise;
+
+    assert.equal(h.getActiveMsgs()[1].pending, false);
+    assert.equal(h.getActiveMsgs()[1].streaming, false);
+    assert.equal(h.store.getBusyChatIds().length, 0);
+  });
+
+  it("stop(null) and stop(undefined) are no-ops and never stop background chats", async () => {
+    const streamGate = deferred<Response>();
+    const h = makeHarness({
+      readStream: async () => {
+        await streamGate.promise;
+      },
+    });
+    h.setActiveChatId("bg");
+    const attachPromise = h.store.attach("bg", [{ id: "u1", role: "user", text: "hi" }]);
+    await Promise.resolve();
+
+    h.store.stop(null);
+    h.store.stop(undefined);
+
+    assert.deepEqual(h.stoppedIds, []);
+    assert.deepEqual(h.store.getBusyChatIds(), ["bg"]);
+
+    streamGate.resolve(new Response(""));
+    await attachPromise;
+    assert.deepEqual(h.store.getBusyChatIds(), []);
+  });
+
+  it("stale-run cleanup after detach() does not clobber a fresh attach() on the same chat", async () => {
+    const firstGate = deferred<Response>();
+    const secondGate = deferred<Response>();
+    let callCount = 0;
+
+    const h = makeHarness({
+      api: {
+        stream: async () => new Response(""),
+      },
+      readStream: async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          await firstGate.promise;
+        } else {
+          await secondGate.promise;
+        }
+      },
+    });
+
+    const firstMsgs: ChatMsg[] = [{ id: "u1", role: "user", text: "run 1" }];
+    const secondMsgs: ChatMsg[] = [{ id: "u2", role: "user", text: "run 2" }];
+    h.setActiveChatId("c1");
+
+    const run1 = h.store.attach("c1", firstMsgs);
+    await Promise.resolve();
+    h.store.detach("c1");
+
+    const run2 = h.store.attach("c1", secondMsgs);
+    await Promise.resolve();
+
+    // Now the detached first run finally settles
+    firstGate.resolve(new Response(""));
+    await run1;
+
+    // Second run must still be alive, busy, and hold its own messages
+    assert.deepEqual(h.store.getBusyChatIds(), ["c1"]);
+    assert.equal(h.store.getLiveChat("c1")?.[0]?.text, "run 2");
+
+    secondGate.resolve(new Response(""));
+    await run2;
+    assert.deepEqual(h.store.getBusyChatIds(), []);
+  });
+});

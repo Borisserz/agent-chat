@@ -1,0 +1,350 @@
+/** Pure, testable per-chat streaming store (send / stop / attach / detach / abort recovery). */
+
+import type { ChatStreamEvent } from "../../../api/sse";
+import { getErrorMessage, isAbortError } from "../../../core/errors";
+import type { ChatMessagePublic, ChatMsg } from "../../../types/chat";
+import { toChatMsgs, uid, withGeneratingState } from "./chatMappers";
+import { createStreamPacer } from "./streamPacer";
+
+export type ChatStreamApi = {
+  create: () => Promise<{ id: string }>;
+  get: (chatId: string) => Promise<{ messages: ChatMessagePublic[]; generating?: boolean }>;
+  send: (payload: { message: string; chat_id: string }, signal?: AbortSignal) => Promise<Response>;
+  stream: (chatId: string, signal?: AbortSignal) => Promise<Response | null>;
+  stop: (chatId: string) => Promise<unknown>;
+  remove: (chatId: string) => Promise<unknown>;
+};
+
+export type ChatStreamStoreDeps = {
+  api: ChatStreamApi;
+  readStream: (response: Response, onEvent: (event: ChatStreamEvent) => void) => Promise<void>;
+  getActiveChatId: () => string | null;
+  setActiveChatId: (chatId: string | null) => void;
+  getActiveMsgs: () => ChatMsg[];
+  setActiveMsgs: (msgs: ChatMsg[]) => void;
+  clearDraft: () => void;
+  persistChatTurn: (chatId: string, titleSource?: string) => void;
+  refreshHistory: () => Promise<unknown>;
+  getMessageMaxLength: () => number;
+  showToast: (message: string, ms?: number, tone?: "default" | "warn") => void;
+};
+
+function clearStreamingFlags(msgs: ChatMsg[]): ChatMsg[] {
+  let changed = false;
+  const next = msgs.map((m) => {
+    if (!m.pending && !m.streaming) return m;
+    changed = true;
+    return { ...m, pending: false, streaming: false };
+  });
+  return changed ? next : msgs;
+}
+
+export function createChatStreamStore(deps: ChatStreamStoreDeps) {
+  let busyChatIds: string[] = [];
+  const listeners = new Set<() => void>();
+  const abortMap = new Map<string, AbortController>();
+  const liveMsgs = new Map<string, ChatMsg[]>();
+  const stopPromises = new WeakMap<AbortController, Promise<unknown>>();
+  const detached = new WeakSet<AbortController>();
+  let sending = false;
+
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const markBusy = (chatId: string, on: boolean) => {
+    const has = busyChatIds.includes(chatId);
+    if (on && !has) {
+      busyChatIds = [...busyChatIds, chatId];
+      emit();
+    } else if (!on && has) {
+      busyChatIds = busyChatIds.filter((id) => id !== chatId);
+      emit();
+    }
+  };
+
+  const isCurrentRun = (chatId: string, controller: AbortController) =>
+    abortMap.get(chatId) === controller && !detached.has(controller);
+
+  const cleanupRun = (chatId: string, controller: AbortController) => {
+    if (abortMap.get(chatId) === controller) {
+      abortMap.delete(chatId);
+      liveMsgs.delete(chatId);
+      markBusy(chatId, false);
+    }
+  };
+
+  const applyChatMsgs = (chatId: string, next: ChatMsg[]) => {
+    liveMsgs.set(chatId, next);
+    if (deps.getActiveChatId() === chatId) {
+      deps.setActiveMsgs(next);
+    }
+  };
+
+  const syncAfterAbort = async (
+    chatId: string,
+    controller: AbortController,
+    fallbackMsgs: ChatMsg[],
+  ) => {
+    if (detached.has(controller)) return;
+    const pendingStop = stopPromises.get(controller);
+    if (pendingStop) await pendingStop;
+    if (!isCurrentRun(chatId, controller)) return;
+    try {
+      const detail = await deps.api.get(chatId);
+      if (!isCurrentRun(chatId, controller)) return;
+      applyChatMsgs(chatId, withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating)));
+      deps.persistChatTurn(chatId);
+    } catch {
+      if (!isCurrentRun(chatId, controller)) return;
+      applyChatMsgs(chatId, clearStreamingFlags(liveMsgs.get(chatId) ?? fallbackMsgs));
+      deps.persistChatTurn(chatId);
+    }
+  };
+
+  const followStream = async (chatId: string, response: Response, controller: AbortController) => {
+    const current = liveMsgs.get(chatId) ?? [];
+    const last = current[current.length - 1];
+    const botId = last?.role === "bot" ? last.id : uid("b");
+    if (last?.role !== "bot") {
+      applyChatMsgs(chatId, [
+        ...current,
+        { id: botId, role: "bot", text: "", pending: true, streaming: true, createdAt: Date.now() },
+      ]);
+    }
+
+    const patchBot = (patch: Partial<ChatMsg>) => {
+      if (!isCurrentRun(chatId, controller)) return;
+      const snapshot = liveMsgs.get(chatId) ?? current;
+      applyChatMsgs(
+        chatId,
+        snapshot.map((m) => (m.id === botId ? { ...m, ...patch } : m)),
+      );
+    };
+
+    const pacer = createStreamPacer({
+      initialText: last?.role === "bot" ? last.text : "",
+      onTick: patchBot,
+    });
+
+    const onAbort = () => pacer.stop(false);
+    if (controller.signal.aborted) {
+      pacer.stop(false);
+    } else {
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    try {
+      await deps.readStream(response, (event) => {
+        if (event.type === "message" && event.content) {
+          pacer.push(event.content);
+        } else if (event.type === "error") {
+          throw new Error(event.detail || "Ошибка стрима.");
+        }
+      });
+      await pacer.drain();
+      if (controller.signal.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (pacer.isStopped() || !isCurrentRun(chatId, controller)) return;
+      patchBot({
+        text: pacer.getReply().trim() || last?.text.trim() || "Пустой ответ от сервера.",
+        pending: false,
+        streaming: false,
+      });
+      deps.persistChatTurn(chatId);
+    } catch (err) {
+      pacer.stop(false);
+      if (isAbortError(err)) {
+        await syncAfterAbort(chatId, controller, current);
+      } else if (isCurrentRun(chatId, controller)) {
+        const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
+        patchBot({
+          text: pacer.getReply(),
+          pending: false,
+          streaming: false,
+          error: detail,
+        });
+        if (deps.getActiveChatId() !== chatId) {
+          deps.showToast(detail, 3200, "warn");
+        }
+      }
+    } finally {
+      controller.signal.removeEventListener("abort", onAbort);
+      pacer.stop(false);
+      cleanupRun(chatId, controller);
+    }
+  };
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getBusyChatIds: () => busyChatIds,
+    getLiveChat: (chatId: string) => liveMsgs.get(chatId) ?? null,
+    detach(chatId: string) {
+      const controller = abortMap.get(chatId);
+      if (controller) {
+        detached.add(controller);
+        controller.abort();
+        abortMap.delete(chatId);
+      }
+      liveMsgs.delete(chatId);
+      markBusy(chatId, false);
+    },
+    resetAll() {
+      for (const controller of abortMap.values()) {
+        detached.add(controller);
+        controller.abort();
+      }
+      abortMap.clear();
+      liveMsgs.clear();
+      if (busyChatIds.length > 0) {
+        busyChatIds = [];
+        emit();
+      }
+    },
+    stop(chatId?: string | null) {
+      if (!chatId) return;
+      const controller = abortMap.get(chatId);
+      const stopReq = deps.api.stop(chatId).catch(() => {});
+      if (controller) {
+        stopPromises.set(controller, stopReq);
+        controller.abort();
+      }
+    },
+    async attach(chatId: string, initialMsgs?: ChatMsg[]) {
+      if (abortMap.has(chatId)) return;
+      if (initialMsgs && initialMsgs.length > 0) {
+        liveMsgs.set(chatId, initialMsgs);
+      }
+      const controller = new AbortController();
+      abortMap.set(chatId, controller);
+      markBusy(chatId, true);
+      const fallback = initialMsgs ?? liveMsgs.get(chatId) ?? [];
+      try {
+        const response = await deps.api.stream(chatId, controller.signal);
+        if (!response) {
+          const detail = await deps.api.get(chatId);
+          if (isCurrentRun(chatId, controller)) {
+            applyChatMsgs(chatId, toChatMsgs(detail.messages));
+          }
+          return;
+        }
+        await followStream(chatId, response, controller);
+      } catch (err) {
+        if (isAbortError(err)) {
+          await syncAfterAbort(chatId, controller, fallback);
+        } else if (isCurrentRun(chatId, controller)) {
+          try {
+            const detail = await deps.api.get(chatId);
+            if (isCurrentRun(chatId, controller)) {
+              applyChatMsgs(
+                chatId,
+                withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating)),
+              );
+            }
+          } catch {
+            if (isCurrentRun(chatId, controller)) {
+              applyChatMsgs(chatId, clearStreamingFlags(liveMsgs.get(chatId) ?? fallback));
+            }
+          }
+        }
+      } finally {
+        cleanupRun(chatId, controller);
+      }
+    },
+    async send(rawText: string) {
+      const text = rawText.trim();
+      if (!text || sending) return;
+      const currentId = deps.getActiveChatId();
+      if (currentId && abortMap.has(currentId)) return;
+      const maxLen = deps.getMessageMaxLength();
+      if (text.length > maxLen) {
+        deps.showToast(`Сообщение длиннее ${maxLen} символов`, 3200, "warn");
+        return;
+      }
+
+      const baseMsgs = currentId ? deps.getActiveMsgs() : [];
+      sending = true;
+      let chatId = currentId;
+      let createdNow = false;
+      try {
+        if (!chatId) {
+          const created = await deps.api.create();
+          chatId = created.id;
+          createdNow = true;
+          if (deps.getActiveChatId() === currentId) {
+            deps.setActiveChatId(chatId);
+          }
+        }
+      } catch (err) {
+        sending = false;
+        deps.showToast(getErrorMessage(err, "Не удалось создать чат"), 3200, "warn");
+        return;
+      }
+
+      markBusy(chatId, true);
+      const userMsg: ChatMsg = { id: uid("u"), role: "user", text, createdAt: Date.now() };
+      const botPending: ChatMsg = {
+        id: uid("b"),
+        role: "bot",
+        text: "",
+        pending: true,
+        streaming: true,
+        createdAt: Date.now(),
+      };
+      const initialNext = [...baseMsgs, userMsg, botPending];
+      applyChatMsgs(chatId, initialNext);
+      if (deps.getActiveChatId() === chatId) {
+        deps.clearDraft();
+      }
+      deps.persistChatTurn(chatId, baseMsgs.length === 0 ? text : undefined);
+
+      const controller = new AbortController();
+      abortMap.set(chatId, controller);
+      sending = false;
+
+      try {
+        const response = await deps.api.send({ message: text, chat_id: chatId }, controller.signal);
+        await followStream(chatId, response, controller);
+      } catch (err) {
+        const aborted = isAbortError(err);
+        const currentRun = isCurrentRun(chatId, controller);
+        const previousSnapshot = liveMsgs.get(chatId) ?? initialNext;
+        if (aborted) {
+          await syncAfterAbort(chatId, controller, previousSnapshot);
+        } else if (currentRun) {
+          const isActiveChat = deps.getActiveChatId() === chatId;
+          if (createdNow) {
+            void deps.api
+              .remove(chatId)
+              .catch(() => {})
+              .finally(() => {
+                void deps.refreshHistory().catch(() => {});
+              });
+            if (isActiveChat) {
+              deps.setActiveChatId(null);
+            }
+          }
+          const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
+          deps.showToast(detail, 3200, "warn");
+          if (isActiveChat) {
+            deps.setActiveMsgs(
+              previousSnapshot.map((m) =>
+                m.role === "bot" && m.pending
+                  ? { ...m, pending: false, streaming: false, error: detail }
+                  : m,
+              ),
+            );
+          }
+        }
+      } finally {
+        cleanupRun(chatId, controller);
+      }
+    },
+  };
+}

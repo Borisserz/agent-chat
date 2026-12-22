@@ -1,4 +1,4 @@
-/** Stick-to-bottom chat scrolling with smooth non-blocking stream follow and active table pinning. */
+/** Stick-to-bottom chat scrolling with smooth non-blocking stream follow and table anchoring. */
 
 import {
   useCallback,
@@ -24,18 +24,12 @@ type Deps = {
   stickBottom: MutableRefObject<boolean>;
 };
 
-/**
- * Only returns the active table's thead when the LAST rendered markdown block
- * inside the last message is a table. Once prose continues after a table,
- * auto-scroll smoothly resumes instead of freezing forever.
- */
 function activeTrailingTableHeader(el: HTMLElement): HTMLElement | null {
-  const messages = el.querySelectorAll(":scope > [data-msg-row]");
-  const last = messages[messages.length - 1];
-  if (!last) return null;
-  const blocks = last.querySelectorAll(".msg-md-block");
-  const lastBlock = blocks[blocks.length - 1];
-  if (!lastBlock || !lastBlock.querySelector(".msg-table-wrap")) return null;
+  const rows = el.querySelectorAll(":scope > [data-msg-row]");
+  const last = rows[rows.length - 1];
+  const blocks = last?.querySelectorAll(".msg-md-block");
+  const lastBlock = blocks?.[blocks.length - 1];
+  if (!lastBlock?.querySelector(".msg-table-wrap")) return null;
   const header = lastBlock.querySelector("thead");
   return header instanceof HTMLElement ? header : null;
 }
@@ -52,11 +46,7 @@ function hasNestedVerticalScroll(
       if (
         (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") &&
         canConsumeWheelScroll(
-          {
-            scrollHeight: node.scrollHeight,
-            scrollTop: node.scrollTop,
-            clientHeight: node.clientHeight,
-          },
+          { scrollHeight: node.scrollHeight, scrollTop: node.scrollTop, clientHeight: node.clientHeight },
           deltaY,
         )
       ) {
@@ -72,6 +62,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const rafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const bottomPadRef = useRef(0);
   const msgsLengthRef = useRef(msgs.length);
   msgsLengthRef.current = msgs.length;
   const prevMsgCountRef = useRef(msgs.length);
@@ -93,44 +84,41 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
     [stickBottom],
   );
 
-  const setScrollTopProgrammatically = useCallback((el: HTMLDivElement, targetTop: number) => {
-    el.scrollTop = targetTop;
+  const writeScrollTop = useCallback((el: HTMLDivElement, top: number) => {
+    el.scrollTop = top;
     lastScrollTopRef.current = el.scrollTop;
   }, []);
 
-  const pinToBottom = useCallback(() => {
-    const el = messagesRef.current;
-    if (!el || !stickBottom.current) return;
-    const header = activeTrailingTableHeader(el);
-    const pad = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0;
-    const headerTop = header
-      ? header.getBoundingClientRect().top - el.getBoundingClientRect().top
-      : null;
-    const targetTop = scrollTopAfterMessageGrowth({
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-      bottomPad: pad,
-      headerTopInView: headerTop,
-    });
-    if (Math.abs(targetTop - el.scrollTop) > 1) {
-      stopScrollLoop();
-      setScrollTopProgrammatically(el, targetTop);
-    }
-    if (header && computeScrollGap(el) > 64) {
-      stickBottom.current = false;
-      syncScrollBottomFlag(el);
-    }
-  }, [messagesRef, setScrollTopProgrammatically, stickBottom, stopScrollLoop, syncScrollBottomFlag]);
-
-  const startSmoothFollow = useCallback(
+  const follow = useCallback(
     (instant = false) => {
       const el = messagesRef.current;
-      if (!el) return;
+      if (!el || !stickBottom.current) return;
+
+      const header = activeTrailingTableHeader(el);
+      if (header) {
+        const headerTop = header.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        const target = scrollTopAfterMessageGrowth({
+          scrollTop: el.scrollTop,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          bottomPad: bottomPadRef.current,
+          headerTopInView: headerTop,
+        });
+        if (Math.abs(target - el.scrollTop) > 1) {
+          stopScrollLoop();
+          writeScrollTop(el, target);
+        }
+        if (computeScrollGap(el) > 64) {
+          stickBottom.current = false;
+          syncScrollBottomFlag(el);
+        }
+        return;
+      }
+
       const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
       if (instant || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         stopScrollLoop();
-        setScrollTopProgrammatically(el, targetTop);
+        writeScrollTop(el, targetTop);
         syncScrollBottomFlag(el);
         return;
       }
@@ -140,15 +128,14 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
         rafRef.current = null;
         const node = messagesRef.current;
         if (!node || !stickBottom.current) return;
-        const dt = ts - prevTs;
-        prevTs = ts;
         const maxTop = Math.max(0, node.scrollHeight - node.clientHeight);
         if (Math.abs(maxTop - node.scrollTop) <= 1) {
-          setScrollTopProgrammatically(node, maxTop);
+          writeScrollTop(node, maxTop);
           syncScrollBottomFlag(node);
           return;
         }
-        setScrollTopProgrammatically(node, stepSmoothScroll(node.scrollTop, maxTop, dt));
+        writeScrollTop(node, stepSmoothScroll(node.scrollTop, maxTop, ts - prevTs));
+        prevTs = ts;
         if (Math.abs(maxTop - node.scrollTop) > 1 && stickBottom.current) {
           rafRef.current = window.requestAnimationFrame(step);
         } else {
@@ -157,29 +144,30 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
       };
       rafRef.current = window.requestAnimationFrame(step);
     },
-    [messagesRef, setScrollTopProgrammatically, stickBottom, stopScrollLoop, syncScrollBottomFlag],
+    [messagesRef, stickBottom, stopScrollLoop, syncScrollBottomFlag, writeScrollTop],
   );
 
   const scrollToBottom = useCallback(() => {
     stickBottom.current = true;
     setShowScrollBottom(false);
-    startSmoothFollow(false);
-  }, [stickBottom, startSmoothFollow]);
+    follow(false);
+  }, [stickBottom, follow]);
 
   useEffect(() => {
     const el = messagesRef.current;
     if (!el) return;
     lastScrollTopRef.current = el.scrollTop;
+    bottomPadRef.current = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0;
 
     const disengage = () => {
       stickBottom.current = false;
       stopScrollLoop();
       syncScrollBottomFlag(el);
     };
-
     const onWheel = (e: WheelEvent) => {
-      if (hasNestedVerticalScroll(e.target, el, e.deltaY)) return;
-      if (!nextStickOnWheel(e.deltaY, stickBottom.current)) disengage();
+      if (!hasNestedVerticalScroll(e.target, el, e.deltaY) && !nextStickOnWheel(e.deltaY, stickBottom.current)) {
+        disengage();
+      }
     };
     const onTouchStart = (e: TouchEvent) => {
       touchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -193,80 +181,35 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
     const onScroll = () => {
       const next = nextStickOnScroll(
         stickBottom.current,
-        {
-          scrollHeight: el.scrollHeight,
-          scrollTop: el.scrollTop,
-          clientHeight: el.clientHeight,
-        },
+        { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight },
         lastScrollTopRef.current,
       );
       lastScrollTopRef.current = next.scrollTop;
-      if (!next.stick) {
-        stickBottom.current = false;
-        stopScrollLoop();
-      } else {
-        stickBottom.current = true;
-      }
+      stickBottom.current = next.stick;
+      if (!next.stick) stopScrollLoop();
       syncScrollBottomFlag(el);
     };
+
+    const ro = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+          bottomPadRef.current = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0;
+          follow(false);
+        });
+    ro?.observe(el);
 
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      ro?.disconnect();
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("scroll", onScroll);
     };
-  }, [messagesRef, stickBottom, stopScrollLoop, syncScrollBottomFlag]);
-
-  useEffect(() => {
-    const el = messagesRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observed = new Set<Element>();
-
-    const followGrowth = () => {
-      if (!stickBottom.current) return;
-      if (activeTrailingTableHeader(el)) {
-        pinToBottom();
-      } else {
-        startSmoothFollow(false);
-      }
-    };
-
-    const ro = new ResizeObserver(followGrowth);
-    ro.observe(el);
-
-    const syncChildren = () => {
-      const current = new Set(Array.from(el.children));
-      for (const node of observed) {
-        if (!current.has(node)) {
-          ro.unobserve(node);
-          observed.delete(node);
-        }
-      }
-      for (const node of current) {
-        if (!observed.has(node)) {
-          ro.observe(node);
-          observed.add(node);
-        }
-      }
-    };
-
-    syncChildren();
-    const mo = new MutationObserver(() => {
-      syncChildren();
-      followGrowth();
-    });
-    mo.observe(el, { childList: true });
-    return () => {
-      mo.disconnect();
-      ro.disconnect();
-      observed.clear();
-    };
-  }, [messagesRef, pinToBottom, startSmoothFollow, stickBottom]);
+  }, [follow, messagesRef, stickBottom, stopScrollLoop, syncScrollBottomFlag]);
 
   useEffect(() => {
     const el = messagesRef.current;
@@ -290,17 +233,13 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
       setShowScrollBottom(false);
     }
 
-    const lastMsg = msgs[msgs.length - 1];
     const isInitialLoad = prevCount === 0 || threadSwitched;
-
-    if (stickBottom.current && el && activeTrailingTableHeader(el)) {
-      pinToBottom();
-    } else if (stickBottom.current) {
-      startSmoothFollow(isInitialLoad && !lastMsg?.streaming);
+    if (stickBottom.current) {
+      follow(isInitialLoad && !msgs[msgs.length - 1]?.streaming);
     } else if (el) {
       syncScrollBottomFlag(el);
     }
-  }, [msgs, messagesRef, stickBottom, pinToBottom, startSmoothFollow, stopScrollLoop, syncScrollBottomFlag]);
+  }, [msgs, messagesRef, stickBottom, follow, stopScrollLoop, syncScrollBottomFlag]);
 
   useEffect(() => () => stopScrollLoop(), [stopScrollLoop]);
 

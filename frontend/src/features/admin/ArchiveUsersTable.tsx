@@ -3,10 +3,11 @@
 import { formatDateShort, getInitials } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
-import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
+import { IconRefresh } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUser } from "../../types/admin";
 import { chatCountLabel } from "./adminFormat";
+import { AdminEmptyState, AdminSearchInput, clickableRowProps } from "./AdminPrimitives";
 
 type Props = {
   users: AdminUser[];
@@ -32,26 +33,13 @@ export function ArchiveUsersTable({
   return (
     <div className="admin-drill">
       <div className="admin-toolbar">
-        <div className="admin-search-wrap">
-          <IconSearch size={14} className="admin-search-ico" />
-          <input
-            className="admin-search is-with-ico"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Поиск по имени или email…"
-            aria-label="Поиск пользователей"
-          />
-          {query ? (
-            <button
-              type="button"
-              className="admin-search-clear"
-              onClick={() => onQueryChange("")}
-              aria-label="Сбросить поиск"
-            >
-              <IconX size={13} />
-            </button>
-          ) : null}
-        </div>
+        <AdminSearchInput
+          value={query}
+          onChange={onQueryChange}
+          placeholder="Поиск по имени или email…"
+          ariaLabel="Поиск пользователей"
+          clearLabel="Сбросить поиск"
+        />
         <div className="admin-toolbar-right">
           <span className="admin-count-pill">
             {users.length} из {totalCount}
@@ -75,24 +63,18 @@ export function ArchiveUsersTable({
             <SkeletonRows count={5} />
           </div>
         ) : error ? (
-          <div className="admin-empty-state" role="alert">
-            <p className="admin-empty-title">{error}</p>
-            <Button variant="secondary" size="sm" onClick={onRefresh}>
-              <IconRefresh size={14} />
-              <span>Повторить</span>
-            </Button>
-          </div>
+          <AdminEmptyState message={error} isError onRetry={onRefresh} />
         ) : users.length === 0 ? (
-          <div className="admin-empty-state">
-            <p className="admin-empty-title">
-              {query.trim() ? "Никого не найдено" : "Пользователей пока нет"}
-            </p>
-            {query.trim() ? (
-              <Button variant="secondary" size="sm" onClick={() => onQueryChange("")}>
-                Сбросить поиск
-              </Button>
-            ) : null}
-          </div>
+          <AdminEmptyState
+            message={query.trim() ? "Никого не найдено" : "Пользователей пока нет"}
+            action={
+              query.trim() ? (
+                <Button variant="secondary" size="sm" onClick={() => onQueryChange("")}>
+                  Сбросить поиск
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <table className="admin-data-table">
             <thead>
@@ -111,14 +93,7 @@ export function ArchiveUsersTable({
                 <tr
                   key={user.id}
                   className="admin-data-row"
-                  tabIndex={0}
-                  onClick={() => onSelectUser(user.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      onSelectUser(user.id);
-                    }
-                  }}
+                  {...clickableRowProps(() => onSelectUser(user.id))}
                 >
                   <td>
                     <div className="admin-user-cell">

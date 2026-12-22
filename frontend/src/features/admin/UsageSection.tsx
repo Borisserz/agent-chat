@@ -8,6 +8,7 @@ import { Button } from "../../shared/ui/Button";
 import { IconRefresh } from "../../shared/ui/icons";
 import { Skeleton, SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUsage } from "../../types/admin";
+import { AdminEmptyState, clickableRowProps } from "./AdminPrimitives";
 
 type Props = {
   onError: (value: string | null) => void;
@@ -85,13 +86,10 @@ export function UsageSection({ onError, onSelectUser }: Props) {
 
   if (!usage) {
     return (
-      <div className="admin-empty-state">
-        <p className="admin-empty-title">Данных об использовании нет</p>
-        <Button variant="secondary" size="sm" onClick={reload}>
-          <IconRefresh size={14} />
-          <span>Повторить</span>
-        </Button>
-      </div>
+      <AdminEmptyState
+        message="Данных об использовании нет"
+        onRetry={reload}
+      />
     );
   }
 
@@ -245,18 +243,7 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                     key={user.id}
                     className={onSelectUser ? "admin-data-row" : undefined}
                     title={breakdown}
-                    tabIndex={onSelectUser ? 0 : undefined}
-                    onClick={onSelectUser ? () => onSelectUser(user.id) : undefined}
-                    onKeyDown={
-                      onSelectUser
-                        ? (e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onSelectUser(user.id);
-                            }
-                          }
-                        : undefined
-                    }
+                    {...(onSelectUser ? clickableRowProps(() => onSelectUser(user.id)) : {})}
                   >
                     <td>
                       <div className="admin-user-cell">

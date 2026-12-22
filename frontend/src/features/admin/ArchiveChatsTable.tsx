@@ -3,9 +3,9 @@
 import { formatDateTime } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
-import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChat, AdminUser } from "../../types/admin";
+import { AdminEmptyState, AdminSearchInput, clickableRowProps } from "./AdminPrimitives";
 
 export type ArchiveChatFilter = "all" | "active" | "archived";
 
@@ -57,26 +57,14 @@ export function ArchiveChatsTable({
         </nav>
 
         <div className="admin-subbar-tools">
-          <div className="admin-search-wrap is-compact-wrap">
-            <IconSearch size={13} className="admin-search-ico" />
-            <input
-              className="admin-search is-with-ico is-compact"
-              value={chatQuery}
-              onChange={(event) => onChatQueryChange(event.target.value)}
-              placeholder="Фильтр по названию…"
-              aria-label="Поиск чатов пользователя"
-            />
-            {chatQuery ? (
-              <button
-                type="button"
-                className="admin-search-clear"
-                onClick={() => onChatQueryChange("")}
-                aria-label="Сбросить фильтр"
-              >
-                <IconX size={12} />
-              </button>
-            ) : null}
-          </div>
+          <AdminSearchInput
+            value={chatQuery}
+            onChange={onChatQueryChange}
+            placeholder="Фильтр по названию…"
+            ariaLabel="Поиск чатов пользователя"
+            clearLabel="Сбросить фильтр"
+            compact
+          />
 
           <div className="admin-seg" role="group" aria-label="Фильтр чатов">
             {(
@@ -106,31 +94,25 @@ export function ArchiveChatsTable({
             <SkeletonRows count={5} />
           </div>
         ) : error ? (
-          <div className="admin-empty-state" role="alert">
-            <p className="admin-empty-title">{error}</p>
-            <Button variant="secondary" size="sm" onClick={onRetry}>
-              <IconRefresh size={14} />
-              <span>Повторить</span>
-            </Button>
-          </div>
+          <AdminEmptyState message={error} isError onRetry={onRetry} />
         ) : visibleChats.length === 0 ? (
-          <div className="admin-empty-state">
-            <p className="admin-empty-title">
-              {chatQuery.trim() ? "По запросу чатов нет" : "Чатов в этой категории нет"}
-            </p>
-            {chatQuery.trim() || filter !== "all" ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onChatQueryChange("");
-                  onFilterChange("all");
-                }}
-              >
-                Сбросить фильтр
-              </Button>
-            ) : null}
-          </div>
+          <AdminEmptyState
+            message={chatQuery.trim() ? "По запросу чатов нет" : "Чатов в этой категории нет"}
+            action={
+              chatQuery.trim() || filter !== "all" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    onChatQueryChange("");
+                    onFilterChange("all");
+                  }}
+                >
+                  Сбросить фильтр
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <table className="admin-data-table">
             <thead>
@@ -145,14 +127,7 @@ export function ArchiveChatsTable({
                 <tr
                   key={chat.id}
                   className={`admin-data-row${chat.deleted_at ? " is-archived" : ""}`}
-                  tabIndex={0}
-                  onClick={() => onSelectChat(chat.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      onSelectChat(chat.id);
-                    }
-                  }}
+                  {...clickableRowProps(() => onSelectChat(chat.id))}
                 >
                   <td>
                     <div className="admin-chat-cell">

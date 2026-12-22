@@ -1,6 +1,6 @@
 /** Sidebar chat history row with hover/touch menu trigger, portal context menu, and pin. */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatDateTime } from "../../../core/format";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
@@ -8,6 +8,16 @@ import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { clampMenuPoint } from "./menuPosition";
+import { useMenuDismiss } from "./useMenuDismiss";
+
+export type ChatRowHandlers = {
+  onOpenHistory: (item: HistoryItem) => void;
+  onTogglePin: (chatId: string) => void;
+  onRenameChat: (chatId: string, title: string) => void;
+  onMoveToFolder: (chatId: string, folderId: string | null) => void;
+  onDeleteChat: (chatId: string) => void;
+  onStopChat?: (chatId: string) => void;
+};
 
 type RowMenuState = {
   x: number;
@@ -19,66 +29,39 @@ type Props = {
   item: HistoryItem;
   folders: HistoryFolder[];
   active?: boolean;
-  onOpen: () => void;
-  onTogglePin: () => void;
-  onRename: (title: string) => void;
-  onMoveToFolder: (folderId: string | null) => void;
-  onDelete: () => void;
-  onStop?: () => void;
+  handlers: ChatRowHandlers;
   generating: boolean;
   titleMaxLength: number;
 };
 
 const MENU_MIN_WIDTH = 180;
 
-export function SidebarRow({
+export const SidebarRow = memo(function SidebarRow({
   item,
   folders,
   active = false,
-  onOpen,
-  onTogglePin,
-  onRename,
-  onMoveToFolder,
-  onDelete,
-  onStop,
+  handlers,
   generating,
   titleMaxLength,
 }: Props) {
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const onRename = useCallback(
+    (title: string) => handlers.onRenameChat(item.id, title),
+    [handlers, item.id],
+  );
   const rename = useInlineRename(item.title, onRename);
   const confirm = useConfirm();
+  const closeMenu = useCallback(() => setMenu(null), []);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(null);
-    };
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && (menuRef.current?.contains(target) || moreBtnRef.current?.contains(target))) {
-        return;
-      }
-      setMenu(null);
-    };
-    const onResize = () => setMenu(null);
-    const onScroll = (event: Event) => {
-      const target = event.target as Node | null;
-      if (target && menuRef.current?.contains(target)) return;
-      setMenu(null);
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [menu]);
+  useMenuDismiss({
+    open: Boolean(menu),
+    onClose: closeMenu,
+    menuRef,
+    excludeRefs: [moreBtnRef],
+    closeOnExternalScroll: true,
+  });
 
   useLayoutEffect(() => {
     if (!menu || !menuRef.current) return;
@@ -101,7 +84,7 @@ export function SidebarRow({
         confirmLabel: "Удалить",
         danger: true,
       });
-      if (ok) onDelete();
+      if (ok) handlers.onDeleteChat(item.id);
     })();
   };
 
@@ -111,11 +94,7 @@ export function SidebarRow({
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        setMenu({
-          x: event.clientX,
-          y: event.clientY,
-          folderOpen: false,
-        });
+        setMenu({ x: event.clientX, y: event.clientY, folderOpen: false });
       }}
     >
       {rename.renaming ? (
@@ -135,7 +114,7 @@ export function SidebarRow({
             type="button"
             className="sidebar-history-item"
             aria-current={active ? "page" : undefined}
-            onClick={onOpen}
+            onClick={() => handlers.onOpenHistory(item)}
             title={item.title}
           >
             <span className="sidebar-history-title-row">
@@ -160,11 +139,7 @@ export function SidebarRow({
               setMenu((cur) =>
                 cur
                   ? null
-                  : {
-                      x: rect.right - MENU_MIN_WIDTH,
-                      y: rect.bottom + 4,
-                      folderOpen: false,
-                    },
+                  : { x: rect.right - MENU_MIN_WIDTH, y: rect.bottom + 4, folderOpen: false },
               );
             }}
           >
@@ -185,7 +160,7 @@ export function SidebarRow({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  onTogglePin();
+                  handlers.onTogglePin(item.id);
                   setMenu(null);
                 }}
               >
@@ -201,12 +176,12 @@ export function SidebarRow({
               >
                 Переименовать
               </button>
-              {generating && onStop ? (
+              {generating && handlers.onStopChat ? (
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    onStop();
+                    handlers.onStopChat?.(item.id);
                     setMenu(null);
                   }}
                 >
@@ -219,9 +194,7 @@ export function SidebarRow({
                   role="menuitem"
                   aria-expanded={menu.folderOpen}
                   onClick={() =>
-                    setMenu((cur) =>
-                      cur ? { ...cur, folderOpen: !cur.folderOpen } : cur,
-                    )
+                    setMenu((cur) => (cur ? { ...cur, folderOpen: !cur.folderOpen } : cur))
                   }
                 >
                   В папку
@@ -234,7 +207,7 @@ export function SidebarRow({
                       role="menuitem"
                       className={!item.folderId ? "is-active" : undefined}
                       onClick={() => {
-                        onMoveToFolder(null);
+                        handlers.onMoveToFolder(item.id, null);
                         setMenu(null);
                       }}
                     >
@@ -247,7 +220,7 @@ export function SidebarRow({
                         role="menuitem"
                         className={item.folderId === f.id ? "is-active" : undefined}
                         onClick={() => {
-                          onMoveToFolder(f.id);
+                          handlers.onMoveToFolder(item.id, f.id);
                           setMenu(null);
                         }}
                       >
@@ -274,4 +247,4 @@ export function SidebarRow({
         : null}
     </li>
   );
-}
+});

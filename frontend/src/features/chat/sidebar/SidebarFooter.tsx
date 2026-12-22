@@ -1,9 +1,10 @@
 /** Sidebar footer profile trigger opening a quiet popover menu (separates Settings & SignOut). */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getInitials } from "../../../core/format";
 import { IconChevron, IconLogOut, IconSettings, IconShield } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
+import { useMenuDismiss } from "./useMenuDismiss";
 
 type Props = {
   collapsed: boolean;
@@ -28,27 +29,13 @@ export function SidebarFooter({
 }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
     if (collapsed) setOpen(false);
   }, [collapsed]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    const onPointer = (event: MouseEvent) => {
-      if (rootRef.current?.contains(event.target as Node)) return;
-      setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onPointer);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onPointer);
-    };
-  }, [open]);
+  useMenuDismiss({ open, onClose: closeMenu, menuRef: rootRef });
 
   const displayName = currentUser?.name || "Профиль";
   const displaySub = currentUser?.role === "admin" ? "Администратор" : `v${releaseVersion}`;

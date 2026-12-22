@@ -97,7 +97,7 @@
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .label {
@@ -106,94 +106,20 @@
   color: var(--ink-2);
 }
 
-.inputWrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
 .input {
-  width: 100%;
   height: 42px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
   background: var(--bg-app);
-  color: var(--ink);
   font-size: 0.9rem;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
 }
 
-.inputWithBtn {
-  padding-right: 42px;
-}
-
-.input::placeholder {
-  color: var(--muted-2);
-}
-
-.input:focus {
-  outline: none;
+.input:focus-visible {
   background: var(--sheet);
-  border-color: var(--border-strong);
-  box-shadow: var(--focus-ring);
-}
-
-.eyeBtn {
-  position: absolute;
-  right: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    color var(--dur-micro) var(--ease-out),
-    background var(--dur-micro) var(--ease-out);
-}
-
-.eyeBtn:hover {
-  color: var(--ink);
-  background: var(--foil-soft);
 }
 
 .submitBtn {
   margin-top: var(--space-1);
-  width: 100%;
   height: 42px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: var(--primary);
-  color: var(--on-primary);
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    opacity var(--dur-fast) var(--ease-out),
-    transform var(--dur-micro) var(--ease-out);
-}
-
-.submitBtn:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-
-.submitBtn:active:not(:disabled) {
-  transform: scale(0.99);
-}
-
-.submitBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .switchRow {
@@ -218,6 +144,11 @@
 
 .switchBtn:hover {
   color: var(--link-hover);
+}
+
+.switchBtn:focus-visible,
+.retryBtn:focus-visible {
+  border-radius: var(--space-1);
 }
 
 .loadingWrap {

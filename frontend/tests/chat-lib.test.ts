@@ -275,4 +275,68 @@ describe("chat/lib/streamPacer", () => {
     assert.ok(Date.now() - started < 200);
     assert.equal(pacer.isStopped(), true);
   });
+
+  it("does not flash back to empty when reconnect replay diverges", async () => {
+    const ticks: string[] = [];
+    const initial = "Привет мир";
+    const pacer = createStreamPacer({
+      initialText: initial,
+      tickMs: 5,
+      baseChars: 2,
+      onTick: (state) => {
+        ticks.push(state.text);
+      },
+    });
+    pacer.push("Привет другой текст и продолжение");
+    await pacer.drain(200);
+    assert.ok(ticks.length >= 1);
+    assert.ok(ticks.every((t) => t.length >= initial.length));
+    assert.equal(ticks[ticks.length - 1], "Привет другой текст и продолжение");
+  });
+
+  it("reveals progressively in rAF mode even when rAF passes monotonic timestamps", async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    let fakeFrameTs = 100;
+
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      queue.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      queue.delete(id);
+    };
+
+    try {
+      const ticks: string[] = [];
+      const pacer = createStreamPacer({
+        tickMs: 10,
+        baseChars: 3,
+        onTick: (state) => {
+          ticks.push(state.text);
+        },
+      });
+
+      pacer.push("АБВГДЕЖЗИЙКЛМНОП");
+      assert.equal(ticks.length, 1);
+
+      await new Promise((r) => setTimeout(r, 25));
+      for (const [id, cb] of Array.from(queue.entries())) {
+        queue.delete(id);
+        fakeFrameTs += 40;
+        cb(fakeFrameTs);
+      }
+
+      assert.ok(ticks.length >= 2, `Expected progressive rAF reveal, got ${ticks.length} ticks`);
+      assert.ok(ticks[ticks.length - 1].length > ticks[0].length);
+      pacer.stop(true);
+      assert.equal(ticks[ticks.length - 1], "АБВГДЕЖЗИЙКЛМНОП");
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
 });

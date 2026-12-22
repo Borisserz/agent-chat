@@ -1,11 +1,10 @@
-/** Command-Dock chat transcript: left-border prompts, reuse/retry actions, no history stagger, shimmer wait. */
+/** Command-Dock chat transcript: memoized rows, O(n) prev-user lookup, inline EmptyState. */
 
-import { useEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { memo, useEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import type { ChatMsg } from "../../../types/chat";
-import { EmptyState } from "./EmptyState";
 
 type Props = {
   msgs: ChatMsg[];
@@ -15,9 +14,116 @@ type Props = {
   onRetry?: (promptText: string) => void;
 };
 
+type RowProps = {
+  msg: ChatMsg;
+  animateEnter: boolean;
+  isLastBot: boolean;
+  prevUserText: string | null;
+  onCopied?: () => void;
+  onReusePrompt?: (text: string) => void;
+  onRetry?: (promptText: string) => void;
+};
+
 const USER_COLLAPSE_LIMIT = 600;
 
-export function ChatMessages({
+const ChatMessageRow = memo(function ChatMessageRow({
+  msg,
+  animateEnter,
+  isLastBot,
+  prevUserText,
+  onCopied,
+  onReusePrompt,
+  onRetry,
+}: RowProps) {
+  const userCollapseIntent = msg.role === "user" && msg.text.length > USER_COLLAPSE_LIMIT;
+  const hasText = msg.text.trim().length > 0;
+
+  return (
+    <div
+      data-msg-row=""
+      className={`msg ${msg.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}`}
+      style={animateEnter ? ({ "--msg-delay": "0ms" } as CSSProperties) : undefined}
+    >
+      {msg.role === "user" ? (
+        <div className="msg-user-stack">
+          {userCollapseIntent ? (
+            <details className="msg-intent-fold">
+              <summary className="msg-intent-summary">
+                <span className="msg-intent-head">
+                  <IconChevron size={13} className="msg-intent-chev" />
+                  <span className="msg-intent-label">
+                    Длинный запрос ({msg.text.length} симв.) · Показать полностью
+                  </span>
+                </span>
+                <span className="msg-intent-preview">{msg.text.slice(0, 140).trim()}…</span>
+              </summary>
+              <div className="msg-body msg-pre">{msg.text}</div>
+            </details>
+          ) : (
+            <div className="msg-body msg-pre">{msg.text}</div>
+          )}
+          <div className="msg-actions msg-actions-user">
+            <CopyButton text={msg.text} compact title="Копировать запрос" onCopied={onCopied} />
+            {onReusePrompt ? (
+              <button
+                type="button"
+                className="copy-btn is-compact"
+                title="Вставить в черновик"
+                aria-label="Вставить запрос в черновик"
+                onClick={() => onReusePrompt(msg.text)}
+              >
+                <IconRotateCcw size={13} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="msg-bot-stack">
+          {msg.pending && !hasText ? <p className="agent-wait">Думает…</p> : null}
+
+          {hasText ? (
+            <MarkdownRenderer
+              text={msg.text}
+              streaming={Boolean(msg.streaming)}
+              onCopied={onCopied}
+            />
+          ) : null}
+
+          {msg.error ? (
+            <div className="msg-error-block">
+              <p className="err">{msg.error}</p>
+              {onRetry && prevUserText ? (
+                <button
+                  type="button"
+                  className="msg-retry-btn"
+                  onClick={() => onRetry(prevUserText)}
+                >
+                  <IconRotateCcw size={13} />
+                  <span>Повторить</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!msg.error ? (
+            <div
+              className={`msg-actions${msg.pending || msg.streaming || !hasText ? " is-hidden" : ""}`}
+            >
+              <CopyButton
+                text={msg.text}
+                label="Копировать"
+                copiedLabel="Скопировано"
+                onCopied={onCopied}
+              />
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const ChatMessages = memo(function ChatMessages({
   msgs,
   messagesRef,
   onCopied,
@@ -55,121 +161,34 @@ export function ChatMessages({
     }
   }
 
+  let lastUserText: string | null = null;
+
   return (
     <div className="messages" ref={messagesRef}>
-      {msgs.length === 0 ? <EmptyState /> : null}
+      {msgs.length === 0 ? (
+        <div className="empty empty-hero">
+          <h2>Чем могу помочь?</h2>
+        </div>
+      ) : null}
 
       {msgs.map((m, idx) => {
-        const userCollapseIntent =
-          m.role === "user" && m.text.length > USER_COLLAPSE_LIMIT;
-        const animateEnter = freshIds.has(m.id);
-        const isLastBot = m.role === "bot" && idx === lastBotIdx;
-        const prevUserText =
-          m.role === "bot"
-            ? (() => {
-                for (let j = idx - 1; j >= 0; j -= 1) {
-                  if (msgs[j].role === "user") return msgs[j].text;
-                }
-                return null;
-              })()
-            : null;
-
+        const prevUserText = m.role === "bot" ? lastUserText : null;
+        if (m.role === "user") lastUserText = m.text;
         return (
-          <div
+          <ChatMessageRow
             key={m.id}
-            data-msg-row=""
-            className={`msg ${m.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}`}
-            style={animateEnter ? ({ "--msg-delay": "0ms" } as CSSProperties) : undefined}
-          >
-            {m.role === "user" ? (
-              <div className="msg-user-stack">
-                {userCollapseIntent ? (
-                  <details className="msg-intent-fold">
-                    <summary className="msg-intent-summary">
-                      <span className="msg-intent-head">
-                        <IconChevron size={13} className="msg-intent-chev" />
-                        <span className="msg-intent-label">
-                          Длинный запрос ({m.text.length} симв.) · Показать полностью
-                        </span>
-                      </span>
-                      <span className="msg-intent-preview">
-                        {m.text.slice(0, 140).trim()}…
-                      </span>
-                    </summary>
-                    <div className="msg-body msg-pre">{m.text}</div>
-                  </details>
-                ) : (
-                  <div className="msg-body msg-pre">{m.text}</div>
-                )}
-                <div className="msg-actions msg-actions-user">
-                  <CopyButton
-                    text={m.text}
-                    compact
-                    title="Копировать запрос"
-                    onCopied={onCopied}
-                  />
-                  {onReusePrompt ? (
-                    <button
-                      type="button"
-                      className="copy-btn is-compact"
-                      title="Вставить в черновик"
-                      aria-label="Вставить запрос в черновик"
-                      onClick={() => onReusePrompt(m.text)}
-                    >
-                      <IconRotateCcw size={13} />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <div className="msg-bot-stack">
-                {m.pending && !m.text.trim() ? (
-                  <p className="agent-wait">Думает…</p>
-                ) : null}
-
-                {m.text.trim() ? (
-                  <MarkdownRenderer
-                    text={m.text}
-                    streaming={Boolean(m.streaming)}
-                    onCopied={onCopied}
-                  />
-                ) : null}
-
-                {m.error ? (
-                  <div className="msg-error-block">
-                    <p className="err">{m.error}</p>
-                    {onRetry && prevUserText ? (
-                      <button
-                        type="button"
-                        className="msg-retry-btn"
-                        onClick={() => onRetry(prevUserText)}
-                      >
-                        <IconRotateCcw size={13} />
-                        <span>Повторить</span>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {!m.error ? (
-                  <div
-                    className={`msg-actions${m.pending || m.streaming || !m.text.trim() ? " is-hidden" : ""}`}
-                  >
-                    <CopyButton
-                      text={m.text}
-                      label="Копировать"
-                      copiedLabel="Скопировано"
-                      onCopied={onCopied}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
+            msg={m}
+            animateEnter={freshIds.has(m.id)}
+            isLastBot={m.role === "bot" && idx === lastBotIdx}
+            prevUserText={prevUserText}
+            onCopied={onCopied}
+            onReusePrompt={onReusePrompt}
+            onRetry={onRetry}
+          />
         );
       })}
 
       <div className="messages-end-anchor" />
     </div>
   );
-}
+});

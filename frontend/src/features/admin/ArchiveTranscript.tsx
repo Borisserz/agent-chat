@@ -5,9 +5,9 @@ import { MarkdownRenderer } from "../../shared/markdown";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { CopyButton } from "../../shared/ui/CopyButton";
-import { IconRefresh } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChatDetail, AdminUser } from "../../types/admin";
+import { AdminEmptyState } from "./AdminPrimitives";
 
 type Props = {
   user: AdminUser;
@@ -94,17 +94,13 @@ export function ArchiveTranscript({
             <SkeletonRows count={4} />
           </div>
         ) : error || !detail ? (
-          <div className="admin-empty-state" role="alert">
-            <p className="admin-empty-title">{error || "Чат недоступен"}</p>
-            <Button variant="secondary" size="sm" onClick={onRetry}>
-              <IconRefresh size={14} />
-              <span>Повторить</span>
-            </Button>
-          </div>
+          <AdminEmptyState
+            message={error || "Чат недоступен"}
+            isError
+            onRetry={onRetry}
+          />
         ) : detail.messages.length === 0 ? (
-          <div className="admin-empty-state">
-            <p className="admin-empty-title">Сообщений в этом чате нет</p>
-          </div>
+          <AdminEmptyState message="Сообщений в этом чате нет" />
         ) : (
           <div className="admin-transcript-col">
             {detail.messages.map((message) => (

@@ -1,10 +1,15 @@
-/** Syntax-highlighted code block card with throttled streaming highlight, sticky head, wrap, and collapse. */
+/** Syntax-highlighted code block card with lazy highlight.js, throttled streaming, wrap, and collapse. */
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { sanitizeHtml } from "../../core/sanitize";
 import { CopyButton } from "../ui/CopyButton";
 import { IconWrapText } from "../ui/icons";
-import { highlightCode } from "./highlight";
+import {
+  highlightCode,
+  isHighlighterLoaded,
+  loadHighlightEngine,
+  type HighlightResult,
+} from "./highlight";
 
 const COLLAPSE_THRESHOLD = 30;
 const STREAM_HIGHLIGHT_MS = 130;
@@ -24,33 +29,46 @@ export const CodeBlock = memo(function CodeBlock({
 }: Props) {
   const [wrapped, setWrapped] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [engineReady, setEngineReady] = useState(isHighlighterLoaded);
   const [throttledCode, setThrottledCode] = useState(code);
   const lastRunRef = useRef(0);
 
   useEffect(() => {
+    if (engineReady) return;
+    let cancelled = false;
+    void loadHighlightEngine().then(() => {
+      if (!cancelled) setEngineReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [engineReady]);
+
+  useEffect(() => {
     if (!incomplete) {
-      setThrottledCode(code);
       lastRunRef.current = Date.now();
       return;
     }
     const elapsed = Date.now() - lastRunRef.current;
     if (elapsed >= STREAM_HIGHLIGHT_MS) {
-      setThrottledCode(code);
       lastRunRef.current = Date.now();
+      setThrottledCode(code);
       return;
     }
     const id = window.setTimeout(() => {
-      setThrottledCode(code);
       lastRunRef.current = Date.now();
+      setThrottledCode(code);
     }, STREAM_HIGHLIGHT_MS - elapsed);
     return () => window.clearTimeout(id);
   }, [code, incomplete]);
 
   const effectiveCode = incomplete ? throttledCode : code;
 
-  const highlighted = useMemo(
+  const highlighted = useMemo<HighlightResult>(
     () => highlightCode(effectiveCode, language),
-    [effectiveCode, language],
+    // Re-run once the lazy highlight.js chunk finishes loading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveCode, language, engineReady],
   );
   const safeHtml = useMemo(
     () => sanitizeHtml(highlighted.html),

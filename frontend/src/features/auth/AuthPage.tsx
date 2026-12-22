@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { authApi, systemApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
-import { IconBrandMark, IconEye, IconEyeOff } from "../../shared/ui/icons";
+import { Button } from "../../shared/ui/Button";
+import { IconBrandMark } from "../../shared/ui/icons";
+import { Input, PasswordInput } from "../../shared/ui/Input";
 import type { AuthMode, AuthUser } from "../../types/auth";
 import styles from "./AuthPage.module.css";
 
@@ -23,8 +25,6 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -70,8 +70,6 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
     setNotice(null);
     setPassword("");
     setConfirmPassword("");
-    setShowPassword(false);
-    setShowConfirmPassword(false);
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -175,7 +173,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
               <label htmlFor="auth-name" className={styles.label}>
                 Имя
               </label>
-              <input
+              <Input
                 id="auth-name"
                 name="name"
                 type="text"
@@ -198,7 +196,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
             <label htmlFor="auth-email" className={styles.label}>
               Email
             </label>
-            <input
+            <Input
               id="auth-email"
               name="email"
               type="email"
@@ -223,33 +221,22 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
             <label htmlFor="auth-password" className={styles.label}>
               Пароль
             </label>
-            <div className={styles.inputWrap}>
-              <input
-                id="auth-password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete={isSignup ? "new-password" : "current-password"}
-                maxLength={PASSWORD_MAX_LENGTH}
-                aria-invalid={invalidField === "password"}
-                className={`${styles.input} ${styles.inputWithBtn}`}
-                placeholder={isSignup ? "Минимум 8 символов" : "Введите пароль"}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  clearFeedback();
-                }}
-                required
-              />
-              <button
-                type="button"
-                className={styles.eyeBtn}
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
-                title={showPassword ? "Скрыть пароль" : "Показать пароль"}
-              >
-                {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
-              </button>
-            </div>
+            <PasswordInput
+              key={`password-${mode}`}
+              id="auth-password"
+              name="password"
+              autoComplete={isSignup ? "new-password" : "current-password"}
+              maxLength={PASSWORD_MAX_LENGTH}
+              aria-invalid={invalidField === "password"}
+              className={styles.input}
+              placeholder={isSignup ? "Минимум 8 символов" : "Введите пароль"}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                clearFeedback();
+              }}
+              required
+            />
           </div>
 
           {isSignup ? (
@@ -257,45 +244,37 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
               <label htmlFor="auth-confirm-password" className={styles.label}>
                 Подтверждение пароля
               </label>
-              <div className={styles.inputWrap}>
-                <input
-                  id="auth-confirm-password"
-                  name="confirmPassword"
-                  type={showConfirmPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  maxLength={PASSWORD_MAX_LENGTH}
-                  aria-invalid={invalidField === "confirmPassword"}
-                  className={`${styles.input} ${styles.inputWithBtn}`}
-                  placeholder="Повторите пароль"
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    clearFeedback();
-                  }}
-                  required
-                />
-                <button
-                  type="button"
-                  className={styles.eyeBtn}
-                  onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  aria-label={
-                    showConfirmPassword ? "Скрыть подтверждение пароля" : "Показать подтверждение пароля"
-                  }
-                  title={showConfirmPassword ? "Скрыть пароль" : "Показать пароль"}
-                >
-                  {showConfirmPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
-                </button>
-              </div>
+              <PasswordInput
+                key={`confirm-${mode}`}
+                id="auth-confirm-password"
+                name="confirmPassword"
+                autoComplete="new-password"
+                maxLength={PASSWORD_MAX_LENGTH}
+                aria-invalid={invalidField === "confirmPassword"}
+                className={styles.input}
+                placeholder="Повторите пароль"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  clearFeedback();
+                }}
+                required
+              />
             </div>
           ) : null}
 
-          <button type="submit" className={styles.submitBtn} disabled={submitting}>
+          <Button
+            type="submit"
+            variant="primary"
+            className={`ui-btn-full ${styles.submitBtn}`}
+            disabled={submitting}
+          >
             {submitting
               ? "Подождите…"
               : isSignup
                 ? "Создать аккаунт"
                 : "Войти"}
-          </button>
+          </Button>
         </form>
 
         {canSignup ? (

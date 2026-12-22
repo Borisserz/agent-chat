@@ -1,44 +1,8 @@
-/** Lightweight synchronous syntax highlighting via highlight.js core. */
+/** Lightweight language normalization + lazy-loaded highlight.js facade. */
 
-import hljs from "highlight.js/lib/core";
-import bash from "highlight.js/lib/languages/bash";
-import cpp from "highlight.js/lib/languages/cpp";
-import css from "highlight.js/lib/languages/css";
-import diff from "highlight.js/lib/languages/diff";
-import dockerfile from "highlight.js/lib/languages/dockerfile";
-import go from "highlight.js/lib/languages/go";
-import java from "highlight.js/lib/languages/java";
-import javascript from "highlight.js/lib/languages/javascript";
-import json from "highlight.js/lib/languages/json";
-import markdown from "highlight.js/lib/languages/markdown";
-import plaintext from "highlight.js/lib/languages/plaintext";
-import python from "highlight.js/lib/languages/python";
-import rust from "highlight.js/lib/languages/rust";
-import sql from "highlight.js/lib/languages/sql";
-import swift from "highlight.js/lib/languages/swift";
-import typescript from "highlight.js/lib/languages/typescript";
-import xml from "highlight.js/lib/languages/xml";
-import yaml from "highlight.js/lib/languages/yaml";
 import { escapeHtml } from "../../core/sanitize";
 
-hljs.registerLanguage("bash", bash);
-hljs.registerLanguage("cpp", cpp);
-hljs.registerLanguage("css", css);
-hljs.registerLanguage("diff", diff);
-hljs.registerLanguage("dockerfile", dockerfile);
-hljs.registerLanguage("go", go);
-hljs.registerLanguage("java", java);
-hljs.registerLanguage("javascript", javascript);
-hljs.registerLanguage("json", json);
-hljs.registerLanguage("markdown", markdown);
-hljs.registerLanguage("plaintext", plaintext);
-hljs.registerLanguage("python", python);
-hljs.registerLanguage("rust", rust);
-hljs.registerLanguage("sql", sql);
-hljs.registerLanguage("swift", swift);
-hljs.registerLanguage("typescript", typescript);
-hljs.registerLanguage("xml", xml);
-hljs.registerLanguage("yaml", yaml);
+export type HighlightResult = { html: string; id: string; label: string };
 
 const ALIAS_MAP: Record<string, { id: string; label: string }> = {
   py: { id: "python", label: "python" },
@@ -89,7 +53,12 @@ const ALIAS_MAP: Record<string, { id: string; label: string }> = {
   plaintext: { id: "plaintext", label: "text" },
 };
 
-function normalizeLanguage(raw?: string): { id: string; label: string } {
+type EngineFn = (code: string, id: string) => string | null;
+
+let cachedEngine: EngineFn | null = null;
+let enginePromise: Promise<EngineFn> | null = null;
+
+export function normalizeLanguage(raw?: string): { id: string; label: string } {
   const token = (raw || "").trim().toLowerCase().split(/[\s{]/)[0] || "";
   if (!token) return { id: "plaintext", label: "code" };
   return Object.hasOwn(ALIAS_MAP, token)
@@ -97,19 +66,46 @@ function normalizeLanguage(raw?: string): { id: string; label: string } {
     : { id: "plaintext", label: token };
 }
 
-export function highlightCode(
-  code: string,
-  rawLanguage?: string,
-): { html: string; id: string; label: string } {
+export function isHighlighterLoaded(): boolean {
+  return cachedEngine !== null;
+}
+
+export function loadHighlightEngine(): Promise<EngineFn> {
+  if (cachedEngine) return Promise.resolve(cachedEngine);
+  if (!enginePromise) {
+    enginePromise = import("./highlightEngine").then((mod) => {
+      cachedEngine = mod.highlightWithEngine;
+      return cachedEngine;
+    });
+  }
+  return enginePromise;
+}
+
+export function highlightCode(code: string, rawLanguage?: string): HighlightResult {
   const { id, label } = normalizeLanguage(rawLanguage);
   if (!code) return { html: "", id, label };
-  if (id === "plaintext" || !hljs.getLanguage(id)) {
+  if (id === "plaintext" || !cachedEngine) {
+    return { html: escapeHtml(code), id: cachedEngine ? "plaintext" : id, label };
+  }
+  const highlighted = cachedEngine(code, id);
+  if (highlighted === null) {
     return { html: escapeHtml(code), id: "plaintext", label };
   }
-  try {
-    const result = hljs.highlight(code, { language: id, ignoreIllegals: true });
-    return { html: result.value, id, label };
-  } catch {
+  return { html: highlighted, id, label };
+}
+
+export async function highlightCodeAsync(
+  code: string,
+  rawLanguage?: string,
+): Promise<HighlightResult> {
+  const { id, label } = normalizeLanguage(rawLanguage);
+  if (!code || id === "plaintext") {
     return { html: escapeHtml(code), id: "plaintext", label };
   }
+  const engine = await loadHighlightEngine();
+  const highlighted = engine(code, id);
+  if (highlighted === null) {
+    return { html: escapeHtml(code), id: "plaintext", label };
+  }
+  return { html: highlighted, id, label };
 }

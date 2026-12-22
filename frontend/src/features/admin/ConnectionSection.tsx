@@ -1,13 +1,12 @@
 /** Admin OpenAI-compatible provider settings: PasswordInput, clear key, validation, isDirty bar. */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { formatNumber } from "../../core/format";
-import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
 import { Button } from "../../shared/ui/Button";
 import { useConfirm } from "../../shared/ui/ConfirmModal";
-import { IconCheck, IconRefresh, IconTrash } from "../../shared/ui/icons";
+import { IconCheck, IconTrash } from "../../shared/ui/icons";
 import { Input, PasswordInput } from "../../shared/ui/Input";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type {
@@ -15,6 +14,8 @@ import type {
   AdminModelTest,
   AdminSettings,
 } from "../../types/admin";
+import { AdminEmptyState, DirtySaveBar } from "./AdminPrimitives";
+import { useAdminSettings } from "./useAdminSettings";
 
 type Props = {
   onError: (value: string | null) => void;
@@ -42,27 +43,28 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   const [models, setModels] = useState<AdminModel[]>([]);
   const [modelQuery, setModelQuery] = useState("");
   const [test, setTest] = useState<AdminModelTest | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
   const [busy, setBusy] = useState<"save" | "list" | "test" | "clear" | null>(null);
   const confirm = useConfirm();
 
+  const hydrate = useCallback((next: AdminSettings) => {
+    setPath(next.model_path);
+    setModel(next.model_name);
+    setApiKey("");
+  }, []);
+
   const {
-    data: settings,
-    setData: setSettings,
+    settings,
     loading,
     reload,
-  } = useAsyncResource<AdminSettings>(
-    () => adminApi.settings(),
-    [],
-    {
-      errorFallback: "Не удалось загрузить подключение",
-      onError,
-      onSuccess: (next) => {
-        setPath(next.model_path);
-        setModel(next.model_name);
-      },
-    },
-  );
+    savedNotice,
+    clearSavedNotice,
+    saveSettings,
+  } = useAdminSettings({
+    errorFallback: "Не удалось загрузить подключение",
+    onError,
+    onHydrate: hydrate,
+    onSaved,
+  });
 
   const visibleModels = useMemo(() => {
     const needle = modelQuery.trim().toLowerCase();
@@ -83,10 +85,8 @@ export function ConnectionSection({ onError, onSaved }: Props) {
 
   function resetDraft() {
     if (!settings) return;
-    setPath(settings.model_path);
-    setModel(settings.model_name);
-    setApiKey("");
-    setSavedNotice(false);
+    hydrate(settings);
+    clearSavedNotice();
   }
 
   function probePayload() {
@@ -100,22 +100,15 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   async function save() {
     if (urlError || modelError) return;
     setBusy("save");
-    setSavedNotice(false);
-    onError(null);
     try {
-      const next = await adminApi.saveSettings({
-        model_path: path.trim(),
-        model_name: model.trim(),
-        ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
-      });
-      setSettings(next);
-      setPath(next.model_path);
-      setModel(next.model_name);
-      setApiKey("");
-      setSavedNotice(true);
-      onSaved?.();
-    } catch (err) {
-      onError(getErrorMessage(err, "Не удалось сохранить подключение"));
+      await saveSettings(
+        {
+          model_path: path.trim(),
+          model_name: model.trim(),
+          ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
+        },
+        "Не удалось сохранить подключение",
+      );
     } finally {
       setBusy(null);
     }
@@ -131,18 +124,8 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     });
     if (!ok) return;
     setBusy("clear");
-    setSavedNotice(false);
-    onError(null);
     try {
-      const next = await adminApi.saveSettings({ clear_api_key: true });
-      setSettings(next);
-      setPath(next.model_path);
-      setModel(next.model_name);
-      setApiKey("");
-      setSavedNotice(true);
-      onSaved?.();
-    } catch (err) {
-      onError(getErrorMessage(err, "Не удалось очистить API-ключ"));
+      await saveSettings({ clear_api_key: true }, "Не удалось очистить API-ключ");
     } finally {
       setBusy(null);
     }
@@ -185,13 +168,10 @@ export function ConnectionSection({ onError, onSaved }: Props) {
 
   if (!settings) {
     return (
-      <div className="admin-empty-state">
-        <p className="admin-empty-title">Настройки подключения недоступны</p>
-        <Button variant="secondary" size="sm" onClick={reload}>
-          <IconRefresh size={14} />
-          <span>Повторить</span>
-        </Button>
-      </div>
+      <AdminEmptyState
+        message="Настройки подключения недоступны"
+        onRetry={reload}
+      />
     );
   }
 
@@ -205,7 +185,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             aria-invalid={Boolean(urlError)}
             onChange={(event) => {
               setPath(event.target.value);
-              setSavedNotice(false);
+              clearSavedNotice();
             }}
             placeholder="https://openrouter.ai/api/v1"
           />
@@ -232,7 +212,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             value={apiKey}
             onChange={(event) => {
               setApiKey(event.target.value);
-              setSavedNotice(false);
+              clearSavedNotice();
             }}
             placeholder={
               settings.has_api_key
@@ -249,7 +229,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             aria-invalid={Boolean(modelError)}
             onChange={(event) => {
               setModel(event.target.value);
-              setSavedNotice(false);
+              clearSavedNotice();
             }}
             placeholder="provider/model-name"
           />
@@ -257,26 +237,15 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         </label>
       </div>
 
-      {isDirty ? (
-        <div className="admin-dirty-bar" role="status">
-          <span>Есть несохранённые изменения</span>
-          <div className="admin-dirty-actions">
-            <Button variant="ghost" size="sm" onClick={resetDraft} disabled={busy !== null}>
-              Сбросить
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void save()}
-              disabled={busy !== null || Boolean(urlError || modelError)}
-            >
-              {busy === "save" ? "Сохраняю…" : "Сохранить"}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="admin-actions">
+      <DirtySaveBar
+        dirty={isDirty}
+        saving={busy === "save"}
+        savedNotice={savedNotice}
+        saveDisabled={Boolean(urlError || modelError)}
+        controlsDisabled={busy !== null}
+        onSave={() => void save()}
+        onReset={resetDraft}
+      >
         <Button
           variant="secondary"
           size="sm"
@@ -293,12 +262,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         >
           {busy === "test" ? "Проверяю…" : "Тест модели"}
         </Button>
-        {savedNotice && !isDirty ? (
-          <span className="admin-saved-pill" role="status">
-            Сохранено
-          </span>
-        ) : null}
-      </div>
+      </DirtySaveBar>
 
       {test ? (
         <div
@@ -351,7 +315,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
                       className={`admin-model-row${active ? " is-active" : ""}`}
                       onClick={() => {
                         setModel(item.id);
-                        setSavedNotice(false);
+                        clearSavedNotice();
                       }}
                     >
                       <span className="admin-model-id">{item.id}</span>

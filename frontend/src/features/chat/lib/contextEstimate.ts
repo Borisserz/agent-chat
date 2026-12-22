@@ -16,7 +16,7 @@ export type ContextEstimate = {
 
 const CYRILLIC_RE = /[\u0400-\u04FF]/g;
 
-function estimateTextTokens(text: string): number {
+export function estimateTextTokens(text: string): number {
   const compact = text.trim();
   if (!compact) return 0;
   const cyrillicMatches = compact.match(CYRILLIC_RE);
@@ -26,21 +26,19 @@ function estimateTextTokens(text: string): number {
   return Math.max(1, Math.ceil(otherCount / 4 + cyrillicCount / 2.6));
 }
 
-export function estimateChatContext(
-  msgs: ChatMsg[],
-  maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
-  draftText = "",
-): ContextEstimate {
-  const safeMax = Math.max(1, maxTokens);
+export function estimateMessagesTokens(msgs: ChatMsg[]): number {
   let tokens = 0;
   for (const msg of msgs) {
-    if (msg.text) {
-      tokens += estimateTextTokens(msg.text);
-    }
+    if (msg.text) tokens += estimateTextTokens(msg.text);
   }
-  if (draftText) {
-    tokens += estimateTextTokens(draftText);
-  }
+  return tokens;
+}
+
+export function buildContextEstimate(
+  tokens: number,
+  maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+): ContextEstimate {
+  const safeMax = Math.max(1, maxTokens);
   const ratio = Math.min(1, tokens / safeMax);
   const percent = Math.min(100, Math.round(ratio * 100));
   let tone: ContextTone = "empty";
@@ -49,11 +47,14 @@ export function estimateChatContext(
     else if (ratio >= 0.65) tone = "mid";
     else tone = "calm";
   }
-  return {
-    tokens,
-    maxTokens: safeMax,
-    ratio,
-    percent,
-    tone,
-  };
+  return { tokens, maxTokens: safeMax, ratio, percent, tone };
+}
+
+export function estimateChatContext(
+  msgs: ChatMsg[],
+  maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+  draftText = "",
+): ContextEstimate {
+  const tokens = estimateMessagesTokens(msgs) + (draftText ? estimateTextTokens(draftText) : 0);
+  return buildContextEstimate(tokens, maxTokens);
 }

@@ -5,7 +5,11 @@ import { chatApi, folderApi } from "../../../api";
 import type { HistoryItem } from "../../../types/chat";
 import type { PublicConfig } from "../../../types/system";
 import { sortFolders, toHistoryFolder, toHistoryItem } from "../lib/chatMappers";
-import { estimateChatContext } from "../lib/contextEstimate";
+import {
+  buildContextEstimate,
+  estimateMessagesTokens,
+  estimateTextTokens,
+} from "../lib/contextEstimate";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatFolders } from "./useChatFolders";
 import { useChatHistory } from "./useChatHistory";
@@ -115,9 +119,10 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
         history.msgs.some((msg) => msg.pending)),
   );
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
+  const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
   const contextEstimate = useMemo(
-    () => estimateChatContext(history.msgs, undefined, draft),
-    [history.msgs, draft],
+    () => buildContextEstimate(historyTokens + (draft ? estimateTextTokens(draft) : 0)),
+    [historyTokens, draft],
   );
   const overLimit = draft.trim().length > config.message_max_length;
   const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;

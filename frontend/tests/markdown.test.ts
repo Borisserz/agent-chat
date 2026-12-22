@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { highlightCode } from "../src/shared/markdown/highlight.ts";
+import {
+  highlightCode,
+  highlightCodeAsync,
+  loadHighlightEngine,
+} from "../src/shared/markdown/highlight.ts";
 import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
 
 describe("shared/markdown/parser", () => {
@@ -98,6 +102,10 @@ describe("shared/markdown/parser", () => {
     const openStrike = parseMarkdownBlocks("Было ~~старо", { streaming: true });
     assert.equal(openStrike.length, 1);
     assert.ok(openStrike[0].kind === "html" && openStrike[0].html.includes("<s>старо</s>"));
+
+    const multiLineTick = parseMarkdownBlocks("text `line1\nline2", { streaming: true });
+    assert.equal(multiLineTick.length, 1);
+    assert.ok(multiLineTick[0].kind === "html" && !multiLineTick[0].html.endsWith("`</p>"));
   });
 
   it("applies table column alignment, nested lists, and task checkboxes", () => {
@@ -116,7 +124,9 @@ describe("shared/markdown/parser", () => {
     const nested = parseMarkdownBlocks("- parent\n  - child\n- [x] done\n- [ ] todo");
     assert.equal(nested.length, 1);
     assert.ok(nested[0].kind === "html");
-    assert.ok(nested[0].html.includes("parent<ul class=\"src-ul\"><li class=\"src-li\">child</li></ul>"));
+    assert.ok(
+      nested[0].html.includes('parent<ul class="src-ul"><li class="src-li">child</li></ul>'),
+    );
     assert.ok(nested[0].html.includes("md-task-box is-checked"));
     assert.ok(nested[0].html.includes('class="md-task-box"'));
   });
@@ -156,27 +166,60 @@ describe("shared/markdown/parser", () => {
     assert.ok(links[0].html.includes('href="https://example.com/_api_/v1"'));
     assert.ok(links[0].html.includes('href="https://example.com/~~x~~"'));
     assert.ok(links[0].html.includes('href="https://en.wikipedia.org/wiki/Foo_(bar)"'));
+    assert.ok(links[0].html.includes('target="_blank" rel="noopener noreferrer"'));
   });
 
-  it("does not collide with literal placeholder text", () => {
-    const blocks = parseMarkdownBlocks("Literal @@INLINECODE0@@ and `real`");
-    assert.equal(blocks.length, 1);
+  it("fixes mixed lists, outer-pipeless tables, nested blockquotes, and escapes raw HTML/unsafe links", () => {
+    const mixed = parseMarkdownBlocks("- bullet\n1. numbered");
+    assert.equal(mixed.length, 2);
+    assert.ok(mixed[0].kind === "html" && mixed[0].html.startsWith('<ul class="src-ul">'));
+    assert.ok(mixed[1].kind === "html" && mixed[1].html.startsWith('<ol class="src-ol">'));
+
+    const pipeless = parseMarkdownBlocks("A | B\n---|---\n1 | 2");
+    assert.equal(pipeless.length, 1);
+    assert.ok(
+      pipeless[0].kind === "html" &&
+        pipeless[0].html.startsWith('<div class="msg-table-wrap"><table class="msg-table">'),
+    );
+
+    const quote = parseMarkdownBlocks("> # Title\n> - item");
+    assert.equal(quote.length, 1);
+    assert.ok(quote[0].kind === "html");
+    assert.ok(quote[0].html.includes('<blockquote class="md-quote">'));
+    assert.ok(quote[0].html.includes('<h2 class="src-h">Title</h2>'));
+    assert.ok(quote[0].html.includes('<ul class="src-ul">'));
+
+    const xss = parseMarkdownBlocks(
+      '<img src=x onerror=alert(1)> [bad](javascript:alert(1)) Literal @@INLINECODE0@@ and `real`',
+    );
+    assert.equal(xss.length, 1);
+    assert.ok(xss[0].kind === "html");
+    assert.ok(!xss[0].html.includes("<img"));
+    assert.ok(!xss[0].html.includes('href="javascript:'));
+    assert.ok(xss[0].html.includes("Literal @@INLINECODE0@@"));
+    assert.ok(xss[0].html.includes('<code class="md-inline-code">real</code>'));
+  });
+
+  it("does not treat a single-line backtick literal as an unclosed code fence", () => {
+    const blocks = parseMarkdownBlocks("```inline code```\n\nNext paragraph");
+    assert.equal(blocks.length, 2);
     assert.ok(blocks[0].kind === "html");
-    assert.ok(blocks[0].html.includes("Literal @@INLINECODE0@@"));
-    assert.ok(blocks[0].html.includes('<code class="md-inline-code">real</code>'));
+    assert.ok(blocks[1].kind === "html" && blocks[1].html.includes("Next paragraph"));
   });
 });
 
 describe("shared/markdown/highlight", () => {
-  it("resolves language aliases and highlights known syntax", () => {
-    const py = highlightCode("def f():\n    return 1", "py");
-    assert.equal(py.id, "python");
-    assert.equal(py.label, "python");
-    assert.ok(py.html.includes("hljs-keyword"));
+  it("escapes safely before the lazy highlight engine is loaded and highlights after", async () => {
+    const asyncPy = await highlightCodeAsync("def f():\n    return 1", "py");
+    assert.equal(asyncPy.id, "python");
+    assert.equal(asyncPy.label, "python");
+    assert.ok(asyncPy.html.includes("hljs-keyword"));
 
+    await loadHighlightEngine();
     const tsx = highlightCode("const a: number = 1;", "tsx");
     assert.equal(tsx.id, "typescript");
     assert.equal(tsx.label, "tsx");
+    assert.ok(tsx.html.includes("hljs-keyword"));
   });
 
   it("escapes HTML for unknown languages and plaintext", () => {
