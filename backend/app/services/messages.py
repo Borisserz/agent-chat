@@ -2,12 +2,16 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import checkpoint_messages_to_public
 from app.models.chat import Chat
 from app.models.message import Message
+
+SEARCH_HIT_LIMIT = 8
+SEARCH_SNIPPET_RADIUS = 56
 
 
 async def list_chat_messages(db: AsyncSession, chat_id: uuid.UUID) -> list[Message]:
@@ -23,8 +27,25 @@ def messages_to_public(messages: list[Message]) -> list[dict[str, str]]:
     return [
         {"id": str(message.id), "role": message.role, "text": message.text}
         for message in messages
-        if message.role in {"user", "bot"}
+        if message.role in {"user", "bot"} and (message.role != "bot" or message.text.strip())
     ]
+
+
+async def upsert_streaming_bot_message(
+    db: AsyncSession,
+    chat_id: uuid.UUID,
+    text: str,
+) -> Message | None:
+    reply = text.strip()
+    if not reply:
+        return None
+    stored = await list_chat_messages(db, chat_id)
+    if stored and stored[-1].role == "bot":
+        stored[-1].text = reply
+        await db.commit()
+        await db.refresh(stored[-1])
+        return stored[-1]
+    return await add_chat_message(db, chat_id, "bot", reply)
 
 
 async def add_chat_message(
@@ -91,18 +112,91 @@ async def sync_messages_with_checkpoint(
     return stored
 
 
+def escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def make_search_snippet(text: str, query: str, radius: int = SEARCH_SNIPPET_RADIUS) -> str:
+    compact = " ".join(text.split())
+    needle = query.strip()
+    if not compact:
+        return ""
+    if not needle:
+        return compact[: radius * 2]
+    index = compact.lower().find(needle.lower())
+    if index < 0:
+        snippet = compact[: radius * 2]
+        return f"{snippet}…" if len(compact) > len(snippet) else snippet
+    start = max(0, index - radius)
+    end = min(len(compact), index + len(needle) + radius)
+    snippet = compact[start:end]
+    if start > 0:
+        snippet = f"…{snippet}"
+    if end < len(compact):
+        snippet = f"{snippet}…"
+    return snippet
+
+
 async def search_user_messages(
     db: AsyncSession,
     user_id: uuid.UUID,
     query: str,
-    limit: int = 30,
+    limit: int = SEARCH_HIT_LIMIT,
 ) -> list[tuple[Chat, Message]]:
-    pattern = f"%{query.strip()}%"
+    pattern = f"%{escape_like(query.strip())}%"
     result = await db.execute(
         select(Chat, Message)
         .join(Message, Message.chat_id == Chat.id)
-        .where(Chat.user_id == user_id, Message.text.ilike(pattern))
-        .order_by(Message.created_at.desc())
-        .limit(limit)
+        .where(Chat.user_id == user_id, Message.text.ilike(pattern, escape="\\"))
+        .order_by(Chat.updated_at.desc(), Message.seq.desc())
     )
-    return list(result.all())
+    hits: list[tuple[Chat, Message]] = []
+    seen: set[uuid.UUID] = set()
+    for chat, message in result.all():
+        if chat.id in seen:
+            continue
+        seen.add(chat.id)
+        hits.append((chat, message))
+        if len(hits) >= limit:
+            break
+    return hits
+
+
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    return content if isinstance(content, str) else str(content or "")
+
+
+def last_ai_text(messages: list[Any]) -> str:
+    for message in reversed(messages):
+        if getattr(message, "type", None) in {"ai", "AIMessageChunk"}:
+            text = _message_text(message).strip()
+            if text:
+                return text
+    return ""
+
+
+async def align_cancelled_turn(
+    graph: Any,
+    config: dict[str, Any],
+    previous_messages: list[Any],
+    user_text: str,
+    partial_reply: str,
+) -> list[Any]:
+    snapshot = await graph.aget_state(config)
+    current = list(snapshot.values.get("messages") or [])
+    extras = current[len(previous_messages) :]
+    removals = [
+        RemoveMessage(id=message.id)
+        for message in extras
+        if getattr(message, "id", None)
+    ]
+    if removals:
+        await graph.aupdate_state(config, {"messages": removals})
+    additions: list[Any] = [HumanMessage(content=user_text)]
+    reply = partial_reply.strip() or last_ai_text(current)
+    if reply:
+        additions.append(AIMessage(content=reply))
+    await graph.aupdate_state(config, {"messages": additions})
+    aligned = await graph.aget_state(config)
+    return list(aligned.values.get("messages") or [])

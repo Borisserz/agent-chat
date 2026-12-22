@@ -1,6 +1,6 @@
 /** Agent Chat left rail — New · Pinned · Folders · Recent · Settings · Account. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "../../api/endpoints";
 import type { ChatSearchHit } from "../../domain/chatTypes";
 import {
@@ -57,6 +57,30 @@ function formatMeta(savedAt: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function highlightMatch(text: string, query: string): ReactNode {
+  const needle = query.trim();
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const find = needle.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let index = lower.indexOf(find, cursor);
+  let key = 0;
+  while (index >= 0) {
+    if (index > cursor) parts.push(text.slice(cursor, index));
+    parts.push(
+      <mark key={`m${key}`} className="liber-hist-search-mark">
+        {text.slice(index, index + needle.length)}
+      </mark>,
+    );
+    key += 1;
+    cursor = index + needle.length;
+    index = lower.indexOf(find, cursor);
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts.length > 0 ? parts : text;
 }
 
 type RowMenuState = {
@@ -399,6 +423,7 @@ export function Sidebar({
   const [folderName, setFolderName] = useState("");
   const [search, setSearch] = useState("");
   const [searchHits, setSearchHits] = useState<ChatSearchHit[]>([]);
+  const searchSeq = useRef(0);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseUnseen, setReleaseUnseen] = useState(() =>
     releaseIsUnseen(
@@ -419,6 +444,28 @@ export function Sidebar({
     () => unpinned.filter((h) => !h.folderId),
     [unpinned],
   );
+
+  useEffect(() => {
+    const query = search.trim();
+    if (!query) {
+      searchSeq.current += 1;
+      setSearchHits([]);
+      return;
+    }
+    const seq = searchSeq.current + 1;
+    searchSeq.current = seq;
+    const timer = window.setTimeout(() => {
+      void chatApi
+        .search(query)
+        .then((hits) => {
+          if (searchSeq.current === seq) setSearchHits(hits);
+        })
+        .catch(() => {
+          if (searchSeq.current === seq) setSearchHits([]);
+        });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const submitFolder = () => {
     const n = folderName.trim();
@@ -510,12 +557,6 @@ export function Sidebar({
             className="liber-hist-create"
             onSubmit={(event) => {
               event.preventDefault();
-              const query = search.trim();
-              if (!query) {
-                setSearchHits([]);
-                return;
-              }
-              void chatApi.search(query).then(setSearchHits).catch(() => setSearchHits([]));
             }}
           >
             <input
@@ -525,31 +566,33 @@ export function Sidebar({
               aria-label="Поиск по чатам"
               maxLength={200}
             />
-            <button type="submit" className="liber-hist-create-go">
-              Найти
-            </button>
           </form>
-          {searchHits.length > 0 ? (
+          {search.trim() && searchHits.length > 0 ? (
             <ul className="liber-hist-flat">
-              {searchHits.map((hit) => (
-                <li key={hit.message_id}>
-                  <button
-                    type="button"
-                    className="liber-sidebar-history-item"
-                    onClick={() =>
-                      onOpenHistory({
-                        id: hit.chat_id,
-                        title: hit.title,
-                        savedAt: Date.parse(hit.created_at) || Date.now(),
-                      })
-                    }
-                    title={hit.text}
-                  >
-                    <span className="liber-sidebar-history-title">{hit.title}</span>
-                    <span className="liber-sidebar-history-meta">{hit.text}</span>
-                  </button>
-                </li>
-              ))}
+              {searchHits.map((hit) => {
+                const snippet = hit.snippet || hit.text;
+                return (
+                  <li key={hit.message_id}>
+                    <button
+                      type="button"
+                      className="liber-sidebar-history-item"
+                      onClick={() =>
+                        onOpenHistory({
+                          id: hit.chat_id,
+                          title: hit.title,
+                          savedAt: Date.parse(hit.created_at) || Date.now(),
+                        })
+                      }
+                      title={snippet}
+                    >
+                      <span className="liber-sidebar-history-title">{hit.title}</span>
+                      <span className="liber-sidebar-history-meta liber-hist-search-snippet">
+                        {highlightMatch(snippet, search)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
           <div className="liber-hist-stack">

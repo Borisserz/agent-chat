@@ -57,7 +57,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     deleteChat,
   } = useChatHistory({ setMsgs, setChatTitle, userId: currentUser?.id ?? null });
 
-  const { busy, send, stop } = useChatSession({
+  const { busy, busyChatId, send, stop, getLiveChat } = useChatSession({
     msgs,
     setMsgs,
     activeChatId,
@@ -65,6 +65,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     persistChatTurn,
     setChat,
   });
+  const composerBusy = Boolean(busyChatId && busyChatId === (activeChatId ?? "pending"));
 
   const { showScrollBottom, scrollToBottom } = useChatChrome({
     chatTitle,
@@ -94,7 +95,7 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
             chatRef.current?.focus();
           }}
           onOpenHistory={(item) => {
-            openHistoryItem(item);
+            openHistoryItem(item, getLiveChat(item.id));
           }}
           onTogglePin={onTogglePin}
           onMoveToFolder={onMoveToFolder}
@@ -105,7 +106,6 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
           onSettings={() => setSettingsOpen(true)}
           currentUser={currentUser}
           onSignOut={onSignOut}
-          busy={busy}
         />
 
         <div className="shell-column">
@@ -148,11 +148,11 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                 ) : null}
 
                 <ChatComposer
-                  busy={busy}
+                  busy={composerBusy}
                   canSend={canSend}
                   chat={chat}
                   chatRef={chatRef}
-                  showEmptyStage={msgs.length === 0 && !busy}
+                  showEmptyStage={msgs.length === 0 && !composerBusy}
                   onChatChange={setChat}
                   onSend={() => void send(chat)}
                   onStop={stop}

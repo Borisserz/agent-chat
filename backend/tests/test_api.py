@@ -131,7 +131,10 @@ def test_chat_persists_messages_and_search(client: TestClient) -> None:
 
     hits = client.get("/api/chats/search", params={"q": "привет"})
     assert hits.status_code == 200
-    assert any(item["chat_id"] == chat["id"] for item in hits.json())
+    payload = hits.json()
+    assert any(item["chat_id"] == chat["id"] for item in payload)
+    assert all("snippet" in item and "привет" in item["snippet"].lower() for item in payload)
+    assert all(len(item["snippet"]) <= 160 for item in payload)
 
 
 def test_rejects_too_long_message(client: TestClient) -> None:

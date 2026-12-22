@@ -947,6 +947,22 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.liber-hist-search-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.liber-hist-search-mark {
+  background: color-mix(in srgb, var(--secondary) 78%, #f3d27a);
+  color: inherit;
+  padding: 0 0.08em;
+  border-radius: 3px;
+}
+
 .liber-hist-context {
   position: fixed;
   z-index: 80;

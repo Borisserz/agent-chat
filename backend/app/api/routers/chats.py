@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.core.locks import chat_advisory_lock
+from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
 from app.models.user import User
 from app.schemas.chat import (
     ChatCreateRequest,
@@ -21,7 +21,13 @@ from app.services.chats import (
     list_user_chats,
 )
 from app.services.folders import get_user_folder
-from app.services.messages import search_user_messages, sync_messages_with_checkpoint, messages_to_public
+from app.services.messages import (
+    list_chat_messages,
+    make_search_snippet,
+    messages_to_public,
+    search_user_messages,
+    sync_messages_with_checkpoint,
+)
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
@@ -55,7 +61,8 @@ async def search_chats(
             title=chat.title,
             message_id=message.id,
             role=message.role,
-            text=message.text,
+            text=make_search_snippet(message.text, q),
+            snippet=make_search_snippet(message.text, q),
             created_at=message.created_at,
         )
         for chat, message in rows
@@ -83,16 +90,24 @@ async def get_chat(
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    async with chat_advisory_lock(chat.id):
-        snapshot = await _graph(request).aget_state({"configurable": {"thread_id": str(chat.id)}})
-        stored = await sync_messages_with_checkpoint(
-            db,
-            chat.id,
-            snapshot.values.get("messages") or [],
-        )
+    generating = False
+    async with try_chat_advisory_lock(chat.id) as acquired:
+        if acquired:
+            snapshot = await _graph(request).aget_state(
+                {"configurable": {"thread_id": str(chat.id)}}
+            )
+            stored = await sync_messages_with_checkpoint(
+                db,
+                chat.id,
+                snapshot.values.get("messages") or [],
+            )
+        else:
+            generating = True
+            stored = await list_chat_messages(db, chat.id)
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
         messages=messages_to_public(stored),
+        generating=generating,
     )
 
 

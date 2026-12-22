@@ -61,6 +61,7 @@ class ChatMessagePublic(BaseModel):
 
 class ChatDetail(ChatPublic):
     messages: list[ChatMessagePublic]
+    generating: bool = False
 
 
 class ChatSearchHit(BaseModel):
@@ -69,4 +70,5 @@ class ChatSearchHit(BaseModel):
     message_id: uuid.UUID
     role: str
     text: str
+    snippet: str
     created_at: datetime

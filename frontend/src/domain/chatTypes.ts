@@ -24,6 +24,7 @@ export type ChatSearchHit = {
   message_id: string;
   role: string;
   text: string;
+  snippet?: string;
   created_at: string;
 };
 
@@ -59,6 +60,7 @@ export type ChatDetail = ChatPublic & {
     role: "user" | "bot";
     text: string;
   }>;
+  generating?: boolean;
 };
 
 export type ChatSendResponse = {

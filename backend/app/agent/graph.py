@@ -1,3 +1,5 @@
+import asyncio
+from contextvars import ContextVar
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import AnyMessage, BaseMessage
@@ -7,6 +9,11 @@ from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
 from app.core.config import get_settings
+
+cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
+    "cancel_generation",
+    default=None,
+)
 
 
 class State(TypedDict):
@@ -23,8 +30,47 @@ def build_graph(checkpointer: BaseCheckpointSaver):
     )
 
     async def agent(state: State) -> dict:
-        response = await model.ainvoke(state["messages"])
-        return {"messages": [response]}
+        assembled: Any = None
+        stream = model.astream(state["messages"])
+        iterator = stream.__aiter__()
+        cancelled = False
+        try:
+            while True:
+                event = cancel_generation.get()
+                next_chunk = asyncio.create_task(iterator.__anext__())
+                while not next_chunk.done():
+                    if event is not None and event.is_set():
+                        cancelled = True
+                        next_chunk.cancel()
+                        break
+                    await asyncio.wait({next_chunk}, timeout=0.2)
+                if cancelled:
+                    try:
+                        await next_chunk
+                    except (asyncio.CancelledError, StopAsyncIteration):
+                        pass
+                    break
+                try:
+                    chunk = next_chunk.result()
+                except StopAsyncIteration:
+                    break
+                piece = chunk.content if isinstance(chunk.content, str) else str(chunk.content or "")
+                if not piece:
+                    continue
+                assembled = chunk if assembled is None else assembled + chunk
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:
+                    pass
+        if assembled is None:
+            return {"messages": []}
+        text = assembled.content if isinstance(assembled.content, str) else str(assembled.content or "")
+        if cancelled and not str(text).strip():
+            return {"messages": []}
+        return {"messages": [assembled]}
 
     return (
         StateGraph(State)
@@ -42,8 +88,10 @@ def checkpoint_messages_to_public(messages: list[Any]) -> list[dict[str, str]]:
         text = message.content if isinstance(message.content, str) else str(message.content)
         if message.type == "human":
             role = "user"
-        elif message.type == "ai":
+        elif message.type in {"ai", "AIMessageChunk"}:
             role = "bot"
+            if not str(text).strip():
+                continue
         else:
             continue
         public.append(

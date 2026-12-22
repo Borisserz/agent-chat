@@ -26,3 +26,26 @@ async def chat_advisory_lock(chat_id: uuid.UUID) -> AsyncIterator[None]:
         finally:
             await conn.execute(text("SELECT pg_advisory_unlock(:k1, :k2)"), {"k1": key1, "k2": key2})
             await conn.commit()
+
+
+@asynccontextmanager
+async def try_chat_advisory_lock(chat_id: uuid.UUID) -> AsyncIterator[bool]:
+    """Try to take the chat lock without waiting for an in-flight generation."""
+    key1, key2 = _lock_keys(chat_id)
+    async with engine.connect() as conn:
+        acquired = bool(
+            await conn.scalar(
+                text("SELECT pg_try_advisory_lock(:k1, :k2)"),
+                {"k1": key1, "k2": key2},
+            )
+        )
+        await conn.commit()
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                await conn.execute(
+                    text("SELECT pg_advisory_unlock(:k1, :k2)"),
+                    {"k1": key1, "k2": key2},
+                )
+                await conn.commit()

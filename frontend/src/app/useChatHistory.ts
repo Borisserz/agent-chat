@@ -59,18 +59,51 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
   }, []);
 
   const openHistoryItem = useCallback(
-    async (item: HistoryItem) => {
+    async (
+      item: HistoryItem,
+      liveMsgs?: ChatMsg[] | null,
+    ) => {
       try {
+        if (liveMsgs && liveMsgs.length > 0) {
+          setActiveChatId(item.id);
+          setChatTitle(item.title);
+          setMsgs(liveMsgs);
+          rememberOpenChat(item.id, userId);
+          return;
+        }
         const detail = await chatApi.get(item.id);
         setActiveChatId(detail.id);
         setChatTitle(detail.title);
-        setMsgs(
-          detail.messages.map((message) => ({
-            id: message.id,
-            role: message.role,
-            text: message.text,
-          })),
-        );
+        const next = detail.messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          text: message.text,
+        }));
+        if (detail.generating) {
+          const last = next[next.length - 1];
+          if (last?.role === "bot") {
+            setMsgs(
+              next.map((message, index) =>
+                index === next.length - 1
+                  ? { ...message, pending: !message.text.trim(), streaming: true }
+                  : message,
+              ),
+            );
+          } else {
+            setMsgs([
+              ...next,
+              {
+                id: `pending_${detail.id}`,
+                role: "bot",
+                text: "",
+                pending: true,
+                streaming: true,
+              },
+            ]);
+          }
+        } else {
+          setMsgs(next);
+        }
         rememberOpenChat(detail.id, userId);
       } catch {
         setActiveChatId(null);
@@ -207,8 +240,8 @@ export function useChatHistory({ setMsgs, setChatTitle, userId }: Deps) {
     folders,
     activeChatId,
     setActiveChatId,
-    openHistoryItem: (item: HistoryItem) => {
-      void openHistoryItem(item);
+    openHistoryItem: (item: HistoryItem, liveMsgs?: ChatMsg[] | null) => {
+      void openHistoryItem(item, liveMsgs);
     },
     startNewChat,
     persistChatTurn,
