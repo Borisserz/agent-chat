@@ -1,7 +1,6 @@
-/** Agent Chat — thin composition root wiring global shell, chat workspace, and modals. */
+/** Agent Chat — thin composition root wiring global shell, chat workspace, and unified settings dialog. */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AdminPanel } from "../features/admin";
 import {
   ChatComposer,
   ChatMessages,
@@ -17,11 +16,11 @@ import {
   RELEASE_VERSION,
   releaseIsUnseen,
   ReleaseSheet,
-  SettingsModal,
 } from "../features/modals";
 import { IconArrowDown, IconHelp, IconPanelLeft, IconPlus } from "../shared/ui/icons";
 import { ToastBar } from "../shared/ui/ToastBar";
 import type { AuthUser } from "../types/auth";
+import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { useAppConfig } from "./useAppConfig";
 import { useHealthStatus } from "./useHealthStatus";
 import { useToast } from "./useToast";
@@ -32,9 +31,8 @@ type AppProps = {
 };
 
 export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseUnseen, setReleaseUnseen] = useState(() => releaseIsUnseen());
 
@@ -42,7 +40,15 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
   const messagesRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
 
-  const { toast, toastTone, showToast } = useToast();
+  const {
+    toast,
+    toastTone,
+    toastId,
+    showToast,
+    dismissToast,
+    pauseToast,
+    resumeToast,
+  } = useToast();
   const config = useAppConfig();
   const { health, healthError, checking: healthChecking, refresh: refreshHealth } =
     useHealthStatus();
@@ -84,6 +90,12 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     return undefined;
   }, [workspace.msgs]);
 
+  const otherBusyId = workspace.otherBusyIds[0] ?? null;
+  const otherBusyItem = useMemo(
+    () => (otherBusyId ? workspace.history.find((h) => h.id === otherBusyId) ?? null : null),
+    [workspace.history, otherBusyId],
+  );
+
   const handleOpenRelease = () => {
     markReleaseSeen();
     setReleaseUnseen(false);
@@ -95,11 +107,25 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
     chatRef.current?.focus();
   };
 
+  const handleReusePrompt = (text: string) => {
+    workspace.setDraft(text);
+    window.requestAnimationFrame(() => {
+      chatRef.current?.focus();
+    });
+  };
+
   const isEmptyHome = workspace.msgs.length === 0;
 
   return (
     <div className="chat-app">
-      <ToastBar toast={toast} toastTone={toastTone} />
+      <ToastBar
+        toast={toast}
+        toastTone={toastTone}
+        toastId={toastId}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
 
       <div className="app-shell">
         {!workspace.sidebarCollapsed ? (
@@ -126,9 +152,9 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
           releaseUnseen={releaseUnseen}
           onOpenRelease={handleOpenRelease}
           onNew={handleNewChat}
-          onSettings={() => setSettingsOpen(true)}
+          onSettings={() => setSettingsTab("profile")}
           onAdmin={
-            currentUser?.role === "admin" ? () => setAdminOpen(true) : undefined
+            currentUser?.role === "admin" ? () => setSettingsTab("archive") : undefined
           }
           currentUser={currentUser}
           onSignOut={onSignOut}
@@ -188,6 +214,8 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                   msgs={workspace.msgs}
                   sessionTitle={workspace.chatTitle}
                   messagesRef={messagesRef}
+                  onReusePrompt={handleReusePrompt}
+                  onRetry={handleReusePrompt}
                 />
 
                 {showScrollBottom ? (
@@ -207,9 +235,16 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
                   </div>
                 ) : null}
 
-                {workspace.otherBusyIds.length > 0 && !workspace.composerBusy ? (
+                {otherBusyId && !workspace.composerBusy ? (
                   <GenerationBanner
-                    onStop={() => workspace.stopChat(workspace.otherBusyIds[0])}
+                    chatTitle={otherBusyItem?.title ?? null}
+                    extraCount={Math.max(0, workspace.otherBusyIds.length - 1)}
+                    onOpen={
+                      otherBusyItem
+                        ? () => workspace.chatHandlers.onOpenHistory(otherBusyItem)
+                        : undefined
+                    }
+                    onStop={() => workspace.stopChat(otherBusyId)}
                   />
                 ) : null}
 
@@ -237,18 +272,16 @@ export default function App({ currentUser = null, onSignOut }: AppProps = {}) {
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <ReleaseSheet open={releaseOpen} onClose={() => setReleaseOpen(false)} />
 
-      {currentUser?.role === "admin" ? (
-        <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
-      ) : null}
-
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+      <SettingsDialog
+        open={settingsTab !== null}
+        initialTab={settingsTab ?? "profile"}
+        onClose={() => setSettingsTab(null)}
         currentUser={currentUser}
         health={health}
         healthError={healthError}
         healthChecking={healthChecking}
         onRefreshHealth={() => void refreshHealth()}
+        onToast={showToast}
       />
     </div>
   );

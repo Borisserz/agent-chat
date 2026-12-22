@@ -1,11 +1,15 @@
-/** Admin OpenAI-compatible provider settings, live test, and searchable model picker. */
+/** Admin OpenAI-compatible provider settings: PasswordInput, clear key, validation, isDirty bar. */
 
 import { useMemo, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { formatNumber } from "../../core/format";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
-import { IconCheck } from "../../shared/ui/icons";
+import { Button } from "../../shared/ui/Button";
+import { useConfirm } from "../../shared/ui/ConfirmModal";
+import { IconCheck, IconRefresh, IconTrash } from "../../shared/ui/icons";
+import { Input, PasswordInput } from "../../shared/ui/Input";
+import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type {
   AdminModel,
   AdminModelTest,
@@ -16,6 +20,15 @@ type Props = {
   onError: (value: string | null) => void;
 };
 
+function validateUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) {
+    return "Адрес должен начинаться с http:// или https://";
+  }
+  return null;
+}
+
 export function ConnectionSection({ onError }: Props) {
   const [path, setPath] = useState("");
   const [model, setModel] = useState("");
@@ -24,12 +37,14 @@ export function ConnectionSection({ onError }: Props) {
   const [modelQuery, setModelQuery] = useState("");
   const [test, setTest] = useState<AdminModelTest | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [busy, setBusy] = useState<"save" | "list" | "test" | null>(null);
+  const [busy, setBusy] = useState<"save" | "list" | "test" | "clear" | null>(null);
+  const confirm = useConfirm();
 
   const {
     data: settings,
     setData: setSettings,
     loading,
+    reload,
   } = useAsyncResource<AdminSettings>(
     () => adminApi.settings(),
     [],
@@ -51,6 +66,22 @@ export function ConnectionSection({ onError }: Props) {
     );
   }, [modelQuery, models]);
 
+  const urlError = validateUrl(path);
+  const isDirty = Boolean(
+    settings &&
+      (path.trim() !== settings.model_path ||
+        model.trim() !== settings.model_name ||
+        apiKey.trim().length > 0),
+  );
+
+  function resetDraft() {
+    if (!settings) return;
+    setPath(settings.model_path);
+    setModel(settings.model_name);
+    setApiKey("");
+    setSavedNotice(false);
+  }
+
   function probePayload() {
     return {
       model_path: path.trim(),
@@ -60,6 +91,7 @@ export function ConnectionSection({ onError }: Props) {
   }
 
   async function save() {
+    if (urlError) return;
     setBusy("save");
     setSavedNotice(false);
     onError(null);
@@ -79,7 +111,32 @@ export function ConnectionSection({ onError }: Props) {
     }
   }
 
+  async function clearKey() {
+    const ok = await confirm({
+      title: "Очистить API-ключ?",
+      eyebrow: "Подключение",
+      message: "Сохранённый ключ будет удалён. Потребуется задать новый для запросов к модели.",
+      confirmLabel: "Очистить",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy("clear");
+    setSavedNotice(false);
+    onError(null);
+    try {
+      const next = await adminApi.saveSettings({ clear_api_key: true });
+      setSettings(next);
+      setApiKey("");
+      setSavedNotice(true);
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось очистить API-ключ"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function loadModels() {
+    if (urlError) return;
     setBusy("list");
     onError(null);
     try {
@@ -92,6 +149,7 @@ export function ConnectionSection({ onError }: Props) {
   }
 
   async function runTest() {
+    if (urlError) return;
     setBusy("test");
     onError(null);
     setTest(null);
@@ -104,27 +162,60 @@ export function ConnectionSection({ onError }: Props) {
     }
   }
 
-  if (loading) return <p className="admin-empty">Загружаю подключение…</p>;
-  if (!settings) return <p className="admin-empty">Настройки подключения недоступны</p>;
+  if (loading) {
+    return (
+      <div className="admin-stack">
+        <SkeletonRows count={3} />
+      </div>
+    );
+  }
+
+  if (!settings) {
+    return (
+      <div className="admin-empty-state">
+        <p className="admin-empty-title">Настройки подключения недоступны</p>
+        <Button variant="secondary" size="sm" onClick={reload}>
+          <IconRefresh size={14} />
+          <span>Повторить</span>
+        </Button>
+      </div>
+    );
+  }
 
   return (
-    <div className="admin-stack admin-form-shell">
+    <div className="admin-stack">
       <div className="admin-form-grid">
         <label className="admin-field">
           <span>Адрес OpenAI-совместимого API</span>
-          <input
+          <Input
             value={path}
+            aria-invalid={Boolean(urlError)}
             onChange={(event) => {
               setPath(event.target.value);
               setSavedNotice(false);
             }}
             placeholder="https://openrouter.ai/api/v1"
           />
+          {urlError ? <span className="admin-field-error">{urlError}</span> : null}
         </label>
-        <label className="admin-field">
-          <span>API-ключ</span>
-          <input
-            type="password"
+
+        <div className="admin-field">
+          <div className="admin-field-head">
+            <label htmlFor="admin-api-key">API-ключ</label>
+            {settings.has_api_key ? (
+              <button
+                type="button"
+                className="admin-inline-danger-btn"
+                onClick={() => void clearKey()}
+                disabled={busy !== null}
+              >
+                <IconTrash size={12} />
+                <span>Очистить</span>
+              </button>
+            ) : null}
+          </div>
+          <PasswordInput
+            id="admin-api-key"
             value={apiKey}
             onChange={(event) => {
               setApiKey(event.target.value);
@@ -136,10 +227,11 @@ export function ConnectionSection({ onError }: Props) {
                 : "Ключ не задан"
             }
           />
-        </label>
+        </div>
+
         <label className="admin-field admin-field-full">
           <span>Модель</span>
-          <input
+          <Input
             value={model}
             onChange={(event) => {
               setModel(event.target.value);
@@ -150,32 +242,51 @@ export function ConnectionSection({ onError }: Props) {
         </label>
       </div>
 
+      {isDirty ? (
+        <div className="admin-dirty-bar" role="status">
+          <span>Есть несохранённые изменения</span>
+          <div className="admin-dirty-actions">
+            <Button variant="ghost" size="sm" onClick={resetDraft} disabled={busy !== null}>
+              Сбросить
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void save()}
+              disabled={busy !== null || Boolean(urlError)}
+            >
+              {busy === "save" ? "Сохраняю…" : "Сохранить"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="admin-actions">
-        <button
-          type="button"
-          className="admin-primary-btn"
+        <Button
+          variant="primary"
+          size="sm"
           onClick={() => void save()}
-          disabled={busy !== null}
+          disabled={busy !== null || !isDirty || Boolean(urlError)}
         >
           {busy === "save" ? "Сохраняю…" : "Сохранить"}
-        </button>
-        <button
-          type="button"
-          className="admin-ghost-btn"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={() => void loadModels()}
-          disabled={busy !== null}
+          disabled={busy !== null || Boolean(urlError)}
         >
           {busy === "list" ? "Загружаю…" : "Список моделей"}
-        </button>
-        <button
-          type="button"
-          className="admin-ghost-btn"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={() => void runTest()}
-          disabled={busy !== null}
+          disabled={busy !== null || Boolean(urlError)}
         >
           {busy === "test" ? "Проверяю…" : "Тест модели"}
-        </button>
-        {savedNotice ? (
+        </Button>
+        {savedNotice && !isDirty ? (
           <span className="admin-saved-pill" role="status">
             Сохранено
           </span>
@@ -208,33 +319,37 @@ export function ConnectionSection({ onError }: Props) {
             />
             <span className="admin-count-pill">{visibleModels.length}</span>
           </div>
-          <ul className="admin-model-list">
-            {visibleModels.map((item) => {
-              const active = item.id === model;
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`admin-model-row${active ? " is-active" : ""}`}
-                    onClick={() => {
-                      setModel(item.id);
-                      setSavedNotice(false);
-                    }}
-                  >
-                    <span className="admin-model-id">{item.id}</span>
-                    {item.owned_by ? (
-                      <span className="admin-model-owner">{item.owned_by}</span>
-                    ) : null}
-                    {active ? (
-                      <span className="admin-model-check" aria-hidden="true">
-                        <IconCheck size={15} />
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {visibleModels.length === 0 ? (
+            <p className="admin-empty">Модели не найдены</p>
+          ) : (
+            <ul className="admin-model-list">
+              {visibleModels.map((item) => {
+                const active = item.id === model;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`admin-model-row${active ? " is-active" : ""}`}
+                      onClick={() => {
+                        setModel(item.id);
+                        setSavedNotice(false);
+                      }}
+                    >
+                      <span className="admin-model-id">{item.id}</span>
+                      {item.owned_by ? (
+                        <span className="admin-model-owner">{item.owned_by}</span>
+                      ) : null}
+                      {active ? (
+                        <span className="admin-model-check" aria-hidden="true">
+                          <IconCheck size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       ) : null}
     </div>

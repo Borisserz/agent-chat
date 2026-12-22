@@ -1,18 +1,37 @@
-/** State and data-fetching hook for the 3-level Admin Archive drill-down. */
+/** State and data-fetching hook for the Admin Archive Master-Detail workspace. */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
+import type { ToastTone } from "../../shared/ui/ToastBar";
 import type { AdminChat, AdminChatDetail, AdminUser } from "../../types/admin";
 import type { ArchiveChatFilter } from "./ArchiveChatsTable";
 
-export function useAdminArchive(onError: (value: string | null) => void) {
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+type Options = {
+  initialUserId?: string | null;
+  onToast?: (message: string, ms?: number, tone?: ToastTone) => void;
+};
+
+export function useAdminArchive(
+  onError: (value: string | null) => void,
+  options: Options = {},
+) {
+  const { initialUserId = null, onToast } = options;
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(initialUserId);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [chatQuery, setChatQuery] = useState("");
   const [chatFilter, setChatFilter] = useState<ArchiveChatFilter>("all");
   const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialUserId) {
+      setSelectedUserId(initialUserId);
+      setSelectedChatId(null);
+      setChatQuery("");
+    }
+  }, [initialUserId]);
 
   const usersRes = useAsyncResource<AdminUser[]>(
     () => adminApi.users(),
@@ -61,13 +80,21 @@ export function useAdminArchive(onError: (value: string | null) => void) {
   }, [users, query]);
 
   const visibleChats = useMemo(() => {
-    if (chatFilter === "active") return chats.filter((c) => !c.deleted_at);
-    if (chatFilter === "archived") return chats.filter((c) => Boolean(c.deleted_at));
-    return chats;
-  }, [chats, chatFilter]);
+    const byStatus =
+      chatFilter === "active"
+        ? chats.filter((c) => !c.deleted_at)
+        : chatFilter === "archived"
+          ? chats.filter((c) => Boolean(c.deleted_at))
+          : chats;
+    const needle = chatQuery.trim().toLowerCase();
+    if (!needle) return byStatus;
+    return byStatus.filter((c) => c.title.toLowerCase().includes(needle));
+  }, [chats, chatFilter, chatQuery]);
 
   const selectUser = useCallback((userId: string) => {
     setSelectedChatId(null);
+    setChatQuery("");
+    setChatFilter("all");
     setSelectedUserId(userId);
   }, []);
 
@@ -88,6 +115,7 @@ export function useAdminArchive(onError: (value: string | null) => void) {
             ? { ...prev, deleted_at: restored.deleted_at }
             : prev,
         );
+        onToast?.("Чат восстановлен", 2200, "ok");
         try {
           usersRes.setData(await adminApi.users());
         } catch {
@@ -99,13 +127,14 @@ export function useAdminArchive(onError: (value: string | null) => void) {
         setRestoringId(null);
       }
     },
-    [chatsRes.setData, detailRes.setData, onError, restoringId, usersRes.setData],
+    [chatsRes.setData, detailRes.setData, onError, onToast, restoringId, usersRes.setData],
   );
 
   const backToUsers = useCallback(() => {
     setSelectedChatId(null);
     setSelectedUserId(null);
     setChatFilter("all");
+    setChatQuery("");
   }, []);
 
   const backToChats = useCallback(() => {
@@ -122,12 +151,17 @@ export function useAdminArchive(onError: (value: string | null) => void) {
     visibleChats,
     query,
     setQuery,
+    chatQuery,
+    setChatQuery,
     chatFilter,
     setChatFilter,
     loadingUsers: usersRes.loading,
     loadingChats: chatsRes.loading,
     loadingChat: detailRes.loading,
     restoringId,
+    reloadUsers: usersRes.reload,
+    reloadChats: chatsRes.reload,
+    reloadChat: detailRes.reload,
     selectUser,
     selectChat: setSelectedChatId,
     backToUsers,

@@ -1,9 +1,13 @@
-/** Syntax-highlighted code block card with language badge and copy action. */
+/** Syntax-highlighted code block card with throttled streaming highlight, sticky head, wrap, and collapse. */
 
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { sanitizeHtml } from "../../core/sanitize";
 import { CopyButton } from "../ui/CopyButton";
+import { IconWrapText } from "../ui/icons";
 import { highlightCode } from "./highlight";
+
+const COLLAPSE_THRESHOLD = 30;
+const STREAM_HIGHLIGHT_MS = 130;
 
 type Props = {
   code: string;
@@ -18,14 +22,48 @@ export const CodeBlock = memo(function CodeBlock({
   incomplete = false,
   onCopied,
 }: Props) {
+  const [wrapped, setWrapped] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [throttledCode, setThrottledCode] = useState(code);
+  const lastRunRef = useRef(0);
+
+  useEffect(() => {
+    if (!incomplete) {
+      setThrottledCode(code);
+      lastRunRef.current = Date.now();
+      return;
+    }
+    const elapsed = Date.now() - lastRunRef.current;
+    if (elapsed >= STREAM_HIGHLIGHT_MS) {
+      setThrottledCode(code);
+      lastRunRef.current = Date.now();
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setThrottledCode(code);
+      lastRunRef.current = Date.now();
+    }, STREAM_HIGHLIGHT_MS - elapsed);
+    return () => window.clearTimeout(id);
+  }, [code, incomplete]);
+
+  const effectiveCode = incomplete ? throttledCode : code;
+
   const highlighted = useMemo(
-    () => highlightCode(code, language),
-    [code, language],
+    () => highlightCode(effectiveCode, language),
+    [effectiveCode, language],
   );
   const safeHtml = useMemo(
     () => sanitizeHtml(highlighted.html),
     [highlighted.html],
   );
+
+  const lineCount = useMemo(() => {
+    if (!code) return 0;
+    return code.split("\n").length;
+  }, [code]);
+
+  const canCollapse = !incomplete && lineCount > COLLAPSE_THRESHOLD;
+  const isCollapsed = canCollapse && !expanded;
 
   return (
     <div className={`md-code-card${incomplete ? " is-streaming" : ""}`}>
@@ -33,23 +71,50 @@ export const CodeBlock = memo(function CodeBlock({
         <div className="md-code-meta">
           <span className="md-code-lang">{highlighted.label}</span>
           {incomplete ? (
-            <span className="md-code-live">печатаю…</span>
+            <span className="md-code-live">
+              <span className="md-code-live-dot" aria-hidden="true" />
+              {lineCount} стр.
+            </span>
           ) : null}
         </div>
-        <CopyButton
-          text={code}
-          label="Копировать"
-          copiedLabel="Скопировано"
-          className="md-code-copy"
-          onCopied={onCopied}
-        />
+        <div className="md-code-tools">
+          <button
+            type="button"
+            className={`md-code-tool${wrapped ? " is-active" : ""}`}
+            aria-pressed={wrapped}
+            onClick={() => setWrapped((v) => !v)}
+            title={wrapped ? "Отключить перенос строк" : "Переносить длинные строки"}
+          >
+            <IconWrapText size={13} />
+            <span>Перенос</span>
+          </button>
+          <CopyButton
+            text={code}
+            label="Копировать"
+            copiedLabel="Скопировано"
+            className="md-code-copy"
+            onCopied={onCopied}
+          />
+        </div>
       </div>
-      <pre className="md-code-pre">
+      <pre
+        className={`md-code-pre${wrapped ? " is-wrapped" : ""}${isCollapsed ? " is-collapsed" : ""}`}
+      >
         <code
           className={`hljs language-${highlighted.id}`}
           dangerouslySetInnerHTML={{ __html: safeHtml }}
         />
       </pre>
+      {canCollapse ? (
+        <button
+          type="button"
+          className="md-code-expand"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+        >
+          {expanded ? "Свернуть" : `Развернуть все ${lineCount} строк`}
+        </button>
+      ) : null}
     </div>
   );
 });

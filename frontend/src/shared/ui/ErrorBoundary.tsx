@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { CopyButton } from "./CopyButton";
 import styles from "./ErrorBoundary.module.css";
+import { IconBrandMark } from "./icons";
 
 type Props = {
   children: ReactNode;
@@ -24,24 +26,42 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!this.state.error) {
       return this.props.children;
     }
+    const detailsText = this.state.error.stack || this.state.error.message;
+
     return (
       <div role="alert" className={styles.backdrop}>
         <div className={styles.card}>
+          <IconBrandMark size={28} className={styles.mark} />
           <h1 className={styles.title}>Что-то пошло не так</h1>
           <p className={styles.description}>
             Интерфейс столкнулся с неожиданной ошибкой. Ваши чаты на сервере в безопасности.
           </p>
           <details className={styles.details}>
             <summary className={styles.summary}>Технические детали</summary>
-            <pre className={styles.pre}>{this.state.error.message}</pre>
+            <div className={styles.preWrap}>
+              <div className={styles.preHead}>
+                <span>Стек ошибки</span>
+                <CopyButton text={detailsText} label="Копировать" copiedLabel="Скопировано" />
+              </div>
+              <pre className={styles.pre}>{detailsText}</pre>
+            </div>
           </details>
-          <button
-            type="button"
-            className={styles.reloadBtn}
-            onClick={() => window.location.reload()}
-          >
-            Перезагрузить страницу
-          </button>
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={styles.retryBtn}
+              onClick={() => this.setState({ error: null })}
+            >
+              Попробовать снова
+            </button>
+            <button
+              type="button"
+              className={styles.reloadBtn}
+              onClick={() => window.location.reload()}
+            >
+              Перезагрузить страницу
+            </button>
+          </div>
         </div>
       </div>
     );

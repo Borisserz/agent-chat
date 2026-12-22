@@ -31,7 +31,7 @@ button:disabled {
   display: none;
 }
 
-/* Toast pill */
+/* Toast pill (4 semantic tones, exit animation, dismiss) */
 .app-toast {
   position: fixed;
   top: 1rem;
@@ -40,32 +40,83 @@ button:disabled {
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.55rem;
   max-width: min(36rem, calc(100vw - 2rem));
-  padding: 0.6rem 1.1rem;
-  border-radius: 999px;
-  font-size: 0.86rem;
-  font-weight: 600;
+  padding: 0.55rem 0.65rem 0.55rem 0.9rem;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 550;
+  line-height: 1.35;
   color: var(--bg-app);
   background: var(--ink);
   box-shadow: var(--shadow-lift);
-  animation: app-toast-in var(--dur-base) var(--ease-out);
+  animation: app-toast-in var(--dur-base) var(--ease-out) both;
+}
+
+.app-toast[data-state="closing"] {
+  pointer-events: none;
+  animation: app-toast-out var(--dur-exit) var(--ease-exit) both;
+}
+
+.app-toast.is-ok {
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid color-mix(in oklch, var(--ok) 40%, var(--border));
+}
+
+.app-toast.is-ok .app-toast-ico {
+  color: var(--ok);
 }
 
 .app-toast.is-warn {
-  border-radius: 12px;
-  padding: 0.75rem 1.2rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-  line-height: 1.35;
   color: var(--ink);
   background: var(--sheet);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lift);
-  animation: app-toast-warn-in var(--dur-base) var(--ease-out);
+  border: 1px solid color-mix(in oklch, var(--warn) 42%, var(--border));
 }
 
-@keyframes app-toast-warn-in {
+.app-toast.is-warn .app-toast-ico {
+  color: var(--warn);
+}
+
+.app-toast.is-danger {
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid color-mix(in oklch, var(--danger) 42%, var(--border));
+}
+
+.app-toast.is-danger .app-toast-ico {
+  color: var(--danger);
+}
+
+.app-toast-ico {
+  flex: none;
+}
+
+.app-toast-text {
+  min-width: 0;
+}
+
+.app-toast-close {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-left: 0.15rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: currentColor;
+  opacity: 0.65;
+  cursor: pointer;
+  flex: none;
+}
+
+.app-toast-close:hover {
+  opacity: 1;
+  background: color-mix(in oklch, currentColor 12%, transparent);
+}
+
+@keyframes app-toast-in {
   from {
     opacity: 0;
     transform: translateX(-50%) translateY(-8px) scale(0.97);
@@ -76,14 +127,14 @@ button:disabled {
   }
 }
 
-@keyframes app-toast-in {
+@keyframes app-toast-out {
   from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(-6px);
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
   }
   to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px) scale(0.98);
   }
 }
 

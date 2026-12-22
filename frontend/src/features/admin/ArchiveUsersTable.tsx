@@ -1,6 +1,10 @@
-/** Level 1 archive view: searchable full-width users table. */
+/** Level 1 archive view: searchable full-width users table with skeletons and keyboard nav. */
 
 import { formatDateShort } from "../../core/format";
+import { Badge } from "../../shared/ui/Badge";
+import { Button } from "../../shared/ui/Button";
+import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
+import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUser } from "../../types/admin";
 import { chatCountLabel, userInitials } from "./adminFormat";
 
@@ -11,6 +15,7 @@ type Props = {
   loading: boolean;
   onQueryChange: (value: string) => void;
   onSelectUser: (userId: string) => void;
+  onRefresh: () => void;
 };
 
 export function ArchiveUsersTable({
@@ -20,27 +25,64 @@ export function ArchiveUsersTable({
   loading,
   onQueryChange,
   onSelectUser,
+  onRefresh,
 }: Props) {
   return (
     <div className="admin-drill">
       <div className="admin-toolbar">
-        <input
-          className="admin-search"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="Поиск по имени или email…"
-          aria-label="Поиск пользователей"
-        />
-        <span className="admin-count-pill">
-          {users.length} из {totalCount}
-        </span>
+        <div className="admin-search-wrap">
+          <IconSearch size={14} className="admin-search-ico" />
+          <input
+            className="admin-search is-with-ico"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Поиск по имени или email…"
+            aria-label="Поиск пользователей"
+          />
+          {query ? (
+            <button
+              type="button"
+              className="admin-search-clear"
+              onClick={() => onQueryChange("")}
+              aria-label="Сбросить поиск"
+            >
+              <IconX size={13} />
+            </button>
+          ) : null}
+        </div>
+        <div className="admin-toolbar-right">
+          <span className="admin-count-pill">
+            {users.length} из {totalCount}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onRefresh}
+            disabled={loading}
+            title="Обновить список"
+          >
+            <IconRefresh size={14} />
+            <span>Обновить</span>
+          </Button>
+        </div>
       </div>
 
       <div className="admin-table-scroll">
         {loading ? (
-          <p className="admin-empty">Загружаю пользователей…</p>
+          <div className="admin-skeleton-pad">
+            <SkeletonRows count={5} />
+          </div>
         ) : users.length === 0 ? (
-          <p className="admin-empty">Никого не найдено</p>
+          <div className="admin-empty-state">
+            <p className="admin-empty-title">
+              {query.trim() ? "Никого не найдено" : "Пользователей пока нет"}
+            </p>
+            {query.trim() ? (
+              <Button variant="secondary" size="sm" onClick={() => onQueryChange("")}>
+                Сбросить поиск
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <table className="admin-data-table">
             <thead>
@@ -57,7 +99,14 @@ export function ArchiveUsersTable({
                 <tr
                   key={user.id}
                   className="admin-data-row"
+                  tabIndex={0}
                   onClick={() => onSelectUser(user.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onSelectUser(user.id);
+                    }
+                  }}
                 >
                   <td>
                     <div className="admin-user-cell">
@@ -65,17 +114,20 @@ export function ArchiveUsersTable({
                         {userInitials(user.name, user.email)}
                       </span>
                       <div className="admin-user-meta">
-                        <span className="admin-user-name">{user.name}</span>
+                        <span className="admin-user-name-row">
+                          <span className="admin-user-name">{user.name}</span>
+                          {!user.is_active ? (
+                            <Badge tone="danger">Отключён</Badge>
+                          ) : null}
+                        </span>
                         <span className="admin-user-email">{user.email}</span>
                       </div>
                     </div>
                   </td>
                   <td>
-                    <span
-                      className={`admin-role-pill${user.role === "admin" ? " is-admin" : ""}`}
-                    >
+                    <Badge tone={user.role === "admin" ? "accent" : "neutral"} mono>
                       {user.role}
-                    </span>
+                    </Badge>
                   </td>
                   <td className="admin-td-muted admin-td-num">
                     {formatDateShort(user.created_at)}

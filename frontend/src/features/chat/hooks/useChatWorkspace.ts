@@ -116,7 +116,10 @@ export function useChatWorkspace({ userId, config, showToast }: Deps) {
         history.msgs.some((msg) => msg.pending)),
   );
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
-  const contextEstimate = useMemo(() => estimateChatContext(history.msgs), [history.msgs]);
+  const contextEstimate = useMemo(
+    () => estimateChatContext(history.msgs, undefined, draft),
+    [history.msgs, draft],
+  );
   const overLimit = draft.trim().length > config.message_max_length;
   const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;
 

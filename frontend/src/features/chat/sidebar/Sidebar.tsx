@@ -39,6 +39,33 @@ type Props = {
   onSignOut?: () => void;
 };
 
+function groupByDate(items: HistoryItem[]): Array<{ label: string; items: HistoryItem[] }> {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
+
+  const today: HistoryItem[] = [];
+  const yesterday: HistoryItem[] = [];
+  const week: HistoryItem[] = [];
+  const older: HistoryItem[] = [];
+
+  for (const item of items) {
+    const ts = item.savedAt || 0;
+    if (ts >= startOfToday) today.push(item);
+    else if (ts >= startOfYesterday) yesterday.push(item);
+    else if (ts >= startOfWeek) week.push(item);
+    else older.push(item);
+  }
+
+  return [
+    { label: "Сегодня", items: today },
+    { label: "Вчера", items: yesterday },
+    { label: "Последние 7 дней", items: week },
+    { label: "Ранее", items: older },
+  ].filter((group) => group.items.length > 0);
+}
+
 function SectionLabel({ children }: { children: string }) {
   return <p className="hist-section-label">{children}</p>;
 }
@@ -70,6 +97,7 @@ export function Sidebar({
 
   const pinned = useMemo(() => history.filter((h) => h.pinned), [history]);
   const loose = useMemo(() => history.filter((h) => !h.pinned && !h.folderId), [history]);
+  const dateGroups = useMemo(() => groupByDate(loose), [loose]);
 
   const submitFolder = () => {
     const trimmed = folderName.trim();
@@ -234,11 +262,11 @@ export function Sidebar({
                 )}
               </div>
 
-              {loose.length > 0 ? (
-                <div className="hist-section">
-                  <SectionLabel>Недавние</SectionLabel>
+              {dateGroups.map((group) => (
+                <div key={group.label} className="hist-section">
+                  <SectionLabel>{group.label}</SectionLabel>
                   <SidebarRowList
-                    items={loose}
+                    items={group.items}
                     folders={folders}
                     activeChatId={activeChatId}
                     handlers={chatHandlers}
@@ -246,7 +274,7 @@ export function Sidebar({
                     titleMaxLength={chatTitleMaxLength}
                   />
                 </div>
-              ) : null}
+              ))}
             </div>
           )}
         </div>

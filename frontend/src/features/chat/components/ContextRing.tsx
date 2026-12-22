@@ -1,4 +1,4 @@
-/** Compact 40k circular context usage indicator with accessible tooltip. */
+/** Compact 40k circular context indicator with progressive disclosure (>=70%). */
 
 import { formatNumber } from "../../../core/format";
 import type { ContextEstimate } from "../lib/contextEstimate";
@@ -11,22 +11,22 @@ type Props = {
 };
 
 export function ContextRing({ estimate }: Props) {
+  if (estimate.tokens === 0) return null;
+
   const offset = CIRCUMFERENCE * (1 - estimate.ratio);
-  const label =
-    estimate.tokens > 0
-      ? `~${formatNumber(estimate.tokens)} / ${formatNumber(estimate.maxTokens)} токенов (${estimate.percent}%)`
-      : `Контекст пуст · лимит ~${formatNumber(estimate.maxTokens)} токенов`;
+  const label = `~${formatNumber(estimate.tokens)} / ${formatNumber(estimate.maxTokens)} токенов (${estimate.percent}%)`;
+  const showInlinePct = estimate.percent >= 70;
 
   return (
     <div
-      className={`context-ring is-${estimate.tone}`}
+      className={`context-ring is-${estimate.tone}${showInlinePct ? " has-pct" : ""}`}
       tabIndex={0}
       role="img"
       aria-label={label}
     >
       <svg
-        width="22"
-        height="22"
+        width="20"
+        height="20"
         viewBox="0 0 24 24"
         fill="none"
         aria-hidden="true"
@@ -36,20 +36,23 @@ export function ContextRing({ estimate }: Props) {
           cx="12"
           cy="12"
           r={RADIUS}
-          strokeWidth="2.1"
+          strokeWidth="2.2"
         />
         <circle
           className="context-ring-fill"
           cx="12"
           cy="12"
           r={RADIUS}
-          strokeWidth="2.1"
+          strokeWidth="2.2"
           strokeDasharray={CIRCUMFERENCE}
           strokeDashoffset={offset}
           strokeLinecap="round"
           transform="rotate(-90 12 12)"
         />
       </svg>
+      {showInlinePct ? (
+        <span className="context-ring-pct">{estimate.percent}%</span>
+      ) : null}
       <span className="context-ring-tip" aria-hidden="true">
         {label}
       </span>

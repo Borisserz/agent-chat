@@ -443,6 +443,80 @@
   white-space: nowrap;
 }
 
+.msg-md .msg-table .is-align-center {
+  text-align: center;
+}
+
+.msg-md .msg-table .is-align-right {
+  text-align: right;
+}
+
+/* Task lists & nested lists */
+.msg-md .src-ul .src-ul,
+.msg-md .src-ol .src-ul,
+.msg-md .src-ul .src-ol,
+.msg-md .src-ol .src-ol {
+  margin: 0.25em 0 0.2em;
+}
+
+.msg-md .src-li.is-task {
+  list-style: none;
+  margin-left: -1.1em;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.md-task-box {
+  position: relative;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-top: 0.28em;
+  flex: none;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--sheet);
+}
+
+.md-task-box.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.md-task-box.is-checked::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--on-danger);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+
+.msg-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0.32rem 0.7rem;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.msg-retry-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
 .msg-table-wrap * {
   overflow-anchor: none;
 }

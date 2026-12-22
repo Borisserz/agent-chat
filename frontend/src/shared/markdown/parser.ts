@@ -60,6 +60,25 @@ function isTableSep(line: string): boolean {
   return /^\s*\|[\s:|-]+\|\s*$/.test(line) && line.includes("-");
 }
 
+type CellAlign = "left" | "center" | "right";
+
+function parseTableAlignments(sepLine: string): CellAlign[] {
+  return splitTableRow(sepLine).map((cell) => {
+    const t = cell.trim();
+    const left = t.startsWith(":");
+    const right = t.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
+}
+
+function alignClass(align: CellAlign | undefined): string {
+  if (align === "center") return ' class="is-align-center"';
+  if (align === "right") return ' class="is-align-right"';
+  return "";
+}
+
 function renderTables(src: string): string {
   const lines = src.split("\n").map(finishPipeRow);
   const out: string[] = [];
@@ -71,17 +90,23 @@ function renderTables(src: string): string {
       isTableSep(lines[i + 1])
     ) {
       const head = splitTableRow(lines[i]);
+      const aligns = parseTableAlignments(lines[i + 1]);
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && isTableRow(lines[i])) {
         rows.push(splitTableRow(lines[i]));
         i += 1;
       }
-      const th = head.map((cell) => `<th>${renderInline(cell)}</th>`).join("");
+      const th = head
+        .map((cell, idx) => `<th${alignClass(aligns[idx])}>${renderInline(cell)}</th>`)
+        .join("");
       const body = rows
         .map((row) => {
           const cells = head
-            .map((_, idx) => `<td>${renderInline(row[idx] || "")}</td>`)
+            .map(
+              (_, idx) =>
+                `<td${alignClass(aligns[idx])}>${renderInline(row[idx] || "")}</td>`,
+            )
             .join("");
           return `<tr>${cells}</tr>`;
         })
@@ -247,27 +272,85 @@ function renderProseSegment(rawSegment: string): string[] {
         continue;
       }
 
-      // Unordered list (- or *)
-      if (/^[-*]\s+/.test(trimmed)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-          const itemText = lines[i].trim().replace(/^[-*]\s+/, "");
-          items.push(`<li class="src-li">${renderInline(itemText)}</li>`);
-          i += 1;
-        }
-        htmlBlocks.push(`<ul class="src-ul">${items.join("")}</ul>`);
-        continue;
-      }
+      // Unordered or ordered list (with nesting & task-list items)
+      if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) {
+        type ListNode = {
+          ordered: boolean;
+          text: string;
+          task: null | "open" | "done";
+          children: ListNode[];
+        };
+        const parseLine = (rawLine: string) => {
+          const indent = rawLine.match(/^(\s*)/)?.[1].replace(/\t/g, "  ").length ?? 0;
+          const t = rawLine.trim();
+          const ulMatch = t.match(/^[-*]\s+(.*)$/);
+          if (ulMatch) {
+            const taskMatch = ulMatch[1].match(/^\[( |x|X)\]\s+(.*)$/);
+            return {
+              indent,
+              ordered: false,
+              text: taskMatch ? taskMatch[2] : ulMatch[1],
+              task: taskMatch
+                ? taskMatch[1].toLowerCase() === "x"
+                  ? ("done" as const)
+                  : ("open" as const)
+                : null,
+            };
+          }
+          const olMatch = t.match(/^\d+\.\s+(.*)$/);
+          if (olMatch) {
+            return { indent, ordered: true, text: olMatch[1], task: null };
+          }
+          return null;
+        };
 
-      // Ordered list (1. )
-      if (/^\d+\.\s+/.test(trimmed)) {
-        const items: string[] = [];
-        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-          const itemText = lines[i].trim().replace(/^\d+\.\s+/, "");
-          items.push(`<li class="src-li">${renderInline(itemText)}</li>`);
+        const renderNodes = (nodes: ListNode[]): string => {
+          if (nodes.length === 0) return "";
+          const ordered = nodes[0].ordered;
+          const tag = ordered ? "ol" : "ul";
+          const cls = ordered ? "src-ol" : "src-ul";
+          const inner = nodes
+            .map((node) => {
+              const nested = node.children.length > 0 ? renderNodes(node.children) : "";
+              if (node.task) {
+                const boxCls =
+                  node.task === "done" ? "md-task-box is-checked" : "md-task-box";
+                return `<li class="src-li is-task"><span class="${boxCls}" aria-hidden="true"></span><span>${renderInline(node.text)}</span>${nested}</li>`;
+              }
+              return `<li class="src-li">${renderInline(node.text)}${nested}</li>`;
+            })
+            .join("");
+          return `<${tag} class="${cls}">${inner}</${tag}>`;
+        };
+
+        const root: ListNode[] = [];
+        const stack: Array<{ indent: number; list: ListNode[] }> = [
+          { indent: parseLine(lines[i])?.indent ?? 0, list: root },
+        ];
+
+        while (i < lines.length) {
+          const parsed = parseLine(lines[i]);
+          if (!parsed) break;
+          const node: ListNode = {
+            ordered: parsed.ordered,
+            text: parsed.text,
+            task: parsed.task,
+            children: [],
+          };
+          while (stack.length > 1 && parsed.indent < stack[stack.length - 1].indent) {
+            stack.pop();
+          }
+          const top = stack[stack.length - 1];
+          if (parsed.indent > top.indent + 1 && top.list.length > 0) {
+            const parent = top.list[top.list.length - 1];
+            parent.children.push(node);
+            stack.push({ indent: parsed.indent, list: parent.children });
+          } else {
+            top.list.push(node);
+          }
           i += 1;
         }
-        htmlBlocks.push(`<ol class="src-ol">${items.join("")}</ol>`);
+        htmlBlocks.push(renderNodes(root));
         continue;
       }
 

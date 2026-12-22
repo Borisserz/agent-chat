@@ -1,16 +1,32 @@
-/** Admin token usage KPIs and proportional live/archived breakdown table. */
+/** Admin token usage KPIs, full-width Prompt/Completion SVG bar, and sortable user table. */
 
+import { useMemo, useState } from "react";
 import { adminApi } from "../../api";
 import { formatNumber } from "../../core/format";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
+import { Button } from "../../shared/ui/Button";
+import { IconRefresh } from "../../shared/ui/icons";
+import { Skeleton, SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUsage } from "../../types/admin";
+import { userInitials } from "./adminFormat";
 
 type Props = {
   onError: (value: string | null) => void;
+  onSelectUser?: (userId: string) => void;
 };
 
-export function UsageSection({ onError }: Props) {
-  const { data: usage, loading } = useAsyncResource<AdminUsage>(
+type SortKey = "total_tokens" | "live_tokens" | "archived_tokens" | "name";
+
+function pct(part: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.round((part / total) * 1000) / 10;
+}
+
+export function UsageSection({ onError, onSelectUser }: Props) {
+  const [sortKey, setSortKey] = useState<SortKey>("total_tokens");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const { data: usage, loading, reload } = useAsyncResource<AdminUsage>(
     () => adminApi.usage(),
     [],
     {
@@ -19,8 +35,61 @@ export function UsageSection({ onError }: Props) {
     },
   );
 
-  if (loading) return <p className="admin-empty">Считаю токены…</p>;
-  if (!usage) return <p className="admin-empty">Данных пока нет</p>;
+  const sortedUsers = useMemo(() => {
+    if (!usage) return [];
+    const copy = [...usage.users];
+    copy.sort((a, b) => {
+      const factor = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "name") {
+        return a.name.localeCompare(b.name, "ru") * factor;
+      }
+      return (a[sortKey] - b[sortKey]) * factor;
+    });
+    return copy;
+  }, [usage, sortKey, sortDir]);
+
+  const toggleSort = (next: SortKey) => {
+    if (sortKey === next) {
+      setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortKey(next);
+      setSortDir(next === "name" ? "asc" : "desc");
+    }
+  };
+
+  const sortMark = (key: SortKey) => {
+    if (sortKey !== key) return "";
+    return sortDir === "asc" ? " ↑" : " ↓";
+  };
+
+  if (loading) {
+    return (
+      <div className="admin-stack">
+        <div className="admin-stat-grid">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="admin-stat">
+              <Skeleton width="55%" height={12} />
+              <Skeleton width="72%" height={24} />
+              <Skeleton width="65%" height={11} />
+            </div>
+          ))}
+        </div>
+        <SkeletonRows count={4} />
+      </div>
+    );
+  }
+
+  if (!usage) {
+    return (
+      <div className="admin-empty-state">
+        <p className="admin-empty-title">Данных об использовании нет</p>
+        <Button variant="secondary" size="sm" onClick={reload}>
+          <IconRefresh size={14} />
+          <span>Повторить</span>
+        </Button>
+      </div>
+    );
+  }
 
   const cards = [
     { label: "Всего токенов", value: usage.total_tokens, hint: "Живые и архивные" },
@@ -29,13 +98,31 @@ export function UsageSection({ onError }: Props) {
     { label: "Из архива", value: usage.archived_tokens, hint: "Сохранено после удаления" },
   ];
 
-  const maxUserTotal = Math.max(
-    1,
-    ...usage.users.map((user) => user.total_tokens),
-  );
+  const promptCompletionSum = Math.max(0, usage.prompt_tokens + usage.completion_tokens);
+  const promptPct =
+    promptCompletionSum > 0 ? (usage.prompt_tokens / promptCompletionSum) * 100 : 0;
+  const completionPct =
+    promptCompletionSum > 0 ? (usage.completion_tokens / promptCompletionSum) * 100 : 0;
+
+  const grandTotal = Math.max(1, usage.total_tokens);
 
   return (
     <div className="admin-stack">
+      <div className="admin-section-top">
+        <div className="admin-legend-inline">
+          <span>
+            <i className="admin-legend-dot is-accent" /> Живые
+          </span>
+          <span>
+            <i className="admin-legend-dot is-muted" /> Архив
+          </span>
+        </div>
+        <Button variant="ghost" size="sm" onClick={reload}>
+          <IconRefresh size={14} />
+          <span>Обновить</span>
+        </Button>
+      </div>
+
       <div className="admin-stat-grid">
         {cards.map((card) => (
           <article key={card.label} className="admin-stat">
@@ -46,51 +133,138 @@ export function UsageSection({ onError }: Props) {
         ))}
       </div>
 
-      <p className="admin-note">
-        От провайдера: {formatNumber(usage.provider_tokens)} · оценка по тексту:{" "}
-        {formatNumber(usage.estimated_tokens)}
-      </p>
+      <article className="admin-dist-card">
+        <div className="admin-dist-head">
+          <span>Входящие vs Исходящие</span>
+          <strong>{formatNumber(promptCompletionSum)}</strong>
+        </div>
+        <svg
+          className="admin-dist-svg"
+          viewBox="0 0 100 6"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`Prompt: ${pct(usage.prompt_tokens, promptCompletionSum)}%, Completion: ${pct(usage.completion_tokens, promptCompletionSum)}%`}
+        >
+          <rect x="0" y="0" width="100" height="6" rx="3" className="admin-dist-track" />
+          {promptPct > 0 ? (
+            <rect x="0" y="0" width={promptPct} height="6" rx="2" className="is-accent" />
+          ) : null}
+          {completionPct > 0 ? (
+            <rect x={promptPct} y="0" width={completionPct} height="6" rx="2" className="is-ok" />
+          ) : null}
+        </svg>
+        <div className="admin-dist-legend">
+          <span>
+            <i className="admin-legend-dot is-accent" />
+            Входящие (Prompt): <b>{formatNumber(usage.prompt_tokens)}</b> (
+            {pct(usage.prompt_tokens, promptCompletionSum)}%)
+          </span>
+          <span>
+            <i className="admin-legend-dot is-ok" />
+            Исходящие (Completion): <b>{formatNumber(usage.completion_tokens)}</b> (
+            {pct(usage.completion_tokens, promptCompletionSum)}%)
+          </span>
+        </div>
+      </article>
 
       <div className="admin-table-wrap">
         <table className="admin-data-table">
           <thead>
             <tr>
-              <th>Пользователь</th>
-              <th>Доля</th>
-              <th className="is-right">Всего</th>
-              <th className="is-right">Живые</th>
-              <th className="is-right">Архив</th>
+              <th>
+                <button
+                  type="button"
+                  className="admin-sort-btn"
+                  onClick={() => toggleSort("name")}
+                >
+                  Пользователь{sortMark("name")}
+                </button>
+              </th>
+              <th>Доля от общего</th>
+              <th className="is-right">
+                <button
+                  type="button"
+                  className="admin-sort-btn"
+                  onClick={() => toggleSort("total_tokens")}
+                >
+                  Всего{sortMark("total_tokens")}
+                </button>
+              </th>
+              <th className="is-right">
+                <button
+                  type="button"
+                  className="admin-sort-btn"
+                  onClick={() => toggleSort("live_tokens")}
+                >
+                  Живые{sortMark("live_tokens")}
+                </button>
+              </th>
+              <th className="is-right">
+                <button
+                  type="button"
+                  className="admin-sort-btn"
+                  onClick={() => toggleSort("archived_tokens")}
+                >
+                  Архив{sortMark("archived_tokens")}
+                </button>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {usage.users.length === 0 ? (
+            {sortedUsers.length === 0 ? (
               <tr>
                 <td colSpan={5} className="admin-td-muted">
                   Пока нет расхода токенов
                 </td>
               </tr>
             ) : (
-              usage.users.map((user) => {
-                const livePct = (user.live_tokens / maxUserTotal) * 100;
-                const archPct = (user.archived_tokens / maxUserTotal) * 100;
+              sortedUsers.map((user) => {
+                const livePct = (user.live_tokens / grandTotal) * 100;
+                const archPct = (user.archived_tokens / grandTotal) * 100;
+                const share = pct(user.total_tokens, grandTotal);
+                const breakdown = `Вход: ${formatNumber(user.prompt_tokens)} · Выход: ${formatNumber(user.completion_tokens)}`;
                 return (
-                  <tr key={user.id}>
+                  <tr
+                    key={user.id}
+                    className={onSelectUser ? "admin-data-row" : undefined}
+                    title={breakdown}
+                    tabIndex={onSelectUser ? 0 : undefined}
+                    onClick={onSelectUser ? () => onSelectUser(user.id) : undefined}
+                    onKeyDown={
+                      onSelectUser
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectUser(user.id);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
                     <td>
-                      <div className="admin-user-meta">
-                        <span className="admin-user-name">{user.name}</span>
-                        <span className="admin-user-email">{user.email}</span>
+                      <div className="admin-user-cell">
+                        <span className="admin-avatar" aria-hidden="true">
+                          {userInitials(user.name, user.email)}
+                        </span>
+                        <div className="admin-user-meta">
+                          <span className="admin-user-name">{user.name}</span>
+                          <span className="admin-user-email">{user.email}</span>
+                        </div>
                       </div>
                     </td>
                     <td className="admin-bar-cell">
-                      <div className="admin-usage-bar" aria-hidden="true">
-                        <span
-                          className="admin-usage-bar-live"
-                          style={{ width: `${livePct}%` }}
-                        />
-                        <span
-                          className="admin-usage-bar-arch"
-                          style={{ width: `${archPct}%` }}
-                        />
+                      <div className="admin-share-wrap">
+                        <div className="admin-usage-bar" aria-hidden="true">
+                          <span
+                            className="admin-usage-bar-live"
+                            style={{ width: `${livePct}%` }}
+                          />
+                          <span
+                            className="admin-usage-bar-arch"
+                            style={{ width: `${archPct}%` }}
+                          />
+                        </div>
+                        <span className="admin-share-pct">{share}%</span>
                       </div>
                     </td>
                     <td className="is-right admin-td-num">

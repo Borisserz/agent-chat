@@ -1,4 +1,4 @@
-/** Pure conversation context token estimator (40k default window). */
+/** Pure conversation context token estimator (40k default window, Cyrillic-aware). */
 
 import type { ChatMsg } from "../../../types/chat";
 
@@ -14,15 +14,22 @@ export type ContextEstimate = {
   tone: ContextTone;
 };
 
+const CYRILLIC_RE = /[\u0400-\u04FF]/g;
+
 function estimateTextTokens(text: string): number {
   const compact = text.trim();
   if (!compact) return 0;
-  return Math.max(1, Math.ceil(compact.length / 4));
+  const cyrillicMatches = compact.match(CYRILLIC_RE);
+  const cyrillicCount = cyrillicMatches ? cyrillicMatches.length : 0;
+  const otherCount = compact.length - cyrillicCount;
+  // Pure ASCII stays exact (length / 4); Cyrillic averages ~2.6 chars/token.
+  return Math.max(1, Math.ceil(otherCount / 4 + cyrillicCount / 2.6));
 }
 
 export function estimateChatContext(
   msgs: ChatMsg[],
   maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+  draftText = "",
 ): ContextEstimate {
   const safeMax = Math.max(1, maxTokens);
   let tokens = 0;
@@ -30,6 +37,9 @@ export function estimateChatContext(
     if (msg.text) {
       tokens += estimateTextTokens(msg.text);
     }
+  }
+  if (draftText) {
+    tokens += estimateTextTokens(draftText);
   }
   const ratio = Math.min(1, tokens / safeMax);
   const percent = Math.min(100, Math.round(ratio * 100));

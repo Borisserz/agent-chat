@@ -13,7 +13,7 @@ export function ThemeSection() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <div className="admin-stack admin-form-shell">
+    <div className="admin-stack">
       <div className="admin-theme-grid" role="group" aria-label="Тема оформления">
         {OPTIONS.map((option) => {
           const active = theme === option.id;

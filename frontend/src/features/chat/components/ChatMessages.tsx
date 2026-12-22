@@ -1,9 +1,9 @@
-/** Command-Dock chat transcript: left-border prompts, quiet rhythm, no history stagger, shimmer wait. */
+/** Command-Dock chat transcript: left-border prompts, reuse/retry actions, no history stagger, shimmer wait. */
 
 import { useRef, type CSSProperties, type RefObject } from "react";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
-import { IconChevron } from "../../../shared/ui/icons";
+import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import type { ChatMsg } from "../../../types/chat";
 import { EmptyState } from "./EmptyState";
 
@@ -12,11 +12,19 @@ type Props = {
   sessionTitle?: string | null;
   messagesRef: RefObject<HTMLDivElement | null>;
   onCopied?: () => void;
+  onReusePrompt?: (text: string) => void;
+  onRetry?: (promptText: string) => void;
 };
 
 const USER_COLLAPSE_LIMIT = 600;
 
-export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
+export function ChatMessages({
+  msgs,
+  messagesRef,
+  onCopied,
+  onReusePrompt,
+  onRetry,
+}: Props) {
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
 
@@ -30,7 +38,6 @@ export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
   const freshIds = new Set<string>();
   if (!threadReset) {
     const newMsgs = msgs.filter((m) => !seenIdsRef.current.has(m.id));
-    // Animate only incremental turns (1–2 new messages), never bulk history loads.
     if (newMsgs.length > 0 && newMsgs.length <= 2) {
       for (const m of newMsgs) freshIds.add(m.id);
     }
@@ -54,6 +61,15 @@ export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
           m.role === "user" && m.text.length > USER_COLLAPSE_LIMIT;
         const animateEnter = freshIds.has(m.id);
         const isLastBot = m.role === "bot" && idx === lastBotIdx;
+        const prevUserText =
+          m.role === "bot"
+            ? (() => {
+                for (let j = idx - 1; j >= 0; j -= 1) {
+                  if (msgs[j].role === "user") return msgs[j].text;
+                }
+                return null;
+              })()
+            : null;
 
         return (
           <div
@@ -89,6 +105,17 @@ export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
                     title="Копировать запрос"
                     onCopied={onCopied}
                   />
+                  {onReusePrompt ? (
+                    <button
+                      type="button"
+                      className="copy-btn is-compact"
+                      title="Вставить в черновик"
+                      aria-label="Вставить запрос в черновик"
+                      onClick={() => onReusePrompt(m.text)}
+                    >
+                      <IconRotateCcw size={13} />
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -108,6 +135,16 @@ export function ChatMessages({ msgs, messagesRef, onCopied }: Props) {
                 {m.error ? (
                   <div className="msg-error-block">
                     <p className="err">{m.error}</p>
+                    {onRetry && prevUserText ? (
+                      <button
+                        type="button"
+                        className="msg-retry-btn"
+                        onClick={() => onRetry(prevUserText)}
+                      >
+                        <IconRotateCcw size={13} />
+                        <span>Повторить</span>
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

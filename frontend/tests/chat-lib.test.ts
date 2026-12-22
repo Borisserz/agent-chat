@@ -135,6 +135,13 @@ describe("chat/lib/contextEstimate & menuPosition", () => {
 
     const high = estimateChatContext([{ id: "1", role: "user", text: "a".repeat(3600) }], 1000);
     assert.equal(high.tone, "high");
+
+    const cyr = estimateChatContext([{ id: "1", role: "user", text: "а".repeat(260) }], 1000);
+    assert.equal(cyr.tokens, 100);
+
+    const withDraft = estimateChatContext([], 1000, "a".repeat(200));
+    assert.equal(withDraft.tokens, 50);
+    assert.equal(withDraft.tone, "calm");
   });
 
   it("clamps context menu coordinates inside viewport", () => {

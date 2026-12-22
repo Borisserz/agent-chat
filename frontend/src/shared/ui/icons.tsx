@@ -247,6 +247,114 @@ export function IconShield(p: IconProps) {
   );
 }
 
+export function IconRefresh(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M20 11a8 8 0 1 0-2.34 5.66L20 14" />
+      <path {...s} d="M20 4v7h-7" />
+    </svg>
+  );
+}
+
+export function IconRotateCcw(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path {...s} d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+export function IconWrapText(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M3 6h18M3 12h15a3 3 0 0 1 0 6h-4" />
+      <path {...s} d="M16 16l-2 2 2 2M3 18h7" />
+    </svg>
+  );
+}
+
+export function IconBarChart(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M4 20h16" />
+      <path {...s} d="M8 20V12M12 20V6M16 20v-9" />
+    </svg>
+  );
+}
+
+export function IconCpu(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <rect {...s} x="6" y="6" width="12" height="12" rx="2" />
+      <rect {...s} x="9.5" y="9.5" width="5" height="5" rx="0.5" />
+      <path {...s} d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+    </svg>
+  );
+}
+
+export function IconSliders(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle {...s} cx="16" cy="7" r="2" />
+      <circle {...s} cx="10" cy="17" r="2" />
+    </svg>
+  );
+}
+
+export function IconPalette(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path
+        {...s}
+        d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H17a4 4 0 0 0 4-4c0-4.6-4-8.3-9-8.3Z"
+      />
+      <circle cx="8" cy="11" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="11.5" cy="7.5" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="16" cy="9.5" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconActivity(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M22 12h-4l-3 8-6-16-3 8H2" />
+    </svg>
+  );
+}
+
+export function IconAlertCircle(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <circle {...s} cx="12" cy="12" r="9" />
+      <path {...s} d="M12 8v5" />
+      <circle cx="12" cy="16.5" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconInfo(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <circle {...s} cx="12" cy="12" r="9" />
+      <path {...s} d="M12 11v5" />
+      <circle cx="12" cy="7.7" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function IconBrandMark({
   size = 28,
   className,

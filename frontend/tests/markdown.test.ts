@@ -100,6 +100,27 @@ describe("shared/markdown/parser", () => {
     assert.ok(openStrike[0].kind === "html" && openStrike[0].html.includes("<s>старо</s>"));
   });
 
+  it("applies table column alignment, nested lists, and task checkboxes", () => {
+    const aligned = parseMarkdownBlocks(
+      [
+        "| Left | Center | Right |",
+        "| :--- | :---: | ---: |",
+        "| a | b | 10 |",
+      ].join("\n"),
+    );
+    assert.equal(aligned.length, 1);
+    assert.ok(aligned[0].kind === "html");
+    assert.ok(aligned[0].html.includes('<th class="is-align-center">Center</th>'));
+    assert.ok(aligned[0].html.includes('<td class="is-align-right">10</td>'));
+
+    const nested = parseMarkdownBlocks("- parent\n  - child\n- [x] done\n- [ ] todo");
+    assert.equal(nested.length, 1);
+    assert.ok(nested[0].kind === "html");
+    assert.ok(nested[0].html.includes("parent<ul class=\"src-ul\"><li class=\"src-li\">child</li></ul>"));
+    assert.ok(nested[0].html.includes("md-task-box is-checked"));
+    assert.ok(nested[0].html.includes('class="md-task-box"'));
+  });
+
   it("extracts fenced code blocks and marks unclosed ones incomplete while streaming", () => {
     const closed = parseMarkdownBlocks("```ts\nconst x = 1;\n```");
     assert.equal(closed.length, 1);

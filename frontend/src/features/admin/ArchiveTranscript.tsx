@@ -1,8 +1,13 @@
-/** Level 3 archive view: full-width chat transcript with Markdown and copy buttons. */
+/** Level 3 archive view: full-width chat transcript with breadcrumbs, metadata, copy-all, restore. */
 
-import { CopyButton } from "../../shared/ui/CopyButton";
-import type { AdminChatDetail, AdminUser } from "../../types/admin";
+import { useMemo } from "react";
 import { MarkdownRenderer } from "../../shared/markdown";
+import { Badge } from "../../shared/ui/Badge";
+import { Button } from "../../shared/ui/Button";
+import { CopyButton } from "../../shared/ui/CopyButton";
+import { IconRefresh } from "../../shared/ui/icons";
+import { SkeletonRows } from "../../shared/ui/Skeleton";
+import type { AdminChatDetail, AdminUser } from "../../types/admin";
 
 type Props = {
   user: AdminUser;
@@ -12,6 +17,7 @@ type Props = {
   onBackUsers: () => void;
   onBackChats: () => void;
   onRestore: (chatId: string) => void;
+  onRetry: () => void;
 };
 
 export function ArchiveTranscript({
@@ -22,46 +28,77 @@ export function ArchiveTranscript({
   onBackUsers,
   onBackChats,
   onRestore,
+  onRetry,
 }: Props) {
+  const fullTranscript = useMemo(() => {
+    if (!detail) return "";
+    return detail.messages
+      .map((m) => `${m.role === "user" ? user.name : "Ассистент"}:\n${m.text}`)
+      .join("\n\n---\n\n");
+  }, [detail, user.name]);
+
   return (
     <div className="admin-drill">
       <div className="admin-transcript-bar">
-        <nav className="admin-crumb" aria-label="Навигация">
-          <button type="button" className="admin-crumb-btn" onClick={onBackUsers}>
-            Пользователи
-          </button>
-          <span className="admin-crumb-sep" aria-hidden="true">/</span>
-          <button type="button" className="admin-crumb-btn" onClick={onBackChats}>
-            {user.name}
-          </button>
-          <span className="admin-crumb-sep" aria-hidden="true">/</span>
-          <span className="admin-crumb-cur" title={detail?.title || ""}>
-            {detail?.title || "Переписка"}
-          </span>
-        </nav>
+        <div className="admin-transcript-meta">
+          <nav className="admin-crumb" aria-label="Навигация">
+            <button type="button" className="admin-crumb-btn" onClick={onBackUsers}>
+              Пользователи
+            </button>
+            <span className="admin-crumb-sep" aria-hidden="true">/</span>
+            <button type="button" className="admin-crumb-btn" onClick={onBackChats}>
+              {user.name}
+            </button>
+            <span className="admin-crumb-sep" aria-hidden="true">/</span>
+            <span className="admin-crumb-cur" title={detail?.title || ""}>
+              {detail?.title || "Переписка"}
+            </span>
+          </nav>
+          {detail ? (
+            <span className="admin-count-pill">{detail.messages.length} сообщ.</span>
+          ) : null}
+          {detail?.generating ? (
+            <Badge tone="accent" dot>
+              Генерируется…
+            </Badge>
+          ) : null}
+          {detail?.deleted_at ? <Badge tone="danger">Архив</Badge> : null}
+        </div>
 
         <div className="admin-chat-actions">
+          {detail && detail.messages.length > 0 ? (
+            <CopyButton
+              text={fullTranscript}
+              label="Копировать всё"
+              copiedLabel="Скопировано"
+            />
+          ) : null}
           {detail?.deleted_at ? (
-            <>
-              <span className="admin-deleted-badge">Архив</span>
-              <button
-                type="button"
-                className="admin-primary-btn"
-                onClick={() => onRestore(detail.id)}
-                disabled={restoring}
-              >
-                {restoring ? "Восстанавливаю…" : "Восстановить"}
-              </button>
-            </>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onRestore(detail.id)}
+              disabled={restoring}
+            >
+              {restoring ? "Восстанавливаю…" : "Восстановить"}
+            </Button>
           ) : null}
         </div>
       </div>
 
       <div className="admin-transcript-scroll">
         {loading ? (
-          <p className="admin-empty">Загружаю переписку…</p>
+          <div className="admin-skeleton-pad">
+            <SkeletonRows count={4} />
+          </div>
         ) : !detail ? (
-          <p className="admin-empty">Чат недоступен</p>
+          <div className="admin-empty-state">
+            <p className="admin-empty-title">Чат недоступен</p>
+            <Button variant="secondary" size="sm" onClick={onRetry}>
+              <IconRefresh size={14} />
+              <span>Повторить</span>
+            </Button>
+          </div>
         ) : detail.messages.length === 0 ? (
           <p className="admin-empty">Сообщений в этом чате нет</p>
         ) : (

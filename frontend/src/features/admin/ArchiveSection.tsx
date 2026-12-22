@@ -1,5 +1,6 @@
-/** 3-level drill-down archive orchestrator delegating state to useAdminArchive. */
+/** Full-width 3-level drill-down archive workspace delegating state to useAdminArchive. */
 
+import type { ToastTone } from "../../shared/ui/ToastBar";
 import { ArchiveChatsTable } from "./ArchiveChatsTable";
 import { ArchiveTranscript } from "./ArchiveTranscript";
 import { ArchiveUsersTable } from "./ArchiveUsersTable";
@@ -7,10 +8,12 @@ import { useAdminArchive } from "./useAdminArchive";
 
 type Props = {
   onError: (value: string | null) => void;
+  initialUserId?: string | null;
+  onToast?: (message: string, ms?: number, tone?: ToastTone) => void;
 };
 
-export function ArchiveSection({ onError }: Props) {
-  const archive = useAdminArchive(onError);
+export function ArchiveSection({ onError, initialUserId = null, onToast }: Props) {
+  const archive = useAdminArchive(onError, { initialUserId, onToast });
 
   if (archive.selectedUser && archive.selectedChatId) {
     return (
@@ -22,6 +25,7 @@ export function ArchiveSection({ onError }: Props) {
         onBackUsers={archive.backToUsers}
         onBackChats={archive.backToChats}
         onRestore={(chatId) => void archive.restoreChat(chatId)}
+        onRetry={archive.reloadChat}
       />
     );
   }
@@ -32,9 +36,11 @@ export function ArchiveSection({ onError }: Props) {
         user={archive.selectedUser}
         chats={archive.chats}
         visibleChats={archive.visibleChats}
+        chatQuery={archive.chatQuery}
         filter={archive.chatFilter}
         loading={archive.loadingChats}
         restoringId={archive.restoringId}
+        onChatQueryChange={archive.setChatQuery}
         onFilterChange={archive.setChatFilter}
         onBack={archive.backToUsers}
         onSelectChat={archive.selectChat}
@@ -51,6 +57,7 @@ export function ArchiveSection({ onError }: Props) {
       loading={archive.loadingUsers}
       onQueryChange={archive.setQuery}
       onSelectUser={archive.selectUser}
+      onRefresh={archive.reloadUsers}
     />
   );
 }

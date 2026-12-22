@@ -1,6 +1,10 @@
-/** Level 2 archive view: user chats table with breadcrumb and status filter. */
+/** Level 2 archive view: full-width user chats table with breadcrumb, search, and status filter. */
 
 import { formatDateTime } from "../../core/format";
+import { Badge } from "../../shared/ui/Badge";
+import { Button } from "../../shared/ui/Button";
+import { IconSearch, IconX } from "../../shared/ui/icons";
+import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChat, AdminUser } from "../../types/admin";
 
 export type ArchiveChatFilter = "all" | "active" | "archived";
@@ -9,9 +13,11 @@ type Props = {
   user: AdminUser;
   chats: AdminChat[];
   visibleChats: AdminChat[];
+  chatQuery: string;
   filter: ArchiveChatFilter;
   loading: boolean;
   restoringId: string | null;
+  onChatQueryChange: (value: string) => void;
   onFilterChange: (filter: ArchiveChatFilter) => void;
   onBack: () => void;
   onSelectChat: (chatId: string) => void;
@@ -22,9 +28,11 @@ export function ArchiveChatsTable({
   user,
   chats,
   visibleChats,
+  chatQuery,
   filter,
   loading,
   restoringId,
+  onChatQueryChange,
   onFilterChange,
   onBack,
   onSelectChat,
@@ -44,32 +52,73 @@ export function ArchiveChatsTable({
           <span className="admin-crumb-cur">{user.name}</span>
         </nav>
 
-        <div className="admin-seg" role="group" aria-label="Фильтр чатов">
-          {(
-            [
-              ["all", `Все (${chats.length})`],
-              ["active", `Активные (${activeCount})`],
-              ["archived", `Архив (${archivedCount})`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              className={`admin-seg-btn${filter === id ? " is-active" : ""}`}
-              onClick={() => onFilterChange(id)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="admin-subbar-tools">
+          <div className="admin-search-wrap is-compact-wrap">
+            <IconSearch size={13} className="admin-search-ico" />
+            <input
+              className="admin-search is-with-ico is-compact"
+              value={chatQuery}
+              onChange={(event) => onChatQueryChange(event.target.value)}
+              placeholder="Фильтр по названию…"
+              aria-label="Поиск чатов пользователя"
+            />
+            {chatQuery ? (
+              <button
+                type="button"
+                className="admin-search-clear"
+                onClick={() => onChatQueryChange("")}
+                aria-label="Сбросить фильтр"
+              >
+                <IconX size={12} />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="admin-seg" role="group" aria-label="Фильтр чатов">
+            {(
+              [
+                ["all", `Все (${chats.length})`],
+                ["active", `Активные (${activeCount})`],
+                ["archived", `Архив (${archivedCount})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                className={`admin-seg-btn${filter === id ? " is-active" : ""}`}
+                onClick={() => onFilterChange(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       <div className="admin-table-scroll">
         {loading ? (
-          <p className="admin-empty">Загружаю чаты…</p>
+          <div className="admin-skeleton-pad">
+            <SkeletonRows count={5} />
+          </div>
         ) : visibleChats.length === 0 ? (
-          <p className="admin-empty">Чатов в этой категории нет</p>
+          <div className="admin-empty-state">
+            <p className="admin-empty-title">
+              {chatQuery.trim() ? "По запросу чатов нет" : "Чатов в этой категории нет"}
+            </p>
+            {chatQuery.trim() || filter !== "all" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  onChatQueryChange("");
+                  onFilterChange("all");
+                }}
+              >
+                Сбросить фильтр
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <table className="admin-data-table">
             <thead>
@@ -84,14 +133,19 @@ export function ArchiveChatsTable({
                 <tr
                   key={chat.id}
                   className={`admin-data-row${chat.deleted_at ? " is-archived" : ""}`}
+                  tabIndex={0}
                   onClick={() => onSelectChat(chat.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onSelectChat(chat.id);
+                    }
+                  }}
                 >
                   <td>
                     <div className="admin-chat-cell">
                       <span className="admin-chat-cell-title">{chat.title}</span>
-                      {chat.deleted_at ? (
-                        <span className="admin-deleted-badge">Архив</span>
-                      ) : null}
+                      {chat.deleted_at ? <Badge tone="danger">Архив</Badge> : null}
                     </div>
                   </td>
                   <td className="admin-td-muted admin-td-num">
