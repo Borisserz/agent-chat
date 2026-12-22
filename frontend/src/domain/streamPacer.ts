@@ -21,11 +21,15 @@ export function createStreamPacer({
 }: Options) {
   let reply = initialText;
   let shown = initialText.length;
-  let timer: number | null = null;
+  let intervalTimer: number | null = null;
+  let drainTimer: number | null = null;
+  let drainResolve: (() => void) | null = null;
   let done = false;
+  let stopped = false;
   let sawChunk = false;
 
   const paint = (force = false) => {
+    if (stopped) return;
     if (!force && shown >= reply.length) return;
     const backlog = reply.length - shown;
     const step = force
@@ -39,25 +43,35 @@ export function createStreamPacer({
     });
   };
 
-  const clearTimer = () => {
-    if (timer !== null) {
-      window.clearInterval(timer);
-      timer = null;
+  const clearTimers = () => {
+    if (intervalTimer !== null) {
+      window.clearInterval(intervalTimer);
+      intervalTimer = null;
+    }
+    if (drainTimer !== null) {
+      window.clearTimeout(drainTimer);
+      drainTimer = null;
+    }
+    if (drainResolve !== null) {
+      const resolve = drainResolve;
+      drainResolve = null;
+      resolve();
     }
   };
 
   const startTimer = () => {
-    if (timer !== null) return;
-    timer = window.setInterval(() => {
+    if (stopped || intervalTimer !== null) return;
+    intervalTimer = window.setInterval(() => {
       paint(false);
       if (done && shown >= reply.length) {
-        clearTimer();
+        clearTimers();
       }
     }, tickMs);
   };
 
   return {
     push(chunk: string) {
+      if (stopped) return;
       if (!sawChunk) {
         reply = "";
         shown = 0;
@@ -70,27 +84,51 @@ export function createStreamPacer({
     getReply() {
       return reply;
     },
+    isStopped() {
+      return stopped;
+    },
     drain(maxMs = 700) {
+      if (stopped) return Promise.resolve();
       done = true;
-      clearTimer();
+      if (intervalTimer !== null) {
+        window.clearInterval(intervalTimer);
+        intervalTimer = null;
+      }
       return new Promise<void>((resolve) => {
+        drainResolve = resolve;
         const started = Date.now();
         const step = () => {
+          drainTimer = null;
+          if (stopped) {
+            if (drainResolve) {
+              const r = drainResolve;
+              drainResolve = null;
+              r();
+            }
+            return;
+          }
           paint(false);
           if (shown >= reply.length || Date.now() - started > maxMs) {
             paint(true);
-            resolve();
+            if (drainResolve) {
+              const r = drainResolve;
+              drainResolve = null;
+              r();
+            }
             return;
           }
-          window.setTimeout(step, tickMs);
+          drainTimer = window.setTimeout(step, tickMs);
         };
         step();
       });
     },
     stop(flush: boolean) {
       done = true;
-      if (flush) paint(true);
-      clearTimer();
+      if (flush && !stopped && shown < reply.length) {
+        paint(true);
+      }
+      stopped = true;
+      clearTimers();
     },
   };
 }

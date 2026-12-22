@@ -154,7 +154,7 @@ export function ConfirmDialog({
   return (
     <div
       ref={dialogRef}
-      className="liber-confirm-modal"
+      className="confirm-modal"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -162,30 +162,30 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="liber-confirm-sheet" role="document">
-        <header className="liber-confirm-head">
-          <p className="liber-confirm-eyebrow">{options.eyebrow}</p>
-          <h3 id={titleId} className="liber-confirm-title">
+      <div className="confirm-sheet" role="document">
+        <header className="confirm-head">
+          <p className="confirm-eyebrow">{options.eyebrow}</p>
+          <h3 id={titleId} className="confirm-title">
             {options.title}
           </h3>
         </header>
 
-        <div className="liber-confirm-body">
-          <p className="liber-confirm-message">{options.message}</p>
+        <div className="confirm-body">
+          <p className="confirm-message">{options.message}</p>
         </div>
 
-        <footer className="liber-confirm-actions">
+        <footer className="confirm-actions">
           <button
             ref={cancelBtnRef}
             type="button"
-            className="liber-confirm-btn is-cancel"
+            className="confirm-btn is-cancel"
             onClick={onCancel}
           >
             {options.cancelLabel}
           </button>
           <button
             type="button"
-            className={`liber-confirm-btn ${options.danger ? "is-danger" : "is-primary"}`}
+            className={`confirm-btn ${options.danger ? "is-danger" : "is-primary"}`}
             onClick={onConfirm}
           >
             {options.confirmLabel}

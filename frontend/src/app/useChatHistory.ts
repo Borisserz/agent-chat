@@ -51,6 +51,7 @@ export function useChatHistory({
   const [folders, setFolders] = useState<HistoryFolder[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const restoredRef = useRef(false);
+  const openSeqRef = useRef(0);
   const openHistoryItemRef = useRef<
     ((item: HistoryItem, liveMsgs?: ChatMsg[] | null) => Promise<void>) | null
   >(null);
@@ -72,6 +73,8 @@ export function useChatHistory({
       item: HistoryItem,
       liveMsgs?: ChatMsg[] | null,
     ) => {
+      const seq = openSeqRef.current + 1;
+      openSeqRef.current = seq;
       try {
         if (liveMsgs && liveMsgs.length > 0) {
           setActiveChatId(item.id);
@@ -81,6 +84,7 @@ export function useChatHistory({
           return;
         }
         const detail = await chatApi.get(item.id);
+        if (openSeqRef.current !== seq) return;
         setActiveChatId(detail.id);
         setChatTitle(detail.title);
         const next = detail.messages.map((message) => ({
@@ -116,6 +120,7 @@ export function useChatHistory({
         }
         rememberOpenChat(detail.id, userId);
       } catch {
+        if (openSeqRef.current !== seq) return;
         setActiveChatId(null);
         setChatTitle(null);
         setMsgs([]);
@@ -153,6 +158,7 @@ export function useChatHistory({
   }, [userId]);
 
   const startNewChat = useCallback(() => {
+    openSeqRef.current += 1;
     clearOpenChat(userId);
     setActiveChatId(null);
     setChatTitle(null);

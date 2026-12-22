@@ -370,18 +370,6 @@
   color: var(--ink);
 }
 
-.msg-md .src-code {
-  margin: 0.65rem 0;
-  padding: 0.75rem 0.9rem;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  background: color-mix(in srgb, var(--surface-2) 45%, var(--sheet));
-  font-family: var(--mono);
-  font-size: 0.84rem;
-  line-height: 1.5;
-  overflow-x: auto;
-}
-
 .msg-table-wrap {
   width: 100%;
   max-width: 100%;
@@ -476,6 +464,10 @@
   .msg-md.is-streaming .msg-md-block:last-child .src-p:last-child::after,
   .msg-md.is-streaming .msg-md-block:last-child .src-li:last-child::after,
   .msg-md.is-streaming .msg-md-block:last-child .src-h:last-child::after {
+    animation: none;
+  }
+  .app-toast,
+  .app-toast.is-warn {
     animation: none;
   }
 }

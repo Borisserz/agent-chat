@@ -64,7 +64,6 @@
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
-  --space-6: 2rem;
   --space-7: 2.5rem;
 
   /* Elevation shadows */
@@ -77,7 +76,6 @@
   --shadow-lift:
     0 4px 12px rgba(14, 19, 32, 0.07),
     0 22px 48px rgba(14, 19, 32, 0.12);
-  --shadow-float: var(--shadow-lift);
   --shadow-sheet:
     0 1px 2px rgba(14, 19, 32, 0.04),
     0 6px 22px rgba(14, 19, 32, 0.06);
@@ -89,7 +87,6 @@
   --radius: 14px;
   --radius-sm: 10px;
   --radius-lg: 18px;
-  --radius-xl: 22px;
 
   --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --serif: var(--font);
@@ -97,7 +94,6 @@
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 0.15s;
-  --dur-mid: 0.26s;
   --dur-slow: 0.4s;
   --dur: var(--dur-slow);
 
@@ -108,8 +104,6 @@
   --sidebar-w: 256px;
   --sidebar-w-collapsed: 64px;
   --chat-column: 48rem;
-  --composer-max: var(--chat-column);
-  --deck-stage-max: 48rem;
 }
 
 :root[data-theme="dark"] {
@@ -195,7 +189,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-fast: 0.01ms;
-    --dur-mid: 0.01ms;
     --dur-slow: 0.01ms;
     --dur: 0.01ms;
   }

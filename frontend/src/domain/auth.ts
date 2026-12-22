@@ -1,0 +1,17 @@
+/** Auth domain types (mirrors backend/app/schemas/auth.py). */
+
+export type AuthMode = "signin" | "signup";
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type AuthResponse = {
+  expires_at: number;
+  user: AuthUser;
+};

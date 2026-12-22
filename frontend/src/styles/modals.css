@@ -145,12 +145,12 @@
   overflow-wrap: anywhere;
 }
 
-.settings-account-role {
+.settings-account-row dd.settings-account-role {
   font-family: var(--mono);
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--ink) !important;
+  color: var(--ink);
   background: var(--surface-2);
   padding: 0.12rem 0.5rem;
   border-radius: 999px;
@@ -418,6 +418,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .settings-modal,
+  .settings-modal-sheet,
+  .help-modal,
+  .help-modal-sheet,
+  .confirm-modal,
+  .confirm-sheet,
   .release-sheet,
   .release-stop,
   .release-stop::before,
@@ -585,7 +591,7 @@
 }
 
 /* ——— In-App Confirm Dialog ——— */
-.liber-confirm-modal {
+.confirm-modal {
   position: fixed;
   inset: 0;
   z-index: 1350;
@@ -598,7 +604,7 @@
   animation: lb-fade 0.18s ease-out;
 }
 
-.liber-confirm-sheet {
+.confirm-sheet {
   width: min(440px, calc(100vw - 2rem));
   display: flex;
   flex-direction: column;
@@ -621,52 +627,52 @@
   }
 }
 
-.liber-confirm-head {
+.confirm-head {
   padding: 1.15rem 1.35rem 0.6rem;
 }
 
-.liber-confirm-eyebrow {
+.confirm-eyebrow {
   margin: 0;
   font-family: var(--mono, monospace);
   font-size: 0.65rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted, #6b7280);
+  color: var(--muted);
   font-weight: 600;
 }
 
-.liber-confirm-title {
+.confirm-title {
   margin: 0.25rem 0 0;
-  font-family: var(--serif, "Georgia", serif);
-  font-size: 1.22rem;
+  font-family: var(--font);
+  font-size: 1.18rem;
   font-weight: 600;
   letter-spacing: -0.015em;
-  color: var(--ink, #1f2937);
+  color: var(--ink);
   line-height: 1.28;
 }
 
-.liber-confirm-body {
+.confirm-body {
   padding: 0.25rem 1.35rem 1.15rem;
 }
 
-.liber-confirm-message {
+.confirm-message {
   margin: 0;
   font-size: 0.88rem;
   line-height: 1.48;
-  color: color-mix(in srgb, var(--ink, #1f2937) 82%, transparent);
+  color: var(--ink-2);
 }
 
-.liber-confirm-actions {
+.confirm-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 0.65rem;
   padding: 0.85rem 1.35rem;
-  border-top: 1px solid color-mix(in srgb, var(--rule, #e5e7eb) 85%, transparent);
-  background: color-mix(in srgb, var(--paper, #f4f4f5) 35%, var(--sheet, #fafafa));
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--paper) 45%, var(--sheet));
 }
 
-.liber-confirm-btn {
+.confirm-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -674,56 +680,50 @@
   border-radius: 9px;
   font-size: 0.84rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
   cursor: pointer;
   transition:
-    background 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
     transform 0.12s ease;
 }
 
-.liber-confirm-btn:active {
+.confirm-btn:active {
   transform: scale(0.98);
 }
 
-.liber-confirm-btn:focus-visible {
-  outline: 2px solid var(--primary, #111111);
-  outline-offset: 2px;
+.confirm-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
-.liber-confirm-btn.is-cancel {
-  background: color-mix(in srgb, var(--sheet, #fff) 85%, var(--paper, #f4f4f5));
-  border: 1px solid color-mix(in srgb, var(--rule, #d1d5db) 75%, var(--border, #e5e7eb));
-  color: var(--ink, #374151);
+.confirm-btn.is-cancel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-2);
 }
 
-.liber-confirm-btn.is-cancel:hover {
-  background: var(--sheet, #fff);
-  border-color: color-mix(in srgb, var(--primary, #111111) 35%, var(--rule, #d1d5db));
-  color: var(--ink, #111827);
+.confirm-btn.is-cancel:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--ink);
 }
 
-.liber-confirm-btn.is-danger {
-  background: linear-gradient(135deg, #c92a2a, #a61e1e);
-  border: 1px solid #8e1717;
+.confirm-btn.is-danger {
+  background: var(--danger);
+  border: 1px solid transparent;
   color: #fff;
-  box-shadow: 0 4px 14px rgba(201, 42, 42, 0.28);
 }
 
-.liber-confirm-btn.is-danger:hover {
-  background: linear-gradient(135deg, #d93838, #b82424);
-  box-shadow: 0 6px 18px rgba(201, 42, 42, 0.38);
+.confirm-btn.is-danger:hover {
+  filter: brightness(0.92);
 }
 
-.liber-confirm-btn.is-primary {
-  background: color-mix(in srgb, var(--ink, #111111) 88%, var(--primary, #111111));
-  border: 1px solid var(--primary, #111111);
-  color: var(--sheet, #fff);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--primary, #111111) 22%, transparent);
+.confirm-btn.is-primary {
+  background: var(--primary);
+  border: 1px solid transparent;
+  color: var(--on-primary);
 }
 
-.liber-confirm-btn.is-primary:hover {
-  background: var(--primary, #111111);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--primary, #111111) 32%, transparent);
+.confirm-btn.is-primary:hover {
+  background: var(--primary-hover);
 }

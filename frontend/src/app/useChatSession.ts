@@ -128,6 +128,7 @@ export function useChatSession({
           }
         });
         await pacer.drain();
+        if (pacer.isStopped()) return;
         patchBot({
           text: pacer.getReply().trim() || last?.text.trim() || "Пустой ответ от сервера.",
           pending: false,
@@ -135,7 +136,7 @@ export function useChatSession({
         });
         persistChatTurn(chatId, liveMsgsRef.current[chatId] ?? latestMsgsRef.current);
       } catch (err) {
-        pacer.stop(true);
+        pacer.stop(false);
         const aborted = err instanceof DOMException && err.name === "AbortError";
         if (aborted) {
           try {
@@ -157,7 +158,7 @@ export function useChatSession({
           });
         }
       } finally {
-        pacer.stop(true);
+        pacer.stop(false);
         if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
         delete liveMsgsRef.current[chatId];
         markBusy(chatId, false);
@@ -199,6 +200,7 @@ export function useChatSession({
           }
         }
         if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
+        delete liveMsgsRef.current[chatId];
         markBusy(chatId, false);
       }
     },
@@ -281,27 +283,33 @@ export function useChatSession({
         await followStream(chatId, response, controller);
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === "AbortError";
+        const previousSnapshot = liveMsgsRef.current[chatId] ?? initialNext;
+        if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
+        delete liveMsgsRef.current[chatId];
+        markBusy(chatId, false);
         if (!aborted && createdNow) {
           void chatApi.remove(chatId).catch(() => {});
+          if (activeChatIdRef.current === chatId) {
+            activeChatIdRef.current = null;
+          }
           setActiveChatId(null);
         }
-        if (abortRefs.current[chatId] === controller) delete abortRefs.current[chatId];
-        markBusy(chatId, false);
         if (!aborted) {
           const detail = streamErrorMessage(err);
           showToast(detail, 3200, "warn");
-          applyChatMsgs(
-            chatId,
-            (liveMsgsRef.current[chatId] ?? initialNext).map((m) =>
-              m.role === "bot" && m.pending
-                ? { ...m, pending: false, streaming: false, error: detail }
-                : m,
-            ),
-          );
+          if (activeChatIdRef.current === chatId || createdNow) {
+            setMsgs(
+              previousSnapshot.map((m) =>
+                m.role === "bot" && m.pending
+                  ? { ...m, pending: false, streaming: false, error: detail }
+                  : m,
+              ),
+            );
+          }
         }
       }
     },
-    [applyChatMsgs, followStream, markBusy, persistChatTurn, setActiveChatId, setChat, showToast],
+    [applyChatMsgs, followStream, markBusy, persistChatTurn, setActiveChatId, setChat, setMsgs, showToast],
   );
 
   return {

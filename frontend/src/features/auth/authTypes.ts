@@ -1,15 +1,2 @@
-export type AuthUser = {
-  id: string;
-  email: string;
-  name: string;
-  role: string;
-  is_active: boolean;
-  created_at: string;
-};
-
-export type AuthResponse = {
-  expires_at: number;
-  user: AuthUser;
-};
-
-export type AuthMode = "signin" | "signup";
+/** Backward-compatible re-export from domain/auth.ts. */
+export type { AuthMode, AuthResponse, AuthUser } from "../../domain/auth";

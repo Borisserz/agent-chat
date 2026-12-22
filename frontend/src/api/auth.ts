@@ -1,6 +1,6 @@
 /** Auth API client (mirrors backend/app/api/routers/auth.py). */
 
-import type { AuthResponse, AuthUser } from "../features/auth/authTypes";
+import type { AuthResponse, AuthUser } from "../domain/auth";
 import { apiJson } from "./client";
 
 export const authApi = {

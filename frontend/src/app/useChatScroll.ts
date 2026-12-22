@@ -35,7 +35,6 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const rafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const programmaticScrollRef = useRef(false);
-  const ignoreScrollUntilRef = useRef(0);
   const prevMsgCountRef = useRef(msgs.length);
   const touchStartYRef = useRef<number | null>(null);
 
@@ -57,7 +56,6 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
   const setScrollTopProgrammatically = useCallback(
     (el: HTMLDivElement, targetTop: number) => {
       programmaticScrollRef.current = true;
-      ignoreScrollUntilRef.current = performance.now() + 48;
       el.scrollTop = targetTop;
       lastScrollTopRef.current = el.scrollTop;
       programmaticScrollRef.current = false;
@@ -157,7 +155,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
       touchStartYRef.current = y;
     };
     const onScroll = () => {
-      if (programmaticScrollRef.current || performance.now() < ignoreScrollUntilRef.current) {
+      if (programmaticScrollRef.current) {
         lastScrollTopRef.current = el.scrollTop;
         return;
       }

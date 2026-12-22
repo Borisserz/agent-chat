@@ -288,8 +288,8 @@ button:disabled {
 .desk.is-empty-home .empty {
   margin: 0 auto;
   padding: var(--space-2) var(--space-4) var(--space-1);
-  width: min(100%, var(--deck-stage-max));
-  max-width: min(100%, var(--deck-stage-max));
+  width: min(100%, var(--chat-column));
+  max-width: min(100%, var(--chat-column));
 }
 
 .empty {
@@ -366,8 +366,8 @@ button:disabled {
 
 .desk.chat-desk.is-empty-home .composer-wrap {
   flex: 0 0 auto;
-  width: min(100%, var(--deck-stage-max));
-  max-width: min(100%, var(--deck-stage-max));
+  width: min(100%, var(--chat-column));
+  max-width: min(100%, var(--chat-column));
   margin-inline: auto;
   align-self: center;
   border-top: none;

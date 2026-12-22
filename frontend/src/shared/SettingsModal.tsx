@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { HealthSnapshot } from "../domain/system";
-import type { AuthUser } from "../features/auth/authTypes";
+import type { AuthUser } from "../domain/auth";
 import {
   readThemePreference,
   saveThemePreference,
