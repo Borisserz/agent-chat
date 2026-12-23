@@ -1,8 +1,10 @@
 /** Level 2 archive view: full-width user chats table with breadcrumb, search, and status filter. */
 
 import { formatDateTime } from "../../core/format";
+import { formatFilesCountRu } from "../../shared/documents";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
+import { IconPaperclip } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChat, AdminUser } from "../../types/admin";
 import { AdminEmptyState, AdminSearchInput, clickableRowProps } from "./AdminPrimitives";
@@ -132,6 +134,15 @@ export function ArchiveChatsTable({
                   <td>
                     <div className="admin-chat-cell">
                       <span className="admin-chat-cell-title">{chat.title}</span>
+                      {(chat.document_count ?? 0) > 0 ? (
+                        <span
+                          className="admin-chat-files-pill"
+                          title={formatFilesCountRu(chat.document_count!)}
+                        >
+                          <IconPaperclip size={11} />
+                          <span>{chat.document_count}</span>
+                        </span>
+                      ) : null}
                       {chat.deleted_at ? <Badge tone="danger">Архив</Badge> : null}
                     </div>
                   </td>

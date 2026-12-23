@@ -1,12 +1,20 @@
-/** Level 3 archive view: full-width chat transcript with breadcrumbs, metadata, copy-all, restore. */
+/** Level 3 archive view: full-width chat transcript with breadcrumbs, artifacts, metadata, copy-all, restore. */
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AttachmentChip,
+  DocumentPreviewDialog,
+  formatFilesCountRu,
+} from "../../shared/documents";
 import { MarkdownRenderer } from "../../shared/markdown";
+import { useToast } from "../../shared/providers/ToastProvider";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { CopyButton } from "../../shared/ui/CopyButton";
+import { IconPaperclip } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminChatDetail, AdminUser } from "../../types/admin";
+import type { DocumentPublic } from "../../types/chat";
 import { AdminEmptyState } from "./AdminPrimitives";
 
 type Props = {
@@ -21,6 +29,12 @@ type Props = {
   onRetry: () => void;
 };
 
+function mapDocStatus(status: DocumentPublic["status"]): "uploading" | "ready" | "error" {
+  if (status === "ready") return "ready";
+  if (status === "failed") return "error";
+  return "uploading";
+}
+
 export function ArchiveTranscript({
   user,
   detail,
@@ -32,10 +46,25 @@ export function ArchiveTranscript({
   onRestore,
   onRetry,
 }: Props) {
+  const showToast = useToast();
+  const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
+  const chatDocuments = detail?.documents ?? [];
+
+  useEffect(() => {
+    setPreviewDoc(null);
+  }, [detail?.id]);
+
   const fullTranscript = useMemo(() => {
     if (!detail) return "";
     return detail.messages
-      .map((m) => `${m.role === "user" ? user.name : "Ассистент"}:\n${m.text}`)
+      .map((m) => {
+        const filesLine =
+          m.role === "user" && m.attachments?.length
+            ? `[Файлы: ${m.attachments.map((d) => d.original_filename).join(", ")}]`
+            : "";
+        const body = [filesLine, m.text].filter(Boolean).join("\n");
+        return `${m.role === "user" ? user.name : "Ассистент"}:\n${body}`;
+      })
       .join("\n\n---\n\n");
   }, [detail, user.name]);
 
@@ -58,6 +87,9 @@ export function ArchiveTranscript({
           </nav>
           {detail ? (
             <span className="admin-count-pill">{detail.messages.length} сообщ.</span>
+          ) : null}
+          {detail && chatDocuments.length > 0 ? (
+            <span className="admin-count-pill">{formatFilesCountRu(chatDocuments.length)}</span>
           ) : null}
           {detail?.generating ? (
             <Badge tone="accent" dot>
@@ -99,10 +131,37 @@ export function ArchiveTranscript({
             isError
             onRetry={onRetry}
           />
-        ) : detail.messages.length === 0 ? (
+        ) : detail.messages.length === 0 && chatDocuments.length === 0 ? (
           <AdminEmptyState message="Сообщений в этом чате нет" />
         ) : (
           <div className="admin-transcript-col">
+            {chatDocuments.length > 0 ? (
+              <section className="admin-transcript-files" aria-label="Файлы чата">
+                <div className="admin-transcript-files-head">
+                  <span className="admin-transcript-files-label">
+                    <IconPaperclip size={13} />
+                    <span>Файлы чата</span>
+                  </span>
+                  <span className="admin-count-pill">
+                    {formatFilesCountRu(chatDocuments.length)}
+                  </span>
+                </div>
+                <div className="admin-transcript-files-list">
+                  {chatDocuments.map((doc) => (
+                    <AttachmentChip
+                      key={doc.id}
+                      filename={doc.original_filename}
+                      extOrName={doc.ext || doc.original_filename}
+                      status={mapDocStatus(doc.status)}
+                      doc={doc}
+                      variant="message"
+                      onPreview={setPreviewDoc}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
             {detail.messages.map((message) => (
               <article
                 key={message.id}
@@ -112,14 +171,35 @@ export function ArchiveTranscript({
                   <span className="admin-transcript-role">
                     {message.role === "user" ? user.name : "Ассистент"}
                   </span>
-                  <CopyButton
-                    text={message.text}
-                    compact
-                    title="Копировать сообщение"
-                  />
+                  {message.text.trim() ? (
+                    <CopyButton
+                      text={message.text}
+                      compact
+                      title="Копировать сообщение"
+                    />
+                  ) : null}
                 </header>
                 {message.role === "user" ? (
-                  <p className="admin-transcript-user-text">{message.text}</p>
+                  <>
+                    {message.attachments && message.attachments.length > 0 ? (
+                      <div className="admin-transcript-attachments">
+                        {message.attachments.map((doc) => (
+                          <AttachmentChip
+                            key={doc.id}
+                            filename={doc.original_filename}
+                            extOrName={doc.ext || doc.original_filename}
+                            status={mapDocStatus(doc.status)}
+                            doc={doc}
+                            variant="message"
+                            onPreview={setPreviewDoc}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {message.text.trim() ? (
+                      <p className="admin-transcript-user-text">{message.text}</p>
+                    ) : null}
+                  </>
                 ) : (
                   <MarkdownRenderer text={message.text} />
                 )}
@@ -128,6 +208,12 @@ export function ArchiveTranscript({
           </div>
         )}
       </div>
+
+      <DocumentPreviewDialog
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+        showToast={showToast}
+      />
     </div>
   );
 }

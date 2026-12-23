@@ -44,16 +44,25 @@ export function useModalDialog({
   const onCloseRef = useRef(onClose);
   const onOpenRef = useRef(onOpen);
   const onKeyDownRef = useRef(onKeyDown);
+  const modalIdRef = useRef<symbol | null>(null);
 
   onCloseRef.current = onClose;
   onOpenRef.current = onOpen;
   onKeyDownRef.current = onKeyDown;
 
-  useFocusTrap(dialogRef, { active: open, initialFocusRef });
+  const isTopModal = useCallback(
+    () =>
+      modalIdRef.current !== null &&
+      openModalStack[openModalStack.length - 1] === modalIdRef.current,
+    [],
+  );
+
+  useFocusTrap(dialogRef, { active: open, initialFocusRef, shouldTrap: isTopModal });
 
   useEffect(() => {
     if (!open) return;
     const modalId = Symbol("modal");
+    modalIdRef.current = modalId;
     openModalStack.push(modalId);
     lockBodyScroll();
     onOpenRef.current?.();
@@ -73,6 +82,7 @@ export function useModalDialog({
       window.removeEventListener("keydown", handleKey);
       const index = openModalStack.indexOf(modalId);
       if (index !== -1) openModalStack.splice(index, 1);
+      if (modalIdRef.current === modalId) modalIdRef.current = null;
       unlockBodyScroll();
     };
   }, [open]);

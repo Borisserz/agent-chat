@@ -1,6 +1,7 @@
 /** Transient toast notification bar with 4 semantic tones, exit animation, dismiss, and pause-on-hover. */
 
 import { useRef } from "react";
+import { createPortal } from "react-dom";
 import { usePresence } from "../hooks/usePresence";
 import { IconAlertCircle, IconCheck, IconX } from "./icons";
 
@@ -36,7 +37,7 @@ export function ToastBar({
 
   const isAlert = shown.tone === "warn" || shown.tone === "danger";
 
-  return (
+  const toastNode = (
     <div
       key={shown.id}
       className={`app-toast is-${shown.tone}`}
@@ -64,4 +65,6 @@ export function ToastBar({
       ) : null}
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(toastNode, document.body) : toastNode;
 }

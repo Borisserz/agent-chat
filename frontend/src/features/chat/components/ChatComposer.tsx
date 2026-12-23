@@ -6,7 +6,7 @@ import type { DocumentPublic } from "../../../types/chat";
 import type { PendingAttachment } from "../hooks/useChatDocuments";
 import type { ContextEstimate } from "../lib/contextEstimate";
 import { normalizeClipboardImageFile } from "../lib/documents";
-import { AttachmentChip } from "./AttachmentChip";
+import { AttachmentChip } from "../../../shared/documents";
 import { ContextRing } from "./ContextRing";
 import { useFlipVertical } from "./useFlipVertical";
 

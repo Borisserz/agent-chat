@@ -27,6 +27,14 @@ import {
   sumDocumentTokens,
   validateUploadFile,
 } from "../src/features/chat/lib/documents.ts";
+import {
+  formatDocFormatLabel,
+  formatFilesCountRu,
+  IMAGE_EXTENSIONS,
+  isImageDocument as sharedIsImageDocument,
+  parseMarkdownFrontmatter as sharedParseMarkdownFrontmatter,
+  resolveDocumentPreviewMode as sharedResolveDocumentPreviewMode,
+} from "../src/shared/documents/helpers.ts";
 import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
 import type { DocumentPublic } from "../src/types/chat.ts";
 
@@ -363,5 +371,73 @@ describe("document preview modes and frontmatter", () => {
 
     const notKv = "---\njust plain text\n---\nBody";
     assert.deepEqual(parseMarkdownFrontmatter(notKv), { entries: [], body: notKv });
+  });
+
+  it("re-exports pure helpers consistently from shared/documents/helpers and formats Russian file counts", () => {
+    assert.deepEqual(IMAGE_EXTENSIONS, [".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+    assert.equal(isImageDocument, sharedIsImageDocument);
+    assert.equal(resolveDocumentPreviewMode, sharedResolveDocumentPreviewMode);
+    assert.equal(parseMarkdownFrontmatter, sharedParseMarkdownFrontmatter);
+    assert.equal(formatDocFormatLabel("report.PDF"), "PDF");
+
+    assert.equal(formatFilesCountRu(0), "0 файлов");
+    assert.equal(formatFilesCountRu(1), "1 файл");
+    assert.equal(formatFilesCountRu(2), "2 файла");
+    assert.equal(formatFilesCountRu(4), "4 файла");
+    assert.equal(formatFilesCountRu(5), "5 файлов");
+    assert.equal(formatFilesCountRu(11), "11 файлов");
+    assert.equal(formatFilesCountRu(14), "14 файлов");
+    assert.equal(formatFilesCountRu(21), "21 файл");
+    assert.equal(formatFilesCountRu(23), "23 файла");
+    assert.equal(formatFilesCountRu(25), "25 файлов");
+  });
+});
+
+describe("shared DocumentPreviewDialog & nested modal guardrails", () => {
+  it("supports optional read-only onDelete and guards nested Escape/Tab via LIFO modal stack", () => {
+    const dialogSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/shared/documents/DocumentPreviewDialog.tsx"),
+      "utf8",
+    );
+    assert.match(dialogSource, /onDelete\?:\s*\(doc:\s*DocumentPublic\)\s*=>\s*Promise<boolean>/);
+    assert.match(dialogSource, /\{onDelete\s*\?\s*\(/);
+
+    const modalSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/shared/hooks/useModalDialog.ts"),
+      "utf8",
+    );
+    assert.match(modalSource, /openModalStack\[openModalStack\.length - 1\]\s*!==\s*modalId/);
+    assert.match(modalSource, /shouldTrap:\s*isTopModal/);
+
+    const transcriptSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/features/admin/ArchiveTranscript.tsx"),
+      "utf8",
+    );
+    assert.equal(/\bonDelete=/.test(transcriptSource), false, "Admin preview must stay read-only");
+  });
+
+  it("portals ModalDialog and ToastBar to document.body and orders --z-preview above --z-admin", () => {
+    const modalDialogSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/shared/ui/ModalDialog.tsx"),
+      "utf8",
+    );
+    assert.match(modalDialogSource, /createPortal\(dialog,\s*document\.body\)/);
+
+    const toastBarSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/shared/ui/ToastBar.tsx"),
+      "utf8",
+    );
+    assert.match(toastBarSource, /createPortal\(toastNode,\s*document\.body\)/);
+
+    const tokensCss = readFileSync(resolve(FRONTEND_ROOT, "src/styles/tokens.css"), "utf8");
+    const zDialog = Number(tokensCss.match(/--z-dialog:\s*(\d+)/)?.[1]);
+    const zAdmin = Number(tokensCss.match(/--z-admin:\s*(\d+)/)?.[1]);
+    const zPreview = Number(tokensCss.match(/--z-preview:\s*(\d+)/)?.[1]);
+    const zConfirm = Number(tokensCss.match(/--z-confirm:\s*(\d+)/)?.[1]);
+    const zToast = Number(tokensCss.match(/--z-toast:\s*(\d+)/)?.[1]);
+    assert.ok(zDialog < zAdmin && zAdmin < zPreview && zPreview < zConfirm && zConfirm < zToast);
+
+    const docsCss = readFileSync(resolve(FRONTEND_ROOT, "src/styles/documents.css"), "utf8");
+    assert.match(docsCss, /\.doc-preview-dialog\s*\{\s*z-index:\s*var\(--z-preview\);/);
   });
 });

@@ -1,6 +1,6 @@
 /** Admin domain types and API contracts (mirrors backend/app/schemas/admin.py). */
 
-import type { ChatMessagePublic, ChatPublic } from "./chat";
+import type { ChatMessagePublic, ChatPublic, DocumentPublic } from "./chat";
 
 export type AdminUser = {
   id: string;
@@ -18,6 +18,7 @@ export type AdminUser = {
 export type AdminChat = ChatPublic & {
   user_id: string;
   deleted_at: string | null;
+  document_count?: number;
 };
 
 export type AdminChatDetail = AdminChat & {
@@ -27,6 +28,7 @@ export type AdminChatDetail = AdminChat & {
   last_completion_tokens?: number | null;
   last_total_tokens?: number | null;
   context_tokens?: number | null;
+  documents?: DocumentPublic[];
 };
 
 export type AdminSettings = {

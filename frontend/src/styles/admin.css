@@ -387,6 +387,22 @@
   white-space: nowrap;
 }
 
+.admin-chat-files-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-shrink: 0;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
 .admin-row-actions,
 .admin-chat-actions {
   display: inline-flex;
@@ -436,6 +452,49 @@
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+}
+
+.admin-transcript-files {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.8rem 1rem 0.9rem;
+  border-radius: 14px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+
+.admin-transcript-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-transcript-files-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.admin-transcript-files-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.admin-transcript-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.admin-transcript-attachments:last-child {
+  margin-bottom: 0;
 }
 
 .admin-transcript-msg.is-user {

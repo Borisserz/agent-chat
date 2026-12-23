@@ -1,32 +1,32 @@
-/** Safe click-to-inspect modal for parsed documents with embedded /api/documents/ images. */
+/** Safe click-to-inspect modal for parsed documents and images (supports read-only mode). */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { documentApi } from "../../../api";
-import { getErrorMessage, isAbortError } from "../../../core/errors";
-import { MarkdownRenderer } from "../../../shared/markdown";
-import type { ShowToast } from "../../../shared/providers/ToastProvider";
-import { CopyButton } from "../../../shared/ui/CopyButton";
-import { DialogShell } from "../../../shared/ui/DialogShell";
+import { documentApi } from "../../api";
+import { getErrorMessage, isAbortError } from "../../core/errors";
+import type { DocumentDetail, DocumentPublic } from "../../types/chat";
+import { MarkdownRenderer } from "../markdown";
+import type { ShowToast } from "../providers/ToastProvider";
+import { CopyButton } from "../ui/CopyButton";
+import { DialogShell } from "../ui/DialogShell";
 import {
   IconAlertTriangle,
   IconDownload,
   IconRotateCcw,
   IconTrash,
-} from "../../../shared/ui/icons";
-import { Skeleton } from "../../../shared/ui/Skeleton";
-import type { DocumentDetail, DocumentPublic } from "../../../types/chat";
+} from "../ui/icons";
+import { Skeleton } from "../ui/Skeleton";
 import {
   formatDocFormatLabel,
   isImageDocument,
   parseMarkdownFrontmatter,
   resolveDocumentPreviewMode,
-} from "../lib/documents";
+} from "./helpers";
 
 type Props = {
   doc: DocumentPublic | null;
   onClose: () => void;
-  onDelete: (doc: DocumentPublic) => Promise<boolean>;
-  showToast: ShowToast;
+  onDelete?: (doc: DocumentPublic) => Promise<boolean>;
+  showToast?: ShowToast;
 };
 
 export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Props) {
@@ -71,7 +71,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   }, [doc?.id, docIsImage, reloadNonce]);
 
   const handleDelete = useCallback(async () => {
-    if (!doc) return;
+    if (!doc || !onDelete) return;
     const removed = await onDelete(doc);
     if (removed) onClose();
   }, [doc, onClose, onDelete]);
@@ -97,7 +97,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
           revealLabel
           className="doc-preview-head-btn"
           title="Копировать текст"
-          onCopied={() => showToast("Текст документа скопирован", "ok", 2000)}
+          onCopied={() => showToast?.("Текст документа скопирован", "ok", 2000)}
         />
       ) : null}
       <a
@@ -111,17 +111,19 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
           <span className="btn-reveal-inner">Скачать</span>
         </span>
       </a>
-      <button
-        type="button"
-        className="doc-preview-head-btn is-reveal is-danger"
-        onClick={() => void handleDelete()}
-        aria-label={`Удалить ${shown.original_filename}`}
-      >
-        <IconTrash size={14} />
-        <span className="btn-reveal-track">
-          <span className="btn-reveal-inner">Удалить</span>
-        </span>
-      </button>
+      {onDelete ? (
+        <button
+          type="button"
+          className="doc-preview-head-btn is-reveal is-danger"
+          onClick={() => void handleDelete()}
+          aria-label={`Удалить ${shown.original_filename}`}
+        >
+          <IconTrash size={14} />
+          <span className="btn-reveal-track">
+            <span className="btn-reveal-inner">Удалить</span>
+          </span>
+        </button>
+      ) : null}
       <span className="doc-preview-head-sep" aria-hidden="true" />
     </>
   ) : undefined;
@@ -204,7 +206,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                           text={markdownDoc.body}
                           allowDocumentImages
                           className="doc-preview-prose"
-                          onCopied={() => showToast("Код скопирован", "ok", 1800)}
+                          onCopied={() => showToast?.("Код скопирован", "ok", 1800)}
                         />
                       ) : null}
                     </div>
@@ -214,7 +216,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                         text={detail.parsed_markdown}
                         allowDocumentImages
                         className="doc-preview-prose"
-                        onCopied={() => showToast("Код скопирован", "ok", 1800)}
+                        onCopied={() => showToast?.("Код скопирован", "ok", 1800)}
                       />
                     </div>
                   )

@@ -1,6 +1,6 @@
 /** Trap Tab focus inside a modal/sheet while active; restore on deactivate. */
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -29,11 +29,16 @@ export function useFocusTrap(
   {
     active,
     initialFocusRef,
+    shouldTrap,
   }: {
     active: boolean;
     initialFocusRef?: RefObject<HTMLElement | null>;
+    shouldTrap?: () => boolean;
   },
 ): void {
+  const shouldTrapRef = useRef(shouldTrap);
+  shouldTrapRef.current = shouldTrap;
+
   useEffect(() => {
     if (!active) return;
     const container = containerRef.current;
@@ -67,6 +72,7 @@ export function useFocusTrap(
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
+      if (shouldTrapRef.current && !shouldTrapRef.current()) return;
       const nodes = getFocusable(container);
       if (nodes.length === 0) {
         e.preventDefault();

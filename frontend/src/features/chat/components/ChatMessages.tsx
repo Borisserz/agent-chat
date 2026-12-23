@@ -5,7 +5,7 @@ import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import type { ChatMsg, DocumentPublic } from "../../../types/chat";
-import { AttachmentChip } from "./AttachmentChip";
+import { AttachmentChip } from "../../../shared/documents";
 
 type Props = {
   msgs: ChatMsg[];

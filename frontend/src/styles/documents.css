@@ -593,6 +593,10 @@ button.doc-chip-main:focus-visible {
 }
 
 /* ——— Document Preview Dialog ——— */
+.doc-preview-dialog {
+  z-index: var(--z-preview);
+}
+
 .doc-preview-dialog .ui-dialog-sheet.is-lg {
   width: min(920px, 100%);
   max-width: min(920px, 100%);

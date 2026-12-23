@@ -1,6 +1,7 @@
 /** Shared accessible modal dialog shell backed by useModalDialog and exit-safe usePresence. */
 
 import type { ReactNode, RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { usePresence } from "../hooks/usePresence";
 
@@ -36,7 +37,7 @@ export function ModalDialog({
 
   if (!mounted) return null;
 
-  return (
+  const dialog = (
     <div
       ref={dialogRef}
       className={className}
@@ -49,4 +50,6 @@ export function ModalDialog({
       {children({ titleId })}
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(dialog, document.body) : dialog;
 }

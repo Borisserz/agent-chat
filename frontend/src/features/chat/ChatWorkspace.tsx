@@ -21,7 +21,7 @@ import type { AuthUser } from "../../types/auth";
 import { ChatComposer } from "./components/ChatComposer";
 import { ChatDocumentsDrawer } from "./components/ChatDocumentsDrawer";
 import { ChatMessages } from "./components/ChatMessages";
-import { DocumentPreviewDialog } from "./components/DocumentPreviewDialog";
+import { DocumentPreviewDialog } from "../../shared/documents";
 import { GenerationBanner } from "./components/GenerationBanner";
 import { useAutoResize } from "./hooks/useAutoResize";
 import { useChatScroll } from "./hooks/useChatScroll";

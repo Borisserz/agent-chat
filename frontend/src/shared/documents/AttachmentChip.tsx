@@ -1,10 +1,10 @@
-/** Compact minimalist attachment chip for staged composer files and message bubbles. */
+/** Compact minimalist attachment chip for staged composer files, messages, and admin archive. */
 
 import { memo } from "react";
-import { documentApi } from "../../../api";
-import { IconRotateCcw, IconX } from "../../../shared/ui/icons";
-import type { DocumentPublic } from "../../../types/chat";
-import { formatDocFormatLabel, isImageDocument } from "../lib/documents";
+import { documentApi } from "../../api";
+import type { DocumentPublic } from "../../types/chat";
+import { IconRotateCcw, IconX } from "../ui/icons";
+import { formatDocFormatLabel, isImageDocument } from "./helpers";
 
 type Props = {
   filename: string;
