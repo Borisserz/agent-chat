@@ -6,7 +6,10 @@ import struct
 import pytest
 from PIL import Image
 
-from app.services.documents.image import build_llm_jpeg_derivative, process_uploaded_image
+from app.services.documents.image import (
+    build_llm_jpeg_derivative,
+    process_uploaded_image,
+)
 from app.services.documents.types import (
     DocumentCorruptError,
     DocumentTooLargeError,
@@ -223,3 +226,25 @@ def test_build_llm_jpeg_derivative_resizes_composites_and_handles_invalid_bytes(
     assert build_llm_jpeg_derivative(b"not an image") is None
     assert build_llm_jpeg_derivative(b"<svg></svg>") is None
     assert build_llm_jpeg_derivative(_make_pixel_bomb_png()) is None
+
+
+def test_compute_render_scale_and_encode_pil_image() -> None:
+    from app.services.documents.image import (
+        MAX_RENDER_PIXELS,
+        compute_render_scale,
+        encode_pil_image,
+    )
+
+    # Huge MediaBox must NOT hit a floor override
+    scale = compute_render_scale(100_000, 100_000, target_scale=2.0, max_side=2048)
+    assert scale is not None
+    assert 100_000 * scale <= 2048.0 + 1e-6
+    assert (100_000 * scale) * (100_000 * scale) <= MAX_RENDER_PIXELS + 1
+
+    # Degenerate aspect ratio resulting in <1px side skips gracefully
+    assert compute_render_scale(100_000, 10, target_scale=2.0, max_side=2048) is None
+    assert compute_render_scale(0, 100, target_scale=2.0, max_side=2048) is None
+
+    img = Image.new("CMYK", (16, 16), (0, 255, 255, 0))
+    encoded = encode_pil_image(img, 100_000)
+    assert encoded is not None and encoded.startswith(b"\x89PNG")

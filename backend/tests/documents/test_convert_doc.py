@@ -158,7 +158,20 @@ async def test_convert_doc_minimal_env_norestore_xcu_and_semaphore(monkeypatch: 
     assert "SUPER_SECRET_API_KEY" not in captured["env"]
     assert "--norestore" in captured["cmd"]
     assert 'MacroSecurityLevel' in captured["xcu"] and '>3<' in captured["xcu"]
+    assert 'BlockUntrustedRefererLinks' in captured["xcu"] and '>true<' in captured["xcu"]
     assert 'LinkUpdateMode' in captured["xcu"] and '>0<' in captured["xcu"]
+    assert 'oor:name="Link" oor:op="fuse"><value>0</value>' in captured["xcu"]
+
+    # Windows env vars are preserved when present
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    monkeypatch.setenv("TEMP", r"C:\Temp")
+    monkeypatch.setenv("TMP", r"C:\Tmp")
+    from app.services.documents.convert_doc import _minimal_env
+
+    win_env = _minimal_env(Path("/tmp/x"))
+    assert win_env["SYSTEMROOT"] == r"C:\Windows"
+    assert win_env["TEMP"] == r"C:\Temp"
+    assert win_env["TMP"] == r"C:\Tmp"
 
     sem_a = _get_semaphore(2)
     sem_b = _get_semaphore(4)

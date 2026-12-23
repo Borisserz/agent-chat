@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,52 @@ _MAX_THUMB_SIDE = 320
 _MIN_IMAGE_TOKENS = 256
 _MAX_IMAGE_TOKENS = 1600
 _STRIP_INFO_KEYS = ("exif", "xmp", "comment")
+MAX_RENDER_PIXELS = 2048 * 2048
+
+
+def compute_render_scale(
+    page_w: float,
+    page_h: float,
+    *,
+    target_scale: float,
+    max_side: int,
+    max_pixels: int = MAX_RENDER_PIXELS,
+) -> float | None:
+    """Compute a bounded render scale honoring max_side and max_pixels without a floor override."""
+    w = float(page_w)
+    h = float(page_h)
+    if w <= 0 or h <= 0 or max_side <= 0 or max_pixels <= 0:
+        return None
+    scale = min(target_scale, max_side / max(w, h), math.sqrt(max_pixels / (w * h)))
+    if w * scale < 1.0 or h * scale < 1.0:
+        return None
+    return scale
+
+
+def encode_pil_image(pil_img: Image.Image, max_bytes: int) -> bytes | None:
+    """Encode a PIL image as PNG (fallback JPEG q=85) respecting max_bytes."""
+    owned = False
+    if pil_img.mode not in ("RGB", "RGBA", "L"):
+        pil_img = pil_img.convert("RGB")
+        owned = True
+    try:
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        data = buf.getvalue()
+        if len(data) <= max_bytes:
+            return data
+        buf = io.BytesIO()
+        rgb = pil_img if pil_img.mode == "RGB" else pil_img.convert("RGB")
+        try:
+            rgb.save(buf, format="JPEG", quality=85)
+        finally:
+            if rgb is not pil_img:
+                rgb.close()
+        data = buf.getvalue()
+        return data if len(data) <= max_bytes else None
+    finally:
+        if owned:
+            pil_img.close()
 
 
 @dataclass(frozen=True)
@@ -80,7 +127,7 @@ def _encode_clean_image(img: Image.Image, mime_type: str, *, max_bytes: int) -> 
     try:
         if mime_type == "image/png":
             buf = io.BytesIO()
-            img.save(buf, format="PNG")
+            img.save(buf, format="PNG", optimize=True, compress_level=9)
             result = buf.getvalue()
         elif mime_type == "image/jpeg":
             rgb, owns_rgb = _composite_rgb_on_white(img)

@@ -280,8 +280,10 @@ async def test_single_row_sheet_and_max_parsed_chars_truncation() -> None:
 
 async def test_excel_nul_stripping_and_date_overflow_isolation() -> None:
     from unittest.mock import MagicMock
-    from app.services.documents.excel import _format_cell, _format_xlrd_cell
+
     import xlrd
+
+    from app.services.documents.excel import _format_cell, _format_xlrd_cell
 
     assert "\x00" not in _format_cell("ab\x00cd")
     cell = MagicMock(spec=xlrd.sheet.Cell)
@@ -518,3 +520,77 @@ async def test_xlsx_chart_warnings_and_image_limit_and_stale_merge_cleanup() -> 
     assert any(w.code == "chart_truncated" and w.pages == (1,) for w in parsed.warnings)
     assert "| A | 1 |" in parsed.markdown
     assert "| B | 2 |" not in parsed.markdown
+
+
+async def test_xlsx_row_indexed_merges_and_chart_only_sheet_warning() -> None:
+    from app.services.documents.excel_ooxml import (
+        _build_merges_by_row,
+        _is_merged_non_origin,
+    )
+
+    # Row-indexed merges cap range expansion to max_row and answer per-row lookups accurately
+    by_row = _build_merges_by_row(((1, 1, 1_048_576, 2), (5, 3, 5, 4)), max_row=10)
+    assert len(by_row) == 10
+    assert _is_merged_non_origin(1, 1, by_row[1]) is False
+    assert _is_merged_non_origin(1, 2, by_row[1]) is True
+    assert _is_merged_non_origin(2, 1, by_row[2]) is True
+    assert _is_merged_non_origin(5, 4, by_row[5]) is True
+    assert _is_merged_non_origin(5, 5, by_row[5]) is False
+
+    # Sheet 1 has ONLY an unparsed chart (grid=None), sheet 2 has data -> chart_unparsed MUST be kept
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "ChartOnly"
+    ws2 = wb.create_sheet("Data")
+    ws2.append(["Key", "Val"])
+    ws2.append(["x", 1])
+    base_buf = io.BytesIO()
+    wb.save(base_buf)
+
+    sheet1_xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        b"<sheetData/>"
+        b'<drawing r:id="rDr1"/>'
+        b"</worksheet>"
+    )
+    sheet1_rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rDr1" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '
+        b'Target="../drawings/drawing1.xml"/>'
+        b"</Relationships>"
+    )
+    drawing_xml = (
+        b'<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+        b'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        b'<xdr:twoCellAnchor><xdr:graphicFrame><c:chart r:id="rBad"/></xdr:graphicFrame></xdr:twoCellAnchor>'
+        b"</xdr:wsDr>"
+    )
+    drawing_rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rBad" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" '
+        b'Target="../charts/chart1.xml"/>'
+        b"</Relationships>"
+    )
+    bad_chart = b'<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea/></c:chart></c:chartSpace>'
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base_buf.getvalue()), "r") as zin, zipfile.ZipFile(
+        zbuf, "w", compression=zipfile.ZIP_DEFLATED
+    ) as zout:
+        for item in zin.infolist():
+            if item.filename == "xl/worksheets/sheet1.xml":
+                zout.writestr(item.filename, sheet1_xml)
+            else:
+                zout.writestr(item.filename, zin.read(item.filename))
+        zout.writestr("xl/worksheets/_rels/sheet1.xml.rels", sheet1_rels)
+        zout.writestr("xl/drawings/drawing1.xml", drawing_xml)
+        zout.writestr("xl/drawings/_rels/drawing1.xml.rels", drawing_rels)
+        zout.writestr("xl/charts/chart1.xml", bad_chart)
+
+    parsed = await parse_document(zbuf.getvalue(), "chart_only.xlsx")
+    assert any(w.code == "chart_unparsed" for w in parsed.warnings)
+    assert "| Key | Val |" in parsed.markdown

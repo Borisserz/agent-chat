@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import struct
 import zipfile
 import zlib
 from pathlib import Path
@@ -221,25 +222,123 @@ def _content_types_has_macro(raw: bytes) -> bool:
     return b"macroenabled" in compact or b"vbaproject" in compact
 
 
+_OLE2_MACRO_NAMES = frozenset({"_vba_project_cur", "vba", "macros", "_vba_project"})
+_OLE2_ENDOFCHAIN = 0xFFFFFFFE
+_OLE2_MAXREGSECT = 0xFFFFFFFA
+_OLE2_MAX_FAT_SECTORS = 16_384
+_OLE2_MAX_DIFAT_STEPS = 1_024
+_OLE2_MAX_DIR_STEPS = 2_048
+
+
+def _check_ole2_macros(data: bytes, *, format_name: str) -> None:
+    """Safely parse OLE2 CFBF directory entries and reject VBA macro storages/streams."""
+    if len(data) < 512 or not data.startswith(_OLE2_MAGIC):
+        return
+    sector_shift = struct.unpack_from("<H", data, 30)[0]
+    if sector_shift not in (9, 12):
+        return
+    sector_size = 1 << sector_shift
+    if len(data) < sector_size:
+        return
+
+    num_fat_sectors = struct.unpack_from("<I", data, 44)[0]
+    first_dir_sector = struct.unpack_from("<I", data, 48)[0]
+    first_difat_sector = struct.unpack_from("<I", data, 68)[0]
+    num_difat_sectors = struct.unpack_from("<I", data, 72)[0]
+
+    max_sectors = max(0, (len(data) - sector_size) // sector_size)
+    if max_sectors == 0:
+        return
+
+    def sector_offset(sec_id: int) -> int | None:
+        if sec_id > _OLE2_MAXREGSECT or sec_id >= max_sectors:
+            return None
+        off = (sec_id + 1) * sector_size
+        if off + sector_size > len(data):
+            return None
+        return off
+
+    fat_cap = min(num_fat_sectors, _OLE2_MAX_FAT_SECTORS, max_sectors)
+    fat_sectors: list[int] = []
+    for idx in range(109):
+        if len(fat_sectors) >= fat_cap:
+            break
+        sec_id = struct.unpack_from("<I", data, 76 + idx * 4)[0]
+        if sec_id <= _OLE2_MAXREGSECT:
+            fat_sectors.append(sec_id)
+
+    ints_per_sec = sector_size // 4
+    if num_difat_sectors > 0 and first_difat_sector <= _OLE2_MAXREGSECT and ints_per_sec > 1:
+        difat_sec = first_difat_sector
+        visited_difat: set[int] = set()
+        difat_steps = min(num_difat_sectors, _OLE2_MAX_DIFAT_STEPS)
+        while (
+            difat_sec <= _OLE2_MAXREGSECT
+            and difat_sec not in visited_difat
+            and len(visited_difat) < difat_steps
+            and len(fat_sectors) < fat_cap
+        ):
+            visited_difat.add(difat_sec)
+            off = sector_offset(difat_sec)
+            if off is None:
+                break
+            for i in range(ints_per_sec - 1):
+                if len(fat_sectors) >= fat_cap:
+                    break
+                sec_id = struct.unpack_from("<I", data, off + i * 4)[0]
+                if sec_id <= _OLE2_MAXREGSECT:
+                    fat_sectors.append(sec_id)
+            difat_sec = struct.unpack_from("<I", data, off + (ints_per_sec - 1) * 4)[0]
+
+    def next_fat_sector(sec_id: int) -> int | None:
+        fat_idx = sec_id // ints_per_sec
+        entry_idx = sec_id % ints_per_sec
+        if fat_idx >= len(fat_sectors):
+            return None
+        fat_off = sector_offset(fat_sectors[fat_idx])
+        if fat_off is None:
+            return None
+        return struct.unpack_from("<I", data, fat_off + entry_idx * 4)[0]
+
+    visited_dir: set[int] = set()
+    dir_sec = first_dir_sector
+    dir_steps = min(max_sectors + 1, _OLE2_MAX_DIR_STEPS)
+    while (
+        dir_sec <= _OLE2_MAXREGSECT
+        and dir_sec not in visited_dir
+        and len(visited_dir) < dir_steps
+    ):
+        visited_dir.add(dir_sec)
+        off = sector_offset(dir_sec)
+        if off is None:
+            break
+        for entry_off in range(off, off + sector_size, 128):
+            obj_type = data[entry_off + 66]
+            if obj_type not in (1, 2):
+                continue
+            name_len = struct.unpack_from("<H", data, entry_off + 64)[0]
+            if name_len < 2 or name_len > 64 or name_len % 2 != 0:
+                continue
+            raw_name = data[entry_off : entry_off + name_len]
+            name = raw_name.decode("utf-16-le", errors="ignore").rstrip("\x00").strip().lower()
+            if name in _OLE2_MACRO_NAMES:
+                raise MacroBlockedError(
+                    f"{format_name} files containing VBA macros are not allowed."
+                )
+        nxt = next_fat_sector(dir_sec)
+        if nxt is None or nxt == _OLE2_ENDOFCHAIN:
+            break
+        dir_sec = nxt
+
+
 def _validate_docx(data: bytes) -> None:
-    if data.startswith(_OLE2_MAGIC):
-        raise DocumentEncryptedError("DOCX file is password-protected or encrypted.")
-    if not data.startswith(_ZIP_MAGIC):
-        raise UnsupportedFormatError("File content does not match DOCX (ZIP) format.")
-    with open_safe_zip(data) as zf:
-        infos = zf.infolist()
-        lower_names = {info.filename.lower() for info in infos}
-        if "word/vbaproject.bin" in lower_names:
-            raise MacroBlockedError("DOCX files containing VBA macros are not allowed.")
-        if "[content_types].xml" not in lower_names or "word/document.xml" not in lower_names:
-            raise UnsupportedFormatError(
-                "ZIP archive is missing required DOCX entries ([Content_Types].xml, word/document.xml)."
-            )
-        for info in infos:
-            if info.filename.lower() == "[content_types].xml":
-                content_types = safe_read_zip_member(zf, info, max_bytes=2 * 1024 * 1024)
-                if _content_types_has_macro(content_types):
-                    raise MacroBlockedError("Macro-enabled Word documents are not allowed.")
+    _validate_ooxml_strict(
+        data,
+        format_name="DOCX",
+        vba_member="word/vbaproject.bin",
+        main_member="word/document.xml",
+        macro_doc_label="Word documents",
+    )
 
 
 def _validate_ooxml_strict(
@@ -331,11 +430,14 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
     elif fmt == "xls":
         if not data.startswith(_OLE2_MAGIC):
             raise UnsupportedFormatError("File content does not match XLS (OLE2) format.")
+        _check_ole2_macros(data, format_name="XLS")
     elif fmt == "doc":
         is_ole2 = data.startswith(_OLE2_MAGIC)
         is_rtf = data[:64].lstrip()[:5].lower() == b"{\\rtf"
         if not (is_ole2 or is_rtf):
             raise UnsupportedFormatError("File content does not match DOC (OLE2/RTF) format.")
+        if is_ole2:
+            _check_ole2_macros(data, format_name="DOC")
     elif fmt in ("txt", "md"):
         if _is_binary_text_payload(data):
             raise UnsupportedFormatError(

@@ -200,6 +200,18 @@ class Numbering:
         levels.update(num.levels)
         return aid, levels
 
+    def fresh_counters(self) -> Numbering:
+        """Return a view sharing parsed numbering definitions with isolated counters."""
+        clone = Numbering.__new__(Numbering)
+        clone.abstract = self.abstract
+        clone.links = self.links
+        clone.nums = self.nums
+        clone.styles = self.styles
+        clone.default_style = self.default_style
+        clone.counters = {}
+        clone.seen = set()
+        return clone
+
     def marker_with_level(self, p: etree._Element) -> tuple[str | None, int]:
         """Return (marker, ilvl) for a paragraph; ('', ilvl) for bullet; (None, 0) if unnumbered."""
         ppr = p.find("w:pPr", _NS)

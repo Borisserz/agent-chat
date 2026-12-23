@@ -59,6 +59,11 @@ def test_safe_zip_target_and_resolve_ooxml_target() -> None:
     assert safe_zip_target("..\\secret.xml", "word") is None
     assert safe_zip_target("", "word") is None
     assert safe_zip_target("/", "word") is None
+    # Legitimate filenames starting with '..' must not be falsely rejected as traversal
+    assert safe_zip_target("..notes.xml", "word") == "word/..notes.xml"
+    assert safe_zip_target("..notes.xml", "") == "..notes.xml"
+    assert safe_zip_target("foo/..", "word") == "word"
+    assert safe_zip_target("foo/../..", "word") is None
 
     assert resolve_ooxml_target("ppt/slides/slide1.xml", "../media/image1.png") == "ppt/media/image1.png"
     assert resolve_ooxml_target("/xl/worksheets/sheet1.xml", "../drawings/drawing1.xml") == "xl/drawings/drawing1.xml"

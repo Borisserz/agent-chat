@@ -16,6 +16,7 @@ _HEADER_STEMS = (
     "metric", "unit", "status", "date", "amount", "total", "notes", "item", "column",
 )
 _NUMERIC = re.compile(r"[-+−–]?\d[\d\s.,]*%?")
+_YEAR_LABEL = re.compile(r"(?:19|20)\d{2}")
 
 
 @dataclass(frozen=True)
@@ -175,8 +176,15 @@ def _header_by_bold(grid: list[list[TableCell]]) -> bool:
 def _header_depth(grid: list[list[TableCell]]) -> int:
     rows = len(grid)
     first = [cell for cell in grid[0] if not cell.empty]
+    is_year_header = (
+        rows > 1
+        and bool(first)
+        and all(_YEAR_LABEL.fullmatch(c.text.strip()) for c in first)
+        and not all(_YEAR_LABEL.fullmatch(c.text.strip()) for c in grid[1] if not c.empty)
+    )
     if (
         not _header_by_bold(grid)
+        and not is_year_header
         and first
         and sum(_is_numeric(c.text) for c in first) >= 0.5 * len(first)
     ):
@@ -212,7 +220,7 @@ _md_cell = md_cell
 
 
 def _render_grid(grid: list[list[TableCell]]) -> str:
-    depth = (_header_depth(grid) or 1) if len(grid) > 1 else 1
+    depth = _header_depth(grid) if len(grid) > 1 else 1
     cols = len(grid[0])
     header: list[str] = []
     for c in range(cols):

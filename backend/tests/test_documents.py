@@ -19,7 +19,12 @@ import openpyxl
 import pytest
 import xlwt
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    SystemMessage,
+)
 from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image
 from reportlab.lib import colors
@@ -31,7 +36,6 @@ from sqlalchemy import create_engine, text
 from app.agent.graph import active_document_context, active_vision_parts, build_graph
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
-from app.core.locks import chat_advisory_lock
 from app.main import create_app
 from app.models.document import Document
 from app.services.documents.context import _truncate_structured_to_tokens
@@ -45,9 +49,12 @@ from app.services.documents.service import (
     sanitize_display_filename,
     select_vision_images,
 )
-from app.services.generation import GenerationStartError
 from app.services.documents.storage import LocalDocumentStorage
-from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+from app.services.documents.tokens import (
+    clean_markdown_for_llm,
+    estimate_document_tokens,
+)
+from app.services.generation import GenerationStartError
 
 
 class FakeSnapshot:
@@ -1840,7 +1847,9 @@ def test_delete_document_rechecks_archived_chat_under_lock(
     doc_id = upload.json()["id"]
 
     # Simulate chat being soft-deleted between the initial lookup and acquiring the advisory lock.
-    from app.services.documents.service import get_user_document as real_get_user_document
+    from app.services.documents.service import (
+        get_user_document as real_get_user_document,
+    )
 
     calls = 0
 
@@ -2182,3 +2191,108 @@ def test_scanned_pdf_upload_ready_with_vision_render(
     assert vision_parts[0]["type"] == "text"
     assert vision_parts[0]["text"] == "[Документ: scan.pdf, стр. 1 — Страница 1 (скан)]"
     assert vision_parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_truncate_structured_respects_budget_and_is_linear() -> None:
+    import time
+
+    sections = [
+        f"<!-- page:{i} -->\nParagraph content for page {i} with some sample words."
+        for i in range(1, 2001)
+    ]
+    huge_doc = "\n\n".join(sections)
+
+    t0 = time.perf_counter()
+    truncated = _truncate_structured_to_tokens(huge_doc, 400)
+    elapsed = time.perf_counter() - t0
+
+    assert truncated
+    assert estimate_document_tokens(truncated) <= 400
+    assert elapsed < 1.0
+
+    # Long sheet omission note must NEVER push output over max_tokens
+    sheets = [
+        f"<!-- sheet:VeryLongFinancialQuarterlyReportSheetName_{i:03d} -->\n| A | B |\n|---|---|\n| 1 | 2 |"
+        for i in range(1, 30)
+    ]
+    sheet_doc = "\n\n".join(sheets)
+    for budget in (15, 30, 60, 120):
+        out = _truncate_structured_to_tokens(sheet_doc, budget)
+        assert estimate_document_tokens(out) <= budget
+
+
+async def test_vision_context_scanned_pdf_gets_full_image_budget() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    scanned_pdf = SimpleNamespace(
+        id=uuid4(),
+        kind="document",
+        ext=".pdf",
+        original_filename="scan.pdf",
+        token_estimate=0,
+        images=[
+            {
+                "id": "img-1",
+                "role": "page_render",
+                "storage_key": "k1",
+                "llm_storage_key": "k1.llm.jpg",
+                "llm_token_estimate": 500,
+                "page": 1,
+                "alt": "Page 1",
+            },
+            {
+                "id": "img-2",
+                "role": "page_render",
+                "storage_key": "k2",
+                "llm_storage_key": "k2.llm.jpg",
+                "llm_token_estimate": 500,
+                "page": 2,
+                "alt": "Page 2",
+            },
+        ],
+    )
+    scalars_mock = MagicMock()
+    scalars_mock.__iter__.return_value = iter([scanned_pdf])
+    db = MagicMock()
+    db.scalars = AsyncMock(return_value=scalars_mock)
+    storage = MagicMock()
+    storage.get.return_value = b"\xff\xd8\xff\xe0fakejpeg"
+
+    parts, total_tokens, _overflow = await build_vision_context_parts(
+        db,
+        uuid4(),
+        storage,
+        max_images=4,
+        max_tokens=1000,
+    )
+    assert total_tokens == 1000
+    assert len([p for p in parts if p["type"] == "image_url"]) == 2
+
+
+async def test_get_user_and_accessible_document_defer_markdown() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.documents.service import (
+        get_accessible_document,
+        get_user_document,
+    )
+
+    captured_stmts: list[object] = []
+
+    async def fake_scalar(stmt: object) -> None:
+        captured_stmts.append(stmt)
+        return None
+
+    db = MagicMock()
+    db.scalar = AsyncMock(side_effect=fake_scalar)
+    user = SimpleNamespace(id=uuid4(), role="user")
+    admin = SimpleNamespace(id=uuid4(), role="admin")
+    doc_id = uuid4()
+
+    await get_user_document(db, user.id, doc_id, include_markdown=False)
+    await get_accessible_document(db, admin, doc_id, include_markdown=False)
+    assert len(captured_stmts) == 2
+    for stmt in captured_stmts:
+        assert stmt._with_options  # defer(Document.parsed_markdown) attached

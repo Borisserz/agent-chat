@@ -8,18 +8,18 @@ from lxml import etree
 
 from .docx_inline import (
     _NS,
-    _DocxContext,
-    _OutBlock,
-    _StyleIndex,
     _collect_inline_segments,
+    _DocxContext,
     _heading_markdown,
     _is_list_block,
     _iter_effective_children,
+    _OutBlock,
     _paragraph_heading_level,
     _paragraph_style_id,
     _render_segments,
     _split_on_page_breaks,
     _split_segments_at_plain_offset,
+    _StyleIndex,
     _wq,
 )
 from .docx_parts import (
@@ -77,9 +77,12 @@ def _process_paragraph(p: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
 
         if style_level is not None and (plain_text or md_text):
             clean_heading = _heading_markdown(chunk, plain_text, whole_bold=whole_bold)
+            heading_plain = plain_text
             if marker:
                 clean_heading = f"{marker} {clean_heading}"
-            if sec := section_number(plain_text if not marker else f"{marker} {plain_text}"):
+                heading_plain = f"{marker} {plain_text}"
+                marker = None
+            if sec := section_number(heading_plain):
                 ctx.known_sections.add(sec)
             blocks.append(_OutBlock(f"{'#' * style_level} {clean_heading}"))
             continue
@@ -87,6 +90,7 @@ def _process_paragraph(p: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
         if marker is not None:
             indent = "  " * min(ilvl, 6)
             blocks.append(_OutBlock(f"{indent}{list_bullet(marker)} {md_text}", kind="list"))
+            marker = None
             continue
 
         if is_mono and code_text.strip():
@@ -159,7 +163,7 @@ def _flatten_nested_table(tbl: etree._Element, ctx: _DocxContext) -> list[str]:
             if (joined := " ".join(cell_parts).strip()):
                 row_texts.append(joined)
         if row_texts:
-            lines.append("; ".join(dict.fromkeys(row_texts)))
+            lines.append("; ".join(row_texts))
     return lines
 
 

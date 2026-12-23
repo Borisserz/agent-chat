@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import zipfile
 from collections.abc import Callable
@@ -15,8 +16,10 @@ from .omml import render_omml
 from .ooxml import lookup_zip_target, sanitize_alt
 from .security import safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
 from .symbols import decode_symbol_code
-from .types import ExtractedImage, ParseLimits, ParseWarning
+from .types import ExtractedImage, ParseLimits, ParseWarning, ZipBombError
 from .utils import MONO_FONT_RE, safe_int, xml_local_name
+
+logger = logging.getLogger(__name__)
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -434,14 +437,14 @@ class _DocxContext:
     drawing_block_extractor: Callable[[etree._Element, _DocxContext], list[_OutBlock]] | None = None
 
     def with_rels(self, rels: dict[str, tuple[str, str, str]]) -> _DocxContext:
-        """Create a sub-context sharing mutable extraction state with part-local rels."""
+        """Create a sub-context sharing mutable extraction state with part-local rels and isolated numbering."""
         return _DocxContext(
             zf=self.zf,
             zip_names=self.zip_names,
             zip_names_lower=self.zip_names_lower,
             rels=rels,
             styles=self.styles,
-            numbering=self.numbering,
+            numbering=self.numbering.fresh_counters(),
             limits=self.limits,
             images=self.images,
             image_by_target=self.image_by_target,
@@ -488,7 +491,10 @@ class _DocxContext:
             return None
         try:
             raw = safe_read_zip_member(self.zf, zip_path, max_bytes=self.limits.max_image_bytes)
-        except Exception:
+        except ZipBombError:
+            raise
+        except Exception as exc:
+            logger.debug("Failed to read DOCX image '%s': %s", zip_path, exc)
             return None
 
         validated = validate_image_bytes(raw, self.limits.max_image_bytes)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ from .security import (
 from .tables import md_cell
 from .types import DocumentCorruptError, ZipBombError
 from .utils import safe_int, xml_local_name
+
+logger = logging.getLogger(__name__)
 
 _C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -89,7 +92,10 @@ class _EmbeddedWorkbookReader:
                 io.BytesIO(self._raw), read_only=True, data_only=True
             )
             return self._wb
-        except Exception:
+        except ZipBombError:
+            raise
+        except Exception as exc:
+            logger.debug("Failed to load embedded chart workbook: %s", exc)
             self._failed = True
             return None
 
@@ -156,8 +162,8 @@ class _EmbeddedWorkbookReader:
         if self._wb is not None:
             try:
                 self._wb.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to close embedded chart workbook: %s", exc)
             self._wb = None
 
 
@@ -461,7 +467,7 @@ def parse_chart_xml(
         return None
     try:
         root = safe_xml_frombytes(xml_bytes)
-    except (DocumentCorruptError, ZipBombError):
+    except DocumentCorruptError:
         return None
 
     chart_el = root.find("c:chart", _NS)

@@ -36,7 +36,7 @@ _LOOP_SEMAPHORES: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]
 ] = weakref.WeakKeyDictionary()
 
-_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL")
+_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL", "SYSTEMROOT", "TEMP", "TMP")
 _REGISTRY_MODS_XCU = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
@@ -44,7 +44,11 @@ _REGISTRY_MODS_XCU = (
     'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
     '  <item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
     '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>\n'
+    '  <item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+    '<prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>\n'
     '  <item oor:path="/org.openoffice.Office.Calc/Content/Update">'
+    '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>\n'
+    '  <item oor:path="/org.openoffice.Office.Writer/Content/Update">'
     '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>\n'
     '  <item oor:path="/org.openoffice.Office.Writer/Content/Update">'
     '<prop oor:name="LinkUpdateMode" oor:op="fuse"><value>0</value></prop></item>\n'

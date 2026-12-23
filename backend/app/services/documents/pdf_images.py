@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -12,6 +11,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 from PIL import Image
 
+from .image import MAX_RENDER_PIXELS, compute_render_scale, encode_pil_image
 from .pdf_layout import _Block
 from .security import _MAX_IMAGE_PIXELS, _MAX_IMAGE_SIDE, validate_image_bytes
 from .types import ExtractedImage, ParseLimits, ParseWarning
@@ -77,17 +77,7 @@ def _extract_bitmap_pil(obj: Any) -> Image.Image:
 
 
 def _encode_pil_image(pil_img: Image.Image, max_bytes: int) -> bytes | None:
-    if pil_img.mode not in ("RGB", "RGBA", "L"):
-        pil_img = pil_img.convert("RGB")
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG")
-    data = buf.getvalue()
-    if len(data) <= max_bytes:
-        return data
-    buf = io.BytesIO()
-    pil_img.convert("RGB").save(buf, format="JPEG", quality=85)
-    data = buf.getvalue()
-    return data if len(data) <= max_bytes else None
+    return encode_pil_image(pil_img, max_bytes)
 
 
 def _render_page_image(
@@ -102,14 +92,20 @@ def _render_page_image(
     pil_img = None
     try:
         page_w, page_h = pdf_page.get_size()
-        scale = min(
-            _RENDER_TARGET_SCALE,
-            _RENDER_MAX_SIDE / max(float(page_w), float(page_h), 1.0),
+        scale = compute_render_scale(
+            page_w,
+            page_h,
+            target_scale=_RENDER_TARGET_SCALE,
+            max_side=_RENDER_MAX_SIDE,
+            max_pixels=MAX_RENDER_PIXELS,
         )
-        scale = max(scale, 0.1)
+        if scale is None:
+            return None
         bmp = pdf_page.render(scale=scale)
         pil_img = bmp.to_pil().copy()
-        img_bytes = _encode_pil_image(pil_img, limits.max_image_bytes)
+        if pil_img.width < 1 or pil_img.height < 1:
+            return None
+        img_bytes = encode_pil_image(pil_img, limits.max_image_bytes)
         if img_bytes is None:
             return None
         validated = validate_image_bytes(img_bytes, limits.max_image_bytes)

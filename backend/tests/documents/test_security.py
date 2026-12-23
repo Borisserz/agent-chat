@@ -418,6 +418,7 @@ def test_validate_image_bytes() -> None:
 
 def test_p0_p1_security_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
     import openpyxl.xml
+
     import app.services.documents.security as sec
 
     assert openpyxl.xml.DEFUSEDXML is True
@@ -476,3 +477,81 @@ def test_p0_p1_security_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
         zf.writestr("word/document.xml", b"<w:document/>")
     with pytest.raises(MacroBlockedError):
         detect_and_validate(buf.getvalue(), "dup_ct.docx", limits)
+
+
+def _build_ole2(entry_names: list[tuple[str, int]], *, loop_fat: bool = False) -> bytes:
+    """Build a minimal 512-byte-sector OLE2 CFBF buffer with specified directory entries."""
+    import struct
+
+    sec_size = 512
+    header = bytearray(sec_size)
+    header[:8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    struct.pack_into("<H", header, 30, 9)  # sector_shift = 9 (512 bytes)
+    struct.pack_into("<I", header, 44, 1)  # num_fat_sectors = 1
+    struct.pack_into("<I", header, 48, 1)  # first_dir_sector = 1
+    struct.pack_into("<I", header, 68, 0xFFFFFFFE)  # first_difat_sector = ENDOFCHAIN
+    struct.pack_into("<I", header, 72, 0)  # num_difat_sectors = 0
+    for i in range(109):
+        struct.pack_into("<I", header, 76 + i * 4, 0 if i == 0 else 0xFFFFFFFF)
+
+    fat = bytearray(sec_size)
+    for i in range(sec_size // 4):
+        struct.pack_into("<I", fat, i * 4, 0xFFFFFFFF)
+    struct.pack_into("<I", fat, 0, 0xFFFFFFFD)  # FATSECT
+    # Point directory sector 1 to itself if testing cycle protection, else ENDOFCHAIN.
+    struct.pack_into("<I", fat, 4, 1 if loop_fat else 0xFFFFFFFE)
+
+    dir_sec = bytearray(sec_size)
+    for idx, (name, obj_type) in enumerate(entry_names[:4]):
+        off = idx * 128
+        raw_name = (name + "\x00").encode("utf-16-le")
+        dir_sec[off : off + len(raw_name)] = raw_name
+        struct.pack_into("<H", dir_sec, off + 64, len(raw_name))
+        dir_sec[off + 66] = obj_type
+
+    return bytes(header + fat + dir_sec)
+
+
+def test_docx_streaming_zip_bomb_and_ole2_vba_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.services.documents.security as sec
+
+    limits = ParseLimits()
+
+    # DOCX uses _validate_ooxml_strict: spoofed info.file_size = 0 still hits cumulative cap
+    monkeypatch.setattr(sec, "MAX_ZIP_UNCOMPRESSED_BYTES", 200)
+    monkeypatch.setattr(sec, "_DEFAULT_MEMBER_MAX_BYTES", 1000)
+    real_open = sec.open_safe_zip
+
+    def open_with_spoofed_size(data: bytes) -> zipfile.ZipFile:
+        zf = real_open(data)
+        for info in zf.infolist():
+            info.file_size = 0
+        return zf
+
+    monkeypatch.setattr(sec, "open_safe_zip", open_with_spoofed_size)
+    with pytest.raises(ZipBombError):
+        detect_and_validate(
+            _minimal_docx_bytes(extra={"word/big.bin": b"A" * 500}),
+            "spoof.docx",
+            limits,
+        )
+    monkeypatch.undo()
+
+    # Clean OLE2 .doc and .xls pass (even if normal body text mentions "macros" or "VBA")
+    clean_doc = _build_ole2([("Root Entry", 5), ("WordDocument", 2)]) + b"discussion about macros and _VBA_PROJECT"
+    clean_xls = _build_ole2([("Root Entry", 5), ("Workbook", 2)]) + b"column header: VBA"
+    assert detect_and_validate(clean_doc, "clean.doc", limits) == "doc"
+    assert detect_and_validate(clean_xls, "clean.xls", limits) == "xls"
+
+    # Crafted cyclic FAT loop must terminate safely without hanging
+    cyclic_doc = _build_ole2([("Root Entry", 5), ("WordDocument", 2)], loop_fat=True)
+    assert detect_and_validate(cyclic_doc, "cyclic.doc", limits) == "doc"
+
+    # Macro storages/streams rejected case-insensitively
+    for bad_name in ("_VBA_PROJECT_CUR", "VBA", "Macros", "_VBA_PROJECT"):
+        macro_doc = _build_ole2([("Root Entry", 5), ("WordDocument", 2), (bad_name, 1)])
+        with pytest.raises(MacroBlockedError):
+            detect_and_validate(macro_doc, "evil.doc", limits)
+        macro_xls = _build_ole2([("Root Entry", 5), ("Workbook", 2), (bad_name, 2)])
+        with pytest.raises(MacroBlockedError):
+            detect_and_validate(macro_xls, "evil.xls", limits)

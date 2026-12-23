@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -116,11 +117,26 @@ def _parse_merge_ref(ref: str) -> tuple[int, int, int, int] | None:
     return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
 
 
-def _is_merged_non_origin(
-    row_idx: int, col_idx: int, merges: tuple[tuple[int, int, int, int], ...]
-) -> bool:
+def _build_merges_by_row(
+    merges: tuple[tuple[int, int, int, int], ...], *, max_row: int
+) -> dict[int, list[tuple[int, int, int]]]:
+    """Index merge ranges by touched row (capped at max_row) for O(1) per-row lookup."""
+    by_row: dict[int, list[tuple[int, int, int]]] = {}
     for r1, c1, r2, c2 in merges:
-        if r1 <= row_idx <= r2 and c1 <= col_idx <= c2:
+        if r1 > max_row:
+            continue
+        r_end = min(r2, max_row)
+        entry = (r1, c1, c2)
+        for r in range(r1, r_end + 1):
+            by_row.setdefault(r, []).append(entry)
+    return by_row
+
+
+def _is_merged_non_origin(
+    row_idx: int, col_idx: int, row_merges: Sequence[tuple[int, int, int]]
+) -> bool:
+    for r1, c1, c2 in row_merges:
+        if c1 <= col_idx <= c2:
             return (row_idx, col_idx) != (r1, c1)
     return False
 
@@ -146,7 +162,11 @@ def _inspect_xlsx_sheet_xml(
     for el in sheet_root:
         local = xml_local_name(el.tag)
         if local == "sheetData":
+            if has_uncached_formula:
+                continue
             for row_el in el:
+                if has_uncached_formula:
+                    break
                 if xml_local_name(row_el.tag) != "row":
                     continue
                 for cell_el in row_el:
@@ -164,6 +184,7 @@ def _inspect_xlsx_sheet_xml(
                         ctype = cell_el.get("t") or ""
                         if v_el is None or (v_el.text is None and ctype != "str"):
                             has_uncached_formula = True
+                            break
         elif local == "mergeCells":
             for mc in el:
                 if len(merges) >= _MAX_MERGE_RANGES:

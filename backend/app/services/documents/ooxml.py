@@ -9,10 +9,50 @@ from typing import Any
 from urllib.parse import unquote
 
 from .security import safe_read_zip_member, safe_xml_frombytes
-from .utils import xml_local_name
 from .types import DocumentCorruptError
+from .utils import xml_local_name
 
 _DC_NS = {"dc": "http://purl.org/dc/elements/1.1/"}
+_DIAGRAM_NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+}
+_SKIP_DIAGRAM_PT_TYPES = frozenset(("pres", "sibTrans", "parTrans"))
+
+
+def extract_smartart_lines(xml_bytes: bytes, *, dedupe: bool = False) -> list[str]:
+    """Extract clean non-empty text lines from a SmartArt diagram data*.xml part."""
+    root = safe_xml_frombytes(xml_bytes)
+    lines: list[str] = []
+    seen: set[str] = set()
+    for pt in root.findall(".//dgm:pt", _DIAGRAM_NS):
+        pt_type = (pt.get("type") or "node").strip()
+        if pt_type in _SKIP_DIAGRAM_PT_TYPES:
+            continue
+        for p_el in pt.findall(".//a:p", _DIAGRAM_NS):
+            text = re.sub(
+                r"\s+", " ", "".join(t.text or "" for t in p_el.findall(".//a:t", _DIAGRAM_NS))
+            ).strip()
+            if not text:
+                continue
+            if dedupe:
+                if text in seen:
+                    continue
+                seen.add(text)
+            lines.append(text)
+    if lines:
+        return lines
+
+    # Fallback: scan all a:p nodes deduplicated in order when pt types are non-standard.
+    seen.clear()
+    for p_el in root.findall(".//a:p", _DIAGRAM_NS):
+        text = re.sub(
+            r"\s+", " ", "".join(t.text or "" for t in p_el.findall(".//a:t", _DIAGRAM_NS))
+        ).strip()
+        if text and text not in seen:
+            seen.add(text)
+            lines.append(text)
+    return lines
 
 
 def sanitize_alt(alt: str, fallback: str) -> str:
@@ -47,7 +87,7 @@ def safe_zip_target(target: str, base_dir: str) -> str | None:
     clean_base = base_dir.lstrip("/")
     raw = target.lstrip("/") if target.startswith("/") else posixpath.join(clean_base, target)
     norm = posixpath.normpath(raw)
-    if norm in ("", ".") or norm.startswith("..") or norm.startswith("/") or "/../" in norm:
+    if norm in ("", ".") or norm.startswith("/") or ".." in norm.split("/"):
         return None
     return norm
 

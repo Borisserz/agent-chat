@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 import uuid
 from collections.abc import Sequence
@@ -14,10 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.document import Document
-from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+from app.services.documents.tokens import (
+    clean_markdown_for_llm,
+    estimate_document_tokens,
+)
 from app.services.documents.vision_context import (
-    VisionCandidate,
     _MAX_OVERFLOW_FILENAMES,
+    VisionCandidate,
     _collect_vision_candidates,
     _format_number_ranges,
     _image_token_budget,
@@ -185,8 +189,30 @@ def _strip_trailing_hr(text: str) -> str:
     return _TRAILING_HR_RE.sub("", text).rstrip()
 
 
+def _count_token_units(text: str) -> tuple[int, int]:
+    """Return (other_chars, cyrillic_chars) matching estimate_document_tokens."""
+    cyrillic = sum(1 for ch in text if "\u0400" <= ch <= "\u052F")
+    return len(text) - cyrillic, cyrillic
+
+
+def _tokens_from_units(other: int, cyrillic: int) -> int:
+    if other <= 0 and cyrillic <= 0:
+        return 0
+    return max(1, math.ceil(other / 4.0 + cyrillic / 2.6))
+
+
+def _fit_note_to_budget(note: str, max_tokens: int) -> str:
+    if max_tokens <= 0:
+        return ""
+    if estimate_document_tokens(note) <= max_tokens:
+        return note
+    if estimate_document_tokens(_TRUNCATION_SUFFIX) <= max_tokens:
+        return _TRUNCATION_SUFFIX
+    return _truncate_text_to_tokens(note, max_tokens)
+
+
 def _truncate_structured_to_tokens(text: str, max_tokens: int) -> str:
-    """Truncate text to max_tokens, preserving page/slide/sheet boundaries when present."""
+    """Truncate text to max_tokens in O(N), preserving page/slide/sheet boundaries when present."""
     if max_tokens <= 0 or not text:
         return ""
     if estimate_document_tokens(text) <= max_tokens:
@@ -194,34 +220,73 @@ def _truncate_structured_to_tokens(text: str, max_tokens: int) -> str:
 
     preamble, sections = _split_structured_sections(text)
     if len(sections) < 2:
-        suffix_tokens = estimate_document_tokens(_TRUNCATION_SUFFIX)
-        trimmed = _truncate_text_to_tokens(text, max(1, max_tokens - suffix_tokens))
-        return f"{trimmed}{_TRUNCATION_SUFFIX}" if trimmed else ""
+        suffix = _fit_note_to_budget(_TRUNCATION_SUFFIX, max_tokens)
+        suffix_tokens = estimate_document_tokens(suffix)
+        body_budget = max_tokens - suffix_tokens
+        if body_budget <= 0:
+            return suffix if suffix_tokens <= max_tokens else ""
+        trimmed = _truncate_text_to_tokens(text, body_budget)
+        if not trimmed:
+            return suffix if suffix_tokens <= max_tokens else ""
+        candidate = f"{trimmed}{suffix}"
+        while estimate_document_tokens(candidate) > max_tokens and trimmed:
+            trimmed = trimmed[: max(0, len(trimmed) - 4)].rstrip()
+            candidate = f"{trimmed}{suffix}" if trimmed else suffix
+        return candidate if estimate_document_tokens(candidate) <= max_tokens else ""
 
-    best_candidate = ""
-    kept_parts: list[str] = [preamble] if preamble else []
-    for idx, section in enumerate(sections):
-        trial_parts = [*kept_parts, section.content]
-        omitted = sections[idx + 1 :]
-        joined = _strip_trailing_hr("\n\n".join(trial_parts))
-        note = _format_omitted_sections_note(omitted) if omitted else ""
-        candidate = f"{joined}{note}"
-        if estimate_document_tokens(candidate) <= max_tokens:
-            kept_parts = trial_parts
-            best_candidate = candidate
+    # Precompute cumulative (other, cyrillic) units once in O(total_chars).
+    has_preamble = bool(preamble)
+    base_other, base_cyr = _count_token_units(preamble) if has_preamble else (0, 0)
+    stripped_units: list[tuple[int, int]] = []
+    cum_other, cum_cyr = base_other, base_cyr
+    for idx, sec in enumerate(sections):
+        sep_other = 2 if (has_preamble or idx > 0) else 0
+        s_other, s_cyr = _count_token_units(sec.content)
+        stripped = _strip_trailing_hr(sec.content)
+        st_other, st_cyr = _count_token_units(stripped) if stripped != sec.content else (s_other, s_cyr)
+        stripped_units.append((cum_other + sep_other + st_other, cum_cyr + st_cyr))
+        cum_other += sep_other + s_other
+        cum_cyr += s_cyr
+
+    # Find highest section index whose body alone (without omission note) fits max_tokens.
+    max_fit_idx = -1
+    for idx in range(len(sections)):
+        st_other, st_cyr = stripped_units[idx]
+        if _tokens_from_units(st_other, st_cyr) <= max_tokens:
+            max_fit_idx = idx
         else:
             break
 
-    if best_candidate:
-        return best_candidate
+    # Step backward from max_fit_idx only if the omission note pushes total over max_tokens.
+    for idx in range(max_fit_idx, -1, -1):
+        omitted = sections[idx + 1 :]
+        note = _format_omitted_sections_note(omitted) if omitted else ""
+        n_other, n_cyr = _count_token_units(note) if note else (0, 0)
+        st_other, st_cyr = stripped_units[idx]
+        if _tokens_from_units(st_other + n_other, st_cyr + n_cyr) <= max_tokens:
+            kept = [preamble] if has_preamble else []
+            kept.extend(sec.content for sec in sections[: idx + 1])
+            joined = _strip_trailing_hr("\n\n".join(kept))
+            candidate = f"{joined}{note}"
+            if estimate_document_tokens(candidate) <= max_tokens:
+                return candidate
 
     # First section alone exceeds budget -> fall back to token-ratio slicing on the first section.
-    first_parts = [preamble, sections[0].content] if preamble else [sections[0].content]
+    first_parts = [preamble, sections[0].content] if has_preamble else [sections[0].content]
     first_text = _strip_trailing_hr("\n\n".join(first_parts))
-    note = _format_omitted_sections_note(sections[1:])
+    note = _fit_note_to_budget(_format_omitted_sections_note(sections[1:]), max_tokens)
     note_tokens = estimate_document_tokens(note)
-    trimmed = _truncate_text_to_tokens(first_text, max(1, max_tokens - note_tokens))
-    return f"{trimmed}{note}" if trimmed else ""
+    body_budget = max_tokens - note_tokens
+    if body_budget <= 0:
+        return note if note_tokens <= max_tokens else ""
+    trimmed = _truncate_text_to_tokens(first_text, body_budget)
+    if not trimmed:
+        return note if note_tokens <= max_tokens else ""
+    candidate = f"{trimmed}{note}"
+    while estimate_document_tokens(candidate) > max_tokens and trimmed:
+        trimmed = trimmed[: max(0, len(trimmed) - 4)].rstrip()
+        candidate = f"{trimmed}{note}" if trimmed else note
+    return candidate if estimate_document_tokens(candidate) <= max_tokens else ""
 
 
 def _allocate_budgets(
@@ -373,7 +438,7 @@ async def build_document_context_block(
     allocations = _allocate_budgets(needs, min_needs, remaining)
 
     blocks: list[str] = []
-    for item, budget in zip(prepared, allocations):
+    for item, budget in zip(prepared, allocations, strict=True):
         if budget <= 0:
             continue
         doc, clean_body, doc_type, image_count, full_block, full_tokens, xml_overhead = item
