@@ -12,11 +12,17 @@ from typing import Any
 
 from langchain_core.messages import AIMessageChunk
 
-from app.agent.graph import cancel_generation
+from app.agent.graph import active_document_context, cancel_generation
+from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
 from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
+from app.services.documents.service import (
+    build_document_context_block,
+    unbind_documents_from_seq,
+    validate_and_bind_documents,
+)
 from app.services.generation_store import (
     DONE,
     ERROR,
@@ -64,6 +70,8 @@ class ChatGeneration:
     chat_id: uuid.UUID
     user_id: uuid.UUID
     message: str
+    document_ids: list[uuid.UUID] = field(default_factory=list)
+    title_override: str | None = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
@@ -102,6 +110,8 @@ class GenerationHub:
         message: str,
         graph: Any,
         checkpointer: Any,
+        document_ids: list[uuid.UUID] | None = None,
+        title_override: str | None = None,
     ) -> ChatGeneration:
         async with self._guard:
             current = self.get(chat_id)
@@ -116,7 +126,13 @@ class GenerationHub:
                 )
             if not claimed:
                 raise RuntimeError("generation already running")
-            generation = ChatGeneration(chat_id=chat_id, user_id=user_id, message=message)
+            generation = ChatGeneration(
+                chat_id=chat_id,
+                user_id=user_id,
+                message=message,
+                document_ids=list(dict.fromkeys(document_ids or [])),
+                title_override=title_override,
+            )
             self._items[chat_id] = generation
             generation.task = asyncio.create_task(
                 self._run(generation, graph, checkpointer),
@@ -191,7 +207,10 @@ class GenerationHub:
         graph_task: asyncio.Task | None = None
         cancelled = False
         completed = False
+        bound_seq: int | None = None
+        doc_prompt_tokens = 0
         token = cancel_generation.set(generation.cancel_event)
+        doc_token = active_document_context.set("")
         try:
             async with chat_advisory_lock(chat_id):
                 async with AsyncSessionLocal() as stream_db:
@@ -209,18 +228,41 @@ class GenerationHub:
                         chat_id,
                         previous_messages,
                     )
-                    await add_chat_message(stream_db, chat_id, "user", generation.message)
+                    user_msg = await add_chat_message(stream_db, chat_id, "user", generation.message)
+                    if generation.document_ids:
+                        await validate_and_bind_documents(
+                            stream_db,
+                            user_id=generation.user_id,
+                            chat_id=chat_id,
+                            document_ids=generation.document_ids,
+                            message_seq=user_msg.seq,
+                        )
+                        bound_seq = user_msg.seq
+                    title_source = generation.title_override or generation.message
                     await touch_user_chat(
                         stream_db,
                         live_chat,
-                        title=derive_chat_title(generation.message),
+                        title=derive_chat_title(title_source),
                     )
+                    doc_ctx_text, doc_prompt_tokens = await build_document_context_block(
+                        stream_db,
+                        chat_id,
+                        get_settings().document_context_max_tokens,
+                    )
+                    active_document_context.set(doc_ctx_text)
                     generation.ready.set()
                     await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
 
                     queue: asyncio.Queue = asyncio.Queue()
                     graph_task = asyncio.create_task(
-                        _run_graph_stream(graph, generation.message, config, queue, generation.cancel_event)
+                        _run_graph_stream(
+                            graph,
+                            generation.message,
+                            config,
+                            queue,
+                            generation.cancel_event,
+                            doc_ctx_text,
+                        )
                     )
                     last_persist_at = 0.0
                     last_heartbeat_at = 0.0
@@ -292,6 +334,7 @@ class GenerationHub:
                             prompt_text=generation.message,
                             completion_text=generation.reply,
                             usage=usage_tuple,
+                            extra_prompt_tokens=doc_prompt_tokens,
                         )
                         usage_tuple = (
                             recorded.prompt_tokens,
@@ -327,6 +370,7 @@ class GenerationHub:
                         prompt_text=generation.message,
                         completion_text=generation.reply,
                         usage=usage_tuple,
+                        extra_prompt_tokens=doc_prompt_tokens,
                     )
                     usage_tuple = (
                         recorded.prompt_tokens,
@@ -360,10 +404,22 @@ class GenerationHub:
             try:
                 async with AsyncSessionLocal() as stream_db:
                     snapshot = await graph.aget_state(config)
+                    current_messages = list(snapshot.values.get("messages") or [])
+                    if (
+                        bound_seq is not None
+                        and generation.document_ids
+                        and len(current_messages) <= len(previous_messages)
+                    ):
+                        await unbind_documents_from_seq(
+                            stream_db,
+                            chat_id=chat_id,
+                            document_ids=generation.document_ids,
+                            message_seq=bound_seq,
+                        )
                     await sync_messages_with_checkpoint(
                         stream_db,
                         chat_id,
-                        snapshot.values.get("messages") or [],
+                        current_messages,
                     )
             except Exception:
                 logger.exception("Failed to resync messages for chat %s", thread_id)
@@ -375,6 +431,7 @@ class GenerationHub:
             )
             await self._publish(generation, sse({"type": "error", "detail": generation.error}))
         finally:
+            active_document_context.reset(doc_token)
             cancel_generation.reset(token)
             generation.finished.set()
             async with self._guard:
@@ -389,8 +446,10 @@ async def _run_graph_stream(
     config: dict[str, Any],
     queue: asyncio.Queue,
     cancel_event: asyncio.Event,
+    document_context: str = "",
 ) -> None:
     token = cancel_generation.set(cancel_event)
+    doc_token = active_document_context.set(document_context)
     try:
         async for mode, data in graph.astream(
             {"messages": [{"role": "user", "content": message}]},
@@ -402,4 +461,5 @@ async def _run_graph_stream(
     except Exception as exc:
         await queue.put(exc)
     finally:
+        active_document_context.reset(doc_token)
         cancel_generation.reset(token)

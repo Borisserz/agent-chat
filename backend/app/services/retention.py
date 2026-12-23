@@ -10,6 +10,7 @@ from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
 from app.models.chat import Chat
 from app.services.chats import delete_user_chat, list_expired_deleted_chats
+from app.services.documents.storage import get_document_storage
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,10 @@ async def purge_expired_deleted_chats(checkpointer: Any | None = None) -> int:
                 if chat is None or chat.deleted_at is None or chat.deleted_at >= cutoff:
                     continue
                 await delete_user_chat(db, chat)
+            try:
+                await asyncio.to_thread(get_document_storage().delete_prefix, str(chat_id))
+            except Exception:
+                logger.exception("Failed to delete uploaded documents for purged chat %s", chat_id)
             if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
                 try:
                     await checkpointer.adelete_thread(str(chat_id))

@@ -15,6 +15,10 @@ cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
     "cancel_generation",
     default=None,
 )
+active_document_context: ContextVar[str] = ContextVar(
+    "active_document_context",
+    default="",
+)
 
 
 class State(TypedDict):
@@ -34,9 +38,15 @@ def build_graph(checkpointer: BaseCheckpointSaver):
     async def agent(state: State) -> dict:
         assembled: Any = None
         prompt_messages: list[Any] = list(state["messages"])
+        system_messages: list[SystemMessage] = []
         system_prompt = settings.system_prompt.strip()
         if system_prompt:
-            prompt_messages = [SystemMessage(content=system_prompt), *prompt_messages]
+            system_messages.append(SystemMessage(content=system_prompt))
+        doc_ctx = active_document_context.get().strip()
+        if doc_ctx:
+            system_messages.append(SystemMessage(content=doc_ctx))
+        if system_messages:
+            prompt_messages = [*system_messages, *prompt_messages]
         stream = model.astream(prompt_messages)
         iterator = stream.__aiter__()
         cancelled = False

@@ -1,0 +1,502 @@
+"""Application service for document ingestion, lookup, deletion, binding, and LLM context."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import html
+import logging
+import re
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.models.chat import Chat
+from app.models.document import Document
+from app.models.user import User
+from app.schemas.document import materialize_document_image_urls
+from app.services.documents.parser import parse_document
+from app.services.documents.storage import DocumentStorage
+from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+from app.services.documents.types import ParseLimits, ParseWarning
+
+logger = logging.getLogger(__name__)
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_SPLIT_DIRS_RE = re.compile(r"[\\/]")
+
+_TRUNCATION_SUFFIX = "\n...[содержимое обрезано под лимит контекста]"
+_CONTEXT_HEADER = (
+    "В этом чате прикреплены документы. "
+    "Используй их содержимое как источник фактов при ответе пользователю."
+)
+
+MIME_BY_EXT: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+}
+
+_IMAGE_EXT_BY_MIME: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+
+_ERROR_MESSAGES_RU: dict[str, str] = {
+    "file_too_large": "Файл превышает допустимый размер.",
+    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, TXT и MD.",
+    "macro_blocked": "Документы с макросами (.docm или VBA) запрещены из соображений безопасности.",
+    "too_many_pages": "В документе слишком много страниц.",
+    "scanned_pdf": "PDF содержит только сканы без текстового слоя. Загрузите PDF с текстом или DOCX.",
+    "encrypted_pdf": "Файл защищён паролем или зашифрован.",
+    "archive_limit": "Структура файла не прошла проверку безопасности (превышены лимиты архива или XML).",
+    "empty_document": "Документ пуст или не содержит извлекаемого текста.",
+    "invalid_encoding": "Не удалось определить корректную текстовую кодировку файла.",
+    "parse_failed": "Не удалось разобрать документ. Возможно, файл повреждён.",
+    "converter_unavailable": "Конвертация .doc временно недоступна (LibreOffice не найден).",
+    "conversion_timeout": "Превышено время обработки документа.",
+    "chat_file_limit": "Достигнут лимит прикреплённых файлов для этого чата.",
+    "document_not_found": "Документ не найден.",
+    "document_not_ready": "Один из документов ещё не готов к использованию.",
+}
+
+
+class DocumentServiceError(Exception):
+    """Typed service-level document error mapped directly to an HTTP JSON response."""
+
+    def __init__(self, http_status: int, code: str, message: str) -> None:
+        self.http_status = http_status
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+def localize_parse_error(code: str, fallback: str = "") -> str:
+    """Return a user-facing Russian error message for a document error code."""
+    return _ERROR_MESSAGES_RU.get(code) or fallback or _ERROR_MESSAGES_RU["parse_failed"]
+
+
+def _format_pages(pages: tuple[int, ...] | list[int]) -> str:
+    return ", ".join(str(p) for p in pages)
+
+
+def localize_warning(warning: ParseWarning) -> dict[str, Any]:
+    """Convert a ParseWarning into a serialized dict with a localized Russian message."""
+    pages = list(warning.pages)
+    if warning.code == "partial_scan":
+        if pages:
+            message = f"Пропущены страницы-сканы без текстового слоя: {_format_pages(pages)}."
+        else:
+            message = "Часть страниц является сканами без текстового слоя и была пропущена."
+    elif warning.code == "hybrid_ocr_layer":
+        if pages:
+            message = f"На страницах обнаружен OCR-слой поверх скана (возможны опечатки): {_format_pages(pages)}."
+        else:
+            message = "В документе обнаружен OCR-слой поверх скана; возможны неточности распознавания."
+    elif warning.code == "content_truncated":
+        message = "Текст документа был обрезан до максимального допустимого объёма."
+    elif warning.code == "vector_only":
+        if pages:
+            message = f"Страницы содержат векторную графику без текста: {_format_pages(pages)}."
+        else:
+            message = "Документ содержит векторную графику, текст из неё не извлекался."
+    elif warning.code == "images_limit_reached":
+        message = "Достигнут лимит извлечённых изображений; лишние изображения пропущены."
+    else:
+        message = warning.message
+    return {"code": warning.code, "message": message, "pages": pages}
+
+
+def sanitize_display_filename(name: str) -> str:
+    """Strip paths and control characters from an uploaded filename and cap length at 255."""
+    raw = (name or "").replace("\x00", "")
+    parts = [part for part in _SPLIT_DIRS_RE.split(raw) if part]
+    base = parts[-1] if parts else ""
+    base = _CONTROL_CHARS_RE.sub("", base).strip()
+    base = base.strip(".") if base in {".", ".."} else base
+    if not base:
+        return "document"
+    if len(base) <= 255:
+        return base
+    suffix = Path(base).suffix
+    if 0 < len(suffix) < 32:
+        stem = base[: 255 - len(suffix)].rstrip()
+        return f"{stem}{suffix}" if stem else base[:255]
+    return base[:255]
+
+
+def derive_title_from_filename(filename: str) -> str:
+    """Build a human-friendly chat title seed from a document filename."""
+    clean = sanitize_display_filename(filename)
+    stem = Path(clean).stem.strip()
+    return stem or clean
+
+
+async def ingest_chat_document(
+    db: AsyncSession,
+    *,
+    user: User,
+    chat: Chat,
+    filename: str,
+    content_type: str | None,
+    data: bytes,
+    storage: DocumentStorage,
+) -> Document:
+    """Validate, parse, persist artifacts, and save a new Document record for a chat."""
+    del content_type  # Do not trust client-supplied MIME types.
+    settings = get_settings()
+    display_name = sanitize_display_filename(filename)
+    suffix = Path(display_name).suffix.lower()
+
+    existing_count = await db.scalar(
+        select(func.count(Document.id)).where(Document.chat_id == chat.id)
+    )
+    if (existing_count or 0) >= settings.upload_max_files_per_chat:
+        raise DocumentServiceError(
+            409,
+            "chat_file_limit",
+            f"Достигнут лимит файлов для чата ({settings.upload_max_files_per_chat}).",
+        )
+
+    allowed_exts = set(settings.allowed_document_extensions)
+    if ".md" in allowed_exts:
+        allowed_exts.add(".markdown")
+    if suffix != ".docm" and suffix not in allowed_exts:
+        raise DocumentServiceError(
+            415,
+            "unsupported_format",
+            localize_parse_error("unsupported_format"),
+        )
+
+    limits = ParseLimits(
+        max_file_bytes=settings.upload_max_file_bytes,
+        max_pages=settings.upload_max_pages,
+        max_parsed_chars=settings.document_max_parsed_chars,
+        parse_timeout_s=settings.document_parse_timeout_seconds,
+        libreoffice_concurrency=settings.document_libreoffice_concurrency,
+    )
+
+    # Parse completely BEFORE writing anything to disk or DB.
+    parsed = await parse_document(data, display_name, limits=limits)
+
+    doc_id = uuid.uuid4()
+    ext = suffix if suffix in MIME_BY_EXT else f".{parsed.format}"
+    mime_type = MIME_BY_EXT.get(ext, "application/octet-stream")
+    storage_key = f"{chat.id}/{doc_id}{ext}"
+    doc_dir_prefix = f"{chat.id}/{doc_id}"
+
+    final_markdown = materialize_document_image_urls(doc_id, parsed.markdown)
+    token_estimate = estimate_document_tokens(clean_markdown_for_llm(final_markdown))
+    sha256_hex = hashlib.sha256(data).hexdigest()
+    warnings_payload = [localize_warning(w) for w in parsed.warnings]
+
+    images_payload: list[dict[str, Any]] = []
+    files_to_write: list[tuple[str, bytes]] = [(storage_key, data)]
+    for img in parsed.images:
+        img_ext = _IMAGE_EXT_BY_MIME.get(img.mime_type) or Path(img.filename).suffix.lower() or ".bin"
+        img_key = f"{doc_dir_prefix}/images/{img.id}{img_ext}"
+        files_to_write.append((img_key, img.data))
+        images_payload.append(
+            {
+                "id": img.id,
+                "filename": sanitize_display_filename(img.filename),
+                "mime_type": img.mime_type,
+                "width": img.width,
+                "height": img.height,
+                "page": img.page,
+                "alt": img.alt,
+                "storage_key": img_key,
+            }
+        )
+
+    written_keys: list[str] = []
+    try:
+        for key, payload in files_to_write:
+            await asyncio.to_thread(storage.put, key, payload)
+            written_keys.append(key)
+
+        doc = Document(
+            id=doc_id,
+            chat_id=chat.id,
+            user_id=user.id,
+            message_seq=None,
+            original_filename=display_name,
+            ext=ext,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            sha256=sha256_hex,
+            storage_key=storage_key,
+            status="ready",
+            parsed_markdown=final_markdown,
+            char_count=parsed.char_count,
+            token_estimate=token_estimate,
+            page_count=parsed.page_count if parsed.page_count > 0 else None,
+            warnings=warnings_payload,
+            images=images_payload,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(doc)
+        await db.commit()
+        await db.refresh(doc)
+        return doc
+    except Exception:
+        await db.rollback()
+        for key in written_keys:
+            try:
+                await asyncio.to_thread(storage.delete, key)
+            except Exception:
+                logger.exception("Failed to roll back stored file %s", key)
+        if parsed.images:
+            try:
+                await asyncio.to_thread(storage.delete_prefix, doc_dir_prefix)
+            except Exception:
+                logger.exception("Failed to roll back stored directory %s", doc_dir_prefix)
+        raise
+
+
+async def list_chat_documents(db: AsyncSession, chat_id: uuid.UUID) -> list[Document]:
+    """Return all documents attached to a chat ordered by upload time."""
+    result = await db.scalars(
+        select(Document)
+        .where(Document.chat_id == chat_id)
+        .order_by(Document.created_at.asc(), Document.id.asc())
+    )
+    return list(result)
+
+
+async def get_user_document(
+    db: AsyncSession, user_id: uuid.UUID, document_id: uuid.UUID
+) -> Document | None:
+    """Return a document owned by user_id whose chat is not soft-deleted."""
+    return await db.scalar(
+        select(Document)
+        .join(Chat, Chat.id == Document.chat_id)
+        .where(
+            Document.id == document_id,
+            Document.user_id == user_id,
+            Chat.deleted_at.is_(None),
+        )
+    )
+
+
+async def delete_user_document(
+    db: AsyncSession, doc: Document, storage: DocumentStorage
+) -> None:
+    """Delete a document row from DB and remove its original file and extracted images."""
+    storage_key = doc.storage_key
+    doc_dir_prefix = f"{doc.chat_id}/{doc.id}"
+    image_keys = [
+        str(img["storage_key"])
+        for img in (doc.images or [])
+        if isinstance(img, dict) and img.get("storage_key")
+    ]
+    await db.delete(doc)
+    await db.commit()
+
+    try:
+        await asyncio.to_thread(storage.delete, storage_key)
+    except Exception:
+        logger.exception("Failed to delete document file %s", storage_key)
+    for img_key in image_keys:
+        try:
+            await asyncio.to_thread(storage.delete, img_key)
+        except Exception:
+            logger.exception("Failed to delete document image %s", img_key)
+    try:
+        await asyncio.to_thread(storage.delete_prefix, doc_dir_prefix)
+    except Exception:
+        logger.exception("Failed to delete document directory %s", doc_dir_prefix)
+
+
+async def validate_and_bind_documents(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    chat_id: uuid.UUID,
+    document_ids: list[uuid.UUID],
+    message_seq: int | None = None,
+) -> list[Document]:
+    """Validate document ownership/readiness for (user_id, chat_id) and optionally bind to seq."""
+    unique_ids = list(dict.fromkeys(document_ids))
+    if not unique_ids:
+        return []
+    rows = list(
+        await db.scalars(
+            select(Document).where(
+                Document.id.in_(unique_ids),
+                Document.user_id == user_id,
+                Document.chat_id == chat_id,
+            )
+        )
+    )
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(unique_ids):
+        raise DocumentServiceError(
+            404,
+            "document_not_found",
+            localize_parse_error("document_not_found"),
+        )
+    ordered = [by_id[doc_id] for doc_id in unique_ids]
+    for doc in ordered:
+        if doc.status != "ready":
+            raise DocumentServiceError(
+                422,
+                "document_not_ready",
+                localize_parse_error("document_not_ready"),
+            )
+    if message_seq is not None:
+        changed = False
+        for doc in ordered:
+            if doc.message_seq is None:
+                doc.message_seq = message_seq
+                changed = True
+        if changed:
+            await db.commit()
+    return ordered
+
+
+async def unbind_documents_from_seq(
+    db: AsyncSession,
+    *,
+    chat_id: uuid.UUID,
+    document_ids: list[uuid.UUID],
+    message_seq: int,
+) -> None:
+    """Reset message_seq back to NULL if generation fails before checkpoint advances."""
+    unique_ids = list(dict.fromkeys(document_ids))
+    if not unique_ids:
+        return
+    await db.execute(
+        update(Document)
+        .where(
+            Document.chat_id == chat_id,
+            Document.id.in_(unique_ids),
+            Document.message_seq == message_seq,
+        )
+        .values(message_seq=None)
+    )
+    await db.commit()
+
+
+def _truncate_text_to_tokens(text: str, max_tokens: int) -> str:
+    if max_tokens <= 0 or not text:
+        return ""
+    if estimate_document_tokens(text) <= max_tokens:
+        return text
+    # Binary search longest prefix fitting within max_tokens.
+    lo, hi = 0, len(text)
+    best = 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if estimate_document_tokens(text[:mid]) <= max_tokens:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return text[:best].rstrip()
+
+
+def _format_document_xml(
+    *,
+    name: str,
+    doc_type: str,
+    pages: int | None,
+    images: int,
+    truncated: bool,
+    body: str,
+) -> str:
+    safe_name = html.escape(name, quote=True)
+    safe_type = html.escape(doc_type, quote=True)
+    pages_attr = str(pages) if pages is not None else ""
+    truncated_attr = "true" if truncated else "false"
+    return (
+        f'<document name="{safe_name}" type="{safe_type}" '
+        f'pages="{pages_attr}" images="{images}" truncated="{truncated_attr}">\n'
+        f"{body}\n"
+        f"</document>"
+    )
+
+
+async def build_document_context_block(
+    db: AsyncSession, chat_id: uuid.UUID, max_tokens: int
+) -> tuple[str, int]:
+    """Pack all ready chat documents into an XML-delimited LLM system context block."""
+    if max_tokens <= 0:
+        return "", 0
+    rows = list(
+        await db.scalars(
+            select(Document)
+            .where(Document.chat_id == chat_id, Document.status == "ready")
+            .order_by(Document.created_at.asc(), Document.id.asc())
+        )
+    )
+    if not rows:
+        return "", 0
+
+    header_tokens = estimate_document_tokens(_CONTEXT_HEADER)
+    remaining = max_tokens - header_tokens
+    if remaining <= 0:
+        return "", 0
+
+    blocks: list[str] = []
+    for doc in rows:
+        clean_body = clean_markdown_for_llm(doc.parsed_markdown or "").strip()
+        if not clean_body:
+            continue
+        doc_type = doc.ext.lstrip(".").lower()
+        image_count = len(doc.images or [])
+
+        full_block = _format_document_xml(
+            name=doc.original_filename,
+            doc_type=doc_type,
+            pages=doc.page_count,
+            images=image_count,
+            truncated=False,
+            body=clean_body,
+        )
+        full_tokens = estimate_document_tokens(full_block)
+        if full_tokens <= remaining:
+            blocks.append(full_block)
+            remaining -= full_tokens
+            continue
+
+        # Not enough room for full document; truncate its tail if there is space for tags + text.
+        empty_truncated_block = _format_document_xml(
+            name=doc.original_filename,
+            doc_type=doc_type,
+            pages=doc.page_count,
+            images=image_count,
+            truncated=True,
+            body=_TRUNCATION_SUFFIX.lstrip("\n"),
+        )
+        overhead = estimate_document_tokens(empty_truncated_block) + 4
+        body_budget = remaining - overhead
+        if body_budget >= 16:
+            trimmed = _truncate_text_to_tokens(clean_body, body_budget)
+            if trimmed:
+                blocks.append(
+                    _format_document_xml(
+                        name=doc.original_filename,
+                        doc_type=doc_type,
+                        pages=doc.page_count,
+                        images=image_count,
+                        truncated=True,
+                        body=f"{trimmed}{_TRUNCATION_SUFFIX}",
+                    )
+                )
+        break
+
+    if not blocks:
+        return "", 0
+    combined = "\n\n".join([_CONTEXT_HEADER, *blocks])
+    return combined, estimate_document_tokens(combined)

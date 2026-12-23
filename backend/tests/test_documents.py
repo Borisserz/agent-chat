@@ -1,0 +1,671 @@
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, patch
+from uuid import UUID, uuid4
+
+import docx
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from PIL import Image
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.pdfgen import canvas
+from reportlab.platypus import Table, TableStyle
+from sqlalchemy import create_engine, text
+
+from app.agent.graph import active_document_context, build_graph
+from app.core.config import get_settings
+from app.core.database import AsyncSessionLocal
+from app.main import create_app
+from app.models.document import Document
+from app.services.documents.service import build_document_context_block, sanitize_display_filename
+from app.services.documents.storage import LocalDocumentStorage
+from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+
+
+class FakeSnapshot:
+    def __init__(self, messages: list[Any] | None = None) -> None:
+        self.values = {"messages": messages or []}
+
+
+class CapturingFakeGraph:
+    def __init__(self, *, fail_before_checkpoint: bool = False) -> None:
+        self.threads: dict[str, list[Any]] = {}
+        self.captured_contexts: list[str] = []
+        self.captured_messages: list[str] = []
+        self.fail_before_checkpoint = fail_before_checkpoint
+
+    async def aget_state(self, config: dict[str, Any]) -> FakeSnapshot:
+        thread_id = config["configurable"]["thread_id"]
+        return FakeSnapshot(self.threads.get(thread_id, []))
+
+    async def astream(
+        self,
+        payload: dict[str, Any],
+        config: dict[str, Any],
+        stream_mode: list[str] | None = None,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        self.captured_contexts.append(active_document_context.get())
+        user_text = payload["messages"][0]["content"]
+        self.captured_messages.append(user_text)
+        if self.fail_before_checkpoint:
+            raise RuntimeError("simulated provider failure")
+        thread_id = config["configurable"]["thread_id"]
+        history = list(self.threads.get(thread_id, []))
+        history.append(HumanMessage(content=user_text))
+        reply = f"echo:{user_text}"
+        yield ("messages", (AIMessageChunk(content=reply), {}))
+        history.append(AIMessage(content=reply))
+        self.threads[thread_id] = history
+        yield ("values", {"messages": history})
+
+
+@pytest.fixture
+def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    target = tmp_path / "uploads"
+    target.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("UPLOAD_DIR", str(target))
+    monkeypatch.setenv("AUTH_RATE_LIMIT", "1000")
+    monkeypatch.setenv("CHAT_RATE_LIMIT", "1000")
+    monkeypatch.setenv("UPLOAD_RATE_LIMIT", "1000")
+    get_settings.cache_clear()
+    yield target
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def doc_client(upload_dir: Path) -> tuple[TestClient, CapturingFakeGraph, Path]:
+    fake_graph = CapturingFakeGraph()
+    app = create_app()
+    with TestClient(app) as test_client:
+        app.state.graph = fake_graph
+        yield test_client, fake_graph, upload_dir
+
+
+def _signup(client: TestClient, prefix: str) -> dict[str, Any]:
+    email = f"{prefix}-{uuid4().hex[:10]}@example.com"
+    response = client.post(
+        "/api/auth/signup",
+        json={"name": prefix, "email": email, "password": "Password123"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["user"]
+
+
+def _db_sync_engine():
+    url = get_settings().database_url.replace(
+        "postgresql+asyncpg://",
+        "postgresql+psycopg://",
+        1,
+    )
+    return create_engine(url)
+
+
+def _count_docs_in_db(chat_id: str) -> int:
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT count(*) FROM documents WHERE chat_id = :chat_id"),
+                {"chat_id": UUID(chat_id)},
+            ).scalar_one()
+            return int(row)
+    finally:
+        engine.dispose()
+
+
+def _set_chat_deleted_at(chat_id: str, deleted_at: datetime) -> None:
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE chats SET deleted_at = :deleted_at WHERE id = :chat_id"),
+                {"deleted_at": deleted_at, "chat_id": UUID(chat_id)},
+            )
+    finally:
+        engine.dispose()
+
+
+def _png_bytes(size: tuple[int, int] = (96, 72), color: tuple[int, int, int] = (20, 120, 220)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _make_docx_with_table_numbering_and_image() -> bytes:
+    d = docx.Document()
+    d.add_heading("Технический отчёт", level=1)
+    d.add_paragraph("Пункт один", style="List Number")
+    d.add_paragraph("Пункт два", style="List Number")
+    d.add_picture(io.BytesIO(_png_bytes((96, 72))))
+    tbl = d.add_table(rows=2, cols=2)
+    tbl.rows[0].cells[0].text = "Параметр"
+    tbl.rows[0].cells[1].text = "Значение"
+    tbl.rows[1].cells[0].text = "Задержка"
+    tbl.rows[1].cells[1].text = "15ms"
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def _make_digital_pdf_with_table_and_image() -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    width, height = letter
+    c.drawString(60, height - 60, "Quarterly Engineering Summary Report")
+    tbl = Table(
+        [["Metric", "Value"], ["Latency", "12ms"], ["Throughput", "420rps"]],
+        colWidths=[140, 100],
+    )
+    tbl.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 1, colors.black)]))
+    tbl.wrapOn(c, width, height)
+    tbl.drawOn(c, 60, height - 150)
+    c.drawInlineImage(Image.new("RGB", (96, 72), (30, 144, 255)), 60, height - 280, width=96, height=72)
+    c.drawString(60, height - 320, "Closing section with summary facts.")
+    c.save()
+    return buf.getvalue()
+
+
+def _make_scanned_pdf() -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(400, 400))
+    c.drawInlineImage(Image.new("RGB", (300, 300), (240, 240, 240)), 0, 0, width=400, height=400)
+    c.save()
+    return buf.getvalue()
+
+
+def _make_docm_bytes() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("word/document.xml", b"<document/>")
+        zf.writestr("word/vbaProject.bin", b"fake-macro")
+    return buf.getvalue()
+
+
+def test_storage_prevents_path_traversal_and_writes_atomically(tmp_path: Path) -> None:
+    storage = LocalDocumentStorage(tmp_path / "root")
+    storage.put("chat1/doc1.txt", b"hello")
+    assert storage.exists("chat1/doc1.txt")
+    assert storage.get("chat1/doc1.txt") == b"hello"
+
+    storage.put("chat1/doc1/images/img-1.png", b"png")
+    storage.delete_prefix("chat1/doc1")
+    assert not storage.exists("chat1/doc1/images/img-1.png")
+    assert storage.exists("chat1/doc1.txt")
+
+    storage.delete("chat1/doc1.txt")
+    assert not storage.exists("chat1/doc1.txt")
+
+    for bad_key in ("../escape.txt", "/etc/passwd", "a\\b.txt", "ok\x00bad.txt", ""):
+        with pytest.raises(ValueError):
+            storage.put(bad_key, b"x")
+
+
+def test_tokens_and_clean_markdown_for_llm() -> None:
+    cyr_tokens = estimate_document_tokens("Привет мир")
+    lat_tokens = estimate_document_tokens("Hello worl")
+    assert cyr_tokens >= lat_tokens
+    assert estimate_document_tokens("   ") == 0
+
+    raw = "Intro ![Схема архитектуры](/api/documents/1234/images/img-1) and ![Рис](doc-image://img-2)"
+    cleaned = clean_markdown_for_llm(raw)
+    assert "/api/documents/" not in cleaned
+    assert "doc-image://" not in cleaned
+    assert "[Изображение: Схема архитектуры]" in cleaned
+    assert "[Изображение: Рис]" in cleaned
+
+
+def test_sanitize_display_filename() -> None:
+    assert sanitize_display_filename("../../secret/report.pdf") == "report.pdf"
+    assert sanitize_display_filename("C:\\Users\\bob\\отчёт\x00.docx") == "отчёт.docx"
+    assert sanitize_display_filename("...") == "..."
+    assert sanitize_display_filename("..") == "document"
+    long_name = "a" * 300 + ".pdf"
+    sanitized = sanitize_display_filename(long_name)
+    assert len(sanitized) == 255
+    assert sanitized.endswith(".pdf")
+
+
+def test_public_config_includes_document_limits(doc_client: tuple[TestClient, CapturingFakeGraph, Path]) -> None:
+    client, _, _ = doc_client
+    res = client.get("/api/config")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["upload_max_file_bytes"] == get_settings().upload_max_file_bytes
+    assert body["upload_max_files_per_chat"] == get_settings().upload_max_files_per_chat
+    assert ".pdf" in body["upload_allowed_extensions"]
+    assert body["document_context_max_tokens"] == get_settings().document_context_max_tokens
+
+
+def test_upload_formats_preview_images_download_isolation_and_delete(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, upload_dir = doc_client
+    _signup(client, "doc-owner")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    # 1. UTF-8 TXT
+    txt_utf8 = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("заметка.txt", "Привет, это UTF-8 документ.".encode("utf-8"), "text/plain")},
+    )
+    assert txt_utf8.status_code == 201, txt_utf8.text
+    assert txt_utf8.json()["original_filename"] == "заметка.txt"
+
+    # 2. cp1251 TXT
+    txt_cp1251 = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("legacy.txt", "Кириллица в кодировке Windows-1251.".encode("cp1251"), "text/plain")},
+    )
+    assert txt_cp1251.status_code == 201, txt_cp1251.text
+    cp_detail = client.get(f"/api/documents/{txt_cp1251.json()['id']}")
+    assert cp_detail.status_code == 200
+    assert "Кириллица" in cp_detail.json()["parsed_markdown"]
+
+    # 3. Markdown
+    md_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("notes.md", b"# Heading\n\nSome **markdown** content.", "text/markdown")},
+    )
+    assert md_res.status_code == 201, md_res.text
+
+    # 4. DOCX with table + numbering + embedded PNG
+    docx_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "отчёт.docx",
+                _make_docx_with_table_numbering_and_image(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert docx_res.status_code == 201, docx_res.text
+    docx_meta = docx_res.json()
+    docx_id = docx_meta["id"]
+    assert docx_meta["image_count"] == 1
+
+    docx_detail = client.get(f"/api/documents/{docx_id}")
+    assert docx_detail.status_code == 200
+    d_body = docx_detail.json()
+    assert f"/api/documents/{docx_id}/images/img-1" in d_body["parsed_markdown"]
+    assert "doc-image://" not in d_body["parsed_markdown"]
+    assert d_body["images"][0]["url"] == f"/api/documents/{docx_id}/images/img-1"
+    assert "Параметр" in d_body["parsed_markdown"]
+    assert "Пункт один" in d_body["parsed_markdown"]
+
+    img_res = client.get(f"/api/documents/{docx_id}/images/img-1")
+    assert img_res.status_code == 200
+    assert img_res.headers["content-type"] == "image/png"
+    assert img_res.headers["x-content-type-options"] == "nosniff"
+    assert "private" in img_res.headers["cache-control"]
+
+    # Download with Cyrillic filename RFC 5987 safe header
+    dl_res = client.get(f"/api/documents/{docx_id}/download")
+    assert dl_res.status_code == 200
+    assert dl_res.headers["x-content-type-options"] == "nosniff"
+    cd = dl_res.headers["content-disposition"]
+    assert cd.startswith("attachment;")
+    assert "filename*=UTF-8''" in cd
+
+    # 5. Born-digital PDF with table + embedded PNG
+    pdf_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("summary.pdf", _make_digital_pdf_with_table_and_image(), "application/pdf")},
+    )
+    assert pdf_res.status_code == 201, pdf_res.text
+    pdf_id = pdf_res.json()["id"]
+    assert pdf_res.json()["image_count"] == 1
+    pdf_detail = client.get(f"/api/documents/{pdf_id}")
+    assert pdf_detail.status_code == 200
+    assert f"/api/documents/{pdf_id}/images/img-1" in pdf_detail.json()["parsed_markdown"]
+    pdf_img = client.get(f"/api/documents/{pdf_id}/images/img-1")
+    assert pdf_img.status_code == 200
+    assert pdf_img.headers["x-content-type-options"] == "nosniff"
+
+    # 6. RTF-as-.doc via LibreOffice if available
+    if shutil.which("soffice"):
+        rtf = rb"{\rtf1\ansi{\fonttbl\f0 Arial;}\f0\pard Hello from legacy DOC report!\par}"
+        doc_res = client.post(
+            f"/api/chats/{chat_id}/documents",
+            files={"file": ("legacy.doc", rtf, "application/msword")},
+        )
+        assert doc_res.status_code == 201, doc_res.text
+        doc_detail = client.get(f"/api/documents/{doc_res.json()['id']}")
+        assert "Hello from legacy DOC report!" in doc_detail.json()["parsed_markdown"]
+
+    # List endpoint
+    listed = client.get(f"/api/chats/{chat_id}/documents")
+    assert listed.status_code == 200
+    assert any(item["id"] == docx_id for item in listed.json())
+
+    # Cross-user isolation
+    client.post("/api/auth/signout")
+    _signup(client, "doc-intruder")
+    assert client.get(f"/api/documents/{docx_id}").status_code == 404
+    assert client.get(f"/api/documents/{docx_id}/download").status_code == 404
+    assert client.get(f"/api/documents/{docx_id}/images/img-1").status_code == 404
+    assert client.delete(f"/api/documents/{docx_id}").status_code == 404
+    assert client.get(f"/api/chats/{chat_id}/documents").status_code == 404
+
+    # Sign back in as owner? Create a clean delete verification with fresh upload using owner
+    client.post("/api/auth/signout")
+    owner2 = _signup(client, "doc-deleter")
+    assert owner2["id"]
+    chat2 = client.post("/api/chats", json={}).json()
+    up = client.post(
+        f"/api/chats/{chat2['id']}/documents",
+        files={
+            "file": (
+                "del.docx",
+                _make_docx_with_table_numbering_and_image(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up.status_code == 201
+    del_id = up.json()["id"]
+    chat2_dir = upload_dir / chat2["id"]
+    assert (chat2_dir / f"{del_id}.docx").is_file()
+    assert (chat2_dir / del_id / "images" / "img-1.png").is_file()
+
+    # Delete removes DB row, original file, AND image files, and excludes from future turns
+    deleted = client.delete(f"/api/documents/{del_id}")
+    assert deleted.status_code == 204
+    assert _count_docs_in_db(chat2["id"]) == 0
+    assert not (chat2_dir / f"{del_id}.docx").exists()
+    assert not (chat2_dir / del_id).exists()
+
+    with client.stream("POST", "/api/chat", json={"chat_id": chat2["id"], "message": "проверка"}) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    assert fake_graph.captured_contexts[-1] == ""
+
+
+def test_rejections_leave_zero_db_rows_and_zero_files(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, upload_dir = doc_client
+    _signup(client, "doc-reject")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    # 1. 100% scanned PDF -> 422 scanned_pdf
+    r_scan = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("scan.pdf", _make_scanned_pdf(), "application/pdf")},
+    )
+    assert r_scan.status_code == 422
+    assert r_scan.json()["error_code"] == "scanned_pdf"
+    assert r_scan.json()["detail"]
+
+    # 2. .docm -> 422 macro_blocked
+    r_docm = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("evil.docm", _make_docm_bytes(), "application/octet-stream")},
+    )
+    assert r_docm.status_code == 422
+    assert r_docm.json()["error_code"] == "macro_blocked"
+
+    # 3. Unsupported .exe -> 415 unsupported_format
+    r_exe = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("run.exe", b"MZ\x90\x00binary", "application/octet-stream")},
+    )
+    assert r_exe.status_code == 415
+    assert r_exe.json()["error_code"] == "unsupported_format"
+
+    # 4. Oversized -> 413 file_too_large
+    monkeypatch.setenv("UPLOAD_MAX_FILE_BYTES", "100")
+    get_settings.cache_clear()
+    r_big = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("big.txt", b"x" * 250, "text/plain")},
+    )
+    assert r_big.status_code == 413
+    assert r_big.json()["error_code"] == "file_too_large"
+    assert _count_docs_in_db(chat_id) == 0
+    assert list(upload_dir.rglob("*")) == []
+
+    # 5. Chat file limit -> 409 chat_file_limit
+    monkeypatch.setenv("UPLOAD_MAX_FILE_BYTES", "1048576")
+    monkeypatch.setenv("UPLOAD_MAX_FILES_PER_CHAT", "1")
+    get_settings.cache_clear()
+    ok = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("one.txt", b"first doc", "text/plain")},
+    )
+    assert ok.status_code == 201
+    second = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("two.txt", b"second doc", "text/plain")},
+    )
+    assert second.status_code == 409
+    assert second.json()["error_code"] == "chat_file_limit"
+    assert _count_docs_in_db(chat_id) == 1
+
+
+def test_chat_with_documents_doc_only_followup_and_foreign_doc_rejection(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, _ = doc_client
+    _signup(client, "doc-chat-owner")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "квартальный_отчёт.docx",
+                _make_docx_with_table_numbering_and_image(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["id"]
+
+    # Doc-only turn (empty message)
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "", "document_ids": [doc_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+    assert "type" in body and "done" in body
+    ctx = fake_graph.captured_contexts[0]
+    assert '<document name="квартальный_отчёт.docx"' in ctx
+    assert "Технический отчёт" in ctx
+    assert "[Изображение:" in ctx
+    assert "/api/documents/" not in ctx
+
+    detail = client.get(f"/api/chats/{chat_id}").json()
+    assert detail["title"] == "квартальный_отчёт"
+    assert len(detail["documents"]) == 1
+    assert detail["documents"][0]["message_seq"] == 0
+    assert len(detail["messages"][0]["attachments"]) == 1
+    assert detail["messages"][0]["attachments"][0]["id"] == doc_id
+    assert detail["messages"][1]["attachments"] == []
+
+    # Follow-up turn WITHOUT document_ids still sees the chat's attached document!
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "какая там задержка?"},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    assert "Технический отчёт" in fake_graph.captured_contexts[1]
+    assert "[Изображение:" in fake_graph.captured_contexts[1]
+
+    # Foreign document_id rejected
+    client.post("/api/auth/signout")
+    _signup(client, "doc-chat-other")
+    other_chat = client.post("/api/chats", json={}).json()
+    bad = client.post(
+        "/api/chat",
+        json={"chat_id": other_chat["id"], "message": "стеал", "document_ids": [doc_id]},
+    )
+    assert bad.status_code == 404
+
+
+def test_failed_generation_unbinds_document_for_retry(
+    upload_dir: Path,
+) -> None:
+    failing_graph = CapturingFakeGraph(fail_before_checkpoint=True)
+    app = create_app()
+    with TestClient(app) as client:
+        app.state.graph = failing_graph
+        _signup(client, "doc-unbind")
+        chat = client.post("/api/chats", json={}).json()
+        chat_id = chat["id"]
+        up = client.post(
+            f"/api/chats/{chat_id}/documents",
+            files={"file": ("retry.txt", b"retry payload", "text/plain")},
+        )
+        assert up.status_code == 201
+        doc_id = up.json()["id"]
+
+        with client.stream(
+            "POST",
+            "/api/chat",
+            json={"chat_id": chat_id, "message": "попытка 1", "document_ids": [doc_id]},
+        ) as resp:
+            assert resp.status_code == 200
+            body = "".join(resp.iter_text())
+        assert '"type": "error"' in body
+
+        refreshed = client.get(f"/api/documents/{doc_id}").json()
+        assert refreshed["message_seq"] is None
+
+
+def test_purge_deletes_uploaded_files_on_disk(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, upload_dir = doc_client
+    _signup(client, "doc-purge")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("bye.txt", b"temporary file", "text/plain")},
+    )
+    assert up.status_code == 201
+    assert (upload_dir / chat_id).is_dir()
+
+    assert client.delete(f"/api/chats/{chat_id}").status_code == 204
+    _set_chat_deleted_at(
+        chat_id,
+        datetime.now(timezone.utc)
+        - timedelta(days=get_settings().deleted_chat_retention_days + 1),
+    )
+
+    env = os.environ.copy()
+    env["UPLOAD_DIR"] = str(upload_dir)
+    purged = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio; from app.services.retention import purge_expired_deleted_chats; print(asyncio.run(purge_expired_deleted_chats()))",
+        ],
+        text=True,
+        env=env,
+    )
+    assert int(purged.strip()) >= 1
+    assert not (upload_dir / chat_id).exists()
+
+
+async def test_build_graph_injects_document_system_message_without_checkpointing() -> None:
+    received_prompts: list[list[Any]] = []
+
+    class FakeModel:
+        def astream(self, messages: list[Any]):
+            received_prompts.append(list(messages))
+
+            async def _gen():
+                yield AIMessageChunk(content="Ответ по документу")
+
+            return _gen()
+
+    runtime = MagicMock()
+    runtime.model_name = "test-model"
+    runtime.model_api_key = "test-key"
+    runtime.model_path = "http://127.0.0.1:1234/v1"
+    runtime.system_prompt = ""
+
+    saver = InMemorySaver()
+    with patch("app.agent.graph.get_runtime", return_value=runtime), patch(
+        "app.agent.graph.ChatOpenAI", return_value=FakeModel()
+    ):
+        graph = build_graph(saver)
+
+    doc_ctx = '<document name="a.txt" type="txt" pages="" images="0" truncated="false">\nФакт 42\n</document>'
+    config = {"configurable": {"thread_id": "unit-doc-thread"}}
+    token = active_document_context.set(doc_ctx)
+    try:
+        async for _ in graph.astream(
+            {"messages": [{"role": "user", "content": "Что в файле?"}]},
+            config,
+            stream_mode=["messages"],
+        ):
+            pass
+    finally:
+        active_document_context.reset(token)
+
+    assert len(received_prompts) == 1
+    prompt = received_prompts[0]
+    assert isinstance(prompt[0], SystemMessage)
+    assert prompt[0].content == doc_ctx
+    assert isinstance(prompt[1], HumanMessage)
+
+    snapshot = await graph.aget_state(config)
+    stored = snapshot.values.get("messages") or []
+    assert all(not isinstance(m, SystemMessage) for m in stored)
+
+
+async def test_build_document_context_block_truncation(upload_dir: Path) -> None:
+    chat_id = uuid4()
+    user_id = uuid4()
+    doc_a = Document(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="long.txt",
+        ext=".txt",
+        mime_type="text/plain; charset=utf-8",
+        size_bytes=2000,
+        sha256="a" * 64,
+        storage_key=f"{chat_id}/long.txt",
+        status="ready",
+        parsed_markdown="Длинный текст с фактами. " * 200,
+        char_count=5000,
+        token_estimate=2000,
+        page_count=1,
+        warnings=[],
+        images=[],
+    )
+    async with AsyncSessionLocal() as db:
+        # Mock scalars return to test truncation logic cleanly without DB rows
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [doc_a]
+            text_block, est = await build_document_context_block(db, chat_id, max_tokens=160)
+    assert 'truncated="true"' in text_block
+    assert "...[содержимое обрезано под лимит контекста]" in text_block
+    assert 0 < est <= 180

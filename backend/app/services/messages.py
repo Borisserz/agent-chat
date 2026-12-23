@@ -29,13 +29,18 @@ async def list_chat_messages(
     return list(result)
 
 
-def messages_to_public(messages: list[Message]) -> list[dict[str, str | int]]:
+def messages_to_public(
+    messages: list[Message],
+    docs_by_seq: dict[int, list[Any]] | None = None,
+) -> list[dict[str, Any]]:
+    mapping = docs_by_seq or {}
     return [
         {
             "id": str(message.id),
             "role": message.role,
             "text": message.text,
             "seq": message.seq,
+            "attachments": mapping.get(message.seq, []) if message.role == "user" else [],
         }
         for message in messages
         if message.role in {"user", "bot"} and (message.role != "bot" or message.text.strip())

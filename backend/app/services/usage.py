@@ -69,9 +69,10 @@ async def record_token_usage(
     prompt_text: str,
     completion_text: str,
     usage: tuple[int, int, int] | None,
+    extra_prompt_tokens: int = 0,
 ) -> TokenUsage:
     if usage is None:
-        prompt = estimate_tokens(prompt_text)
+        prompt = estimate_tokens(prompt_text) + max(0, extra_prompt_tokens)
         completion = estimate_tokens(completion_text)
         total = prompt + completion
         source = "estimated"

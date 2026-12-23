@@ -52,6 +52,17 @@ class Settings(BaseSettings):
     generation_poll_interval_seconds: float = 0.4
     deleted_chat_retention_days: int = 30
     deleted_chat_purge_interval_seconds: int = 3600
+    upload_dir: str = str(REPO_ROOT / "data" / "uploads")
+    upload_max_file_bytes: int = 20 * 1024 * 1024
+    upload_max_files_per_chat: int = 10
+    upload_max_pages: int = 150
+    upload_rate_limit: int = 20
+    upload_rate_window_seconds: int = 60
+    document_max_parsed_chars: int = 500_000
+    document_context_max_tokens: int = 24_000
+    document_parse_timeout_seconds: float = 60.0
+    document_libreoffice_concurrency: int = 2
+    document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md"
 
     @field_validator("jwt_secret")
     @classmethod
@@ -73,6 +84,13 @@ class Settings(BaseSettings):
         "deleted_chat_retention_days",
         "deleted_chat_purge_interval_seconds",
         "model_context_window",
+        "upload_max_file_bytes",
+        "upload_max_files_per_chat",
+        "upload_max_pages",
+        "upload_rate_limit",
+        "document_max_parsed_chars",
+        "document_context_max_tokens",
+        "document_libreoffice_concurrency",
     )
     @classmethod
     def validate_positive_int(cls, value: int) -> int:
@@ -89,6 +107,19 @@ class Settings(BaseSettings):
     def checkpoint_database_url(self) -> str:
         """Return a psycopg DSN for the LangGraph Postgres saver."""
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+    @property
+    def allowed_document_extensions(self) -> list[str]:
+        """Return normalized lowercase allowed document extensions."""
+        extensions: list[str] = []
+        for raw in self.document_allowed_extensions.split(","):
+            ext = raw.strip().lower()
+            if not ext:
+                continue
+            if not ext.startswith("."):
+                ext = f".{ext}"
+            extensions.append(ext)
+        return extensions
 
 
 @lru_cache

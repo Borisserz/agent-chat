@@ -18,12 +18,14 @@ from app.schemas.chat import (
     ChatSearchHit,
     ChatUpdateRequest,
 )
+from app.schemas.document import DocumentPublic, document_to_public
 from app.services.chats import (
     create_user_chat,
     get_user_chat,
     list_user_chats,
     soft_delete_user_chat,
 )
+from app.services.documents.service import list_chat_documents
 from app.services.folders import get_user_folder
 from app.services.generation import GenerationHub
 from app.services.messages import (
@@ -52,9 +54,16 @@ async def _chat_detail(
     next_message_cursor: int | None = None,
 ) -> ChatDetail:
     usage = await last_chat_usage(db, chat.id)
+    docs = await list_chat_documents(db, chat.id)
+    public_docs = [document_to_public(doc) for doc in docs]
+    docs_by_seq: dict[int, list[DocumentPublic]] = {}
+    for doc_pub in public_docs:
+        if doc_pub.message_seq is not None:
+            docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
-        messages=messages_to_public(stored),
+        messages=messages_to_public(stored, docs_by_seq=docs_by_seq),
+        documents=public_docs,
         generating=generating,
         last_prompt_tokens=usage.prompt_tokens if usage else None,
         last_completion_tokens=usage.completion_tokens if usage else None,

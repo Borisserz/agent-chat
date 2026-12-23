@@ -1,0 +1,213 @@
+import asyncio
+import re
+import uuid
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.rate_limit import enforce_rate_limit
+from app.models.user import User
+from app.schemas.document import (
+    DocumentDetail,
+    DocumentPublic,
+    document_to_detail,
+    document_to_public,
+)
+from app.services.chats import get_user_chat
+from app.services.documents.service import (
+    DocumentServiceError,
+    delete_user_document,
+    get_user_document,
+    ingest_chat_document,
+    list_chat_documents,
+    localize_parse_error,
+    sanitize_display_filename,
+)
+from app.services.documents.storage import get_document_storage
+from app.services.documents.types import DocumentParseError
+
+router = APIRouter(prefix="/api", tags=["documents"])
+
+_READ_CHUNK_BYTES = 64 * 1024
+_ASCII_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _content_disposition(filename: str) -> str:
+    clean = sanitize_display_filename(filename)
+    ascii_fallback = _ASCII_SAFE_RE.sub("_", clean).strip("._") or "document"
+    encoded = quote(clean, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
+
+
+async def _read_upload_capped(file: UploadFile, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    cap = max_bytes + 1
+    while True:
+        chunk = await file.read(min(_READ_CHUNK_BYTES, cap - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise DocumentServiceError(
+                413,
+                "file_too_large",
+                localize_parse_error("file_too_large"),
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _error_response(http_status: int, code: str, detail: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=http_status,
+        content={"detail": detail, "error_code": code},
+    )
+
+
+@router.post(
+    "/chats/{chat_id}/documents",
+    response_model=DocumentPublic,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_document(
+    chat_id: uuid.UUID,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    try:
+        await enforce_rate_limit(
+            db,
+            f"upload:{user.id}",
+            settings.upload_rate_limit,
+            settings.upload_rate_window_seconds,
+        )
+        chat = await get_user_chat(db, user.id, chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+
+        data = await _read_upload_capped(file, settings.upload_max_file_bytes)
+        storage = get_document_storage()
+        doc = await ingest_chat_document(
+            db,
+            user=user,
+            chat=chat,
+            filename=file.filename or "document",
+            content_type=file.content_type,
+            data=data,
+            storage=storage,
+        )
+        return document_to_public(doc)
+    except DocumentParseError as exc:
+        return _error_response(
+            exc.http_status,
+            exc.code,
+            localize_parse_error(exc.code, exc.message),
+        )
+    except DocumentServiceError as exc:
+        return _error_response(exc.http_status, exc.code, exc.message)
+    finally:
+        await file.close()
+
+
+@router.get("/chats/{chat_id}/documents", response_model=list[DocumentPublic])
+async def get_chat_documents(
+    chat_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[DocumentPublic]:
+    chat = await get_user_chat(db, user.id, chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Чат не найден")
+    docs = await list_chat_documents(db, chat.id)
+    return [document_to_public(doc) for doc in docs]
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetail)
+async def get_document(
+    document_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> DocumentDetail:
+    doc = await get_user_document(db, user.id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    return document_to_detail(doc)
+
+
+@router.get("/documents/{document_id}/download")
+async def download_document(
+    document_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    doc = await get_user_document(db, user.id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    storage = get_document_storage()
+    try:
+        content = await asyncio.to_thread(storage.get, doc.storage_key)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Файл документа не найден") from exc
+    return Response(
+        content=content,
+        media_type=doc.mime_type,
+        headers={
+            "Content-Disposition": _content_disposition(doc.original_filename),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/documents/{document_id}/images/{image_id}")
+async def get_document_image(
+    document_id: uuid.UUID,
+    image_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    doc = await get_user_document(db, user.id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    image_meta = next(
+        (
+            entry
+            for entry in (doc.images or [])
+            if isinstance(entry, dict) and str(entry.get("id")) == image_id
+        ),
+        None,
+    )
+    if image_meta is None or not image_meta.get("storage_key"):
+        raise HTTPException(status_code=404, detail="Изображение не найдено")
+    storage = get_document_storage()
+    try:
+        content = await asyncio.to_thread(storage.get, str(image_meta["storage_key"]))
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Файл изображения не найден") from exc
+    return Response(
+        content=content,
+        media_type=str(image_meta.get("mime_type") or "application/octet-stream"),
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(
+    document_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    doc = await get_user_document(db, user.id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    await delete_user_document(db, doc, get_document_storage())

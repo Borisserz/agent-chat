@@ -14,6 +14,11 @@ from app.core.rate_limit import enforce_rate_limit
 from app.models.user import User
 from app.schemas.chat import ChatRequest
 from app.services.chats import get_user_chat
+from app.services.documents.service import (
+    DocumentServiceError,
+    derive_title_from_filename,
+    validate_and_bind_documents,
+)
 from app.services.generation import ChatGeneration, GenerationHub
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -70,10 +75,11 @@ async def chat(
     graph: Any = Depends(get_graph),
 ) -> StreamingResponse:
     settings = get_settings()
-    message = payload.message.strip()
-    if not message:
+    raw_message = payload.message.strip()
+    document_ids = list(dict.fromkeys(payload.document_ids))
+    if not raw_message and not document_ids:
         raise HTTPException(status_code=422, detail="Сообщение не может быть пустым")
-    if len(message) > settings.message_max_length:
+    if len(raw_message) > settings.message_max_length:
         raise HTTPException(
             status_code=422,
             detail=f"Сообщение длиннее {settings.message_max_length} символов",
@@ -90,6 +96,26 @@ async def chat(
     if chat_row is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
+    validated_docs = []
+    if document_ids:
+        try:
+            validated_docs = await validate_and_bind_documents(
+                db,
+                user_id=user.id,
+                chat_id=chat_row.id,
+                document_ids=document_ids,
+                message_seq=None,
+            )
+        except DocumentServiceError as exc:
+            raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
+
+    message = raw_message or "Проанализируй прикреплённые документы."
+    title_override = (
+        derive_title_from_filename(validated_docs[0].original_filename)
+        if not raw_message and validated_docs
+        else None
+    )
+
     if await hub.is_generating(chat_row.id):
         raise HTTPException(status_code=409, detail="В этом чате уже пишется ответ")
 
@@ -100,6 +126,8 @@ async def chat(
             message=message,
             graph=graph,
             checkpointer=getattr(request.app.state, "checkpointer", None),
+            document_ids=document_ids,
+            title_override=title_override,
         )
     except RuntimeError as exc:
         detail = str(exc)

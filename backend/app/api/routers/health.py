@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.runtime import get_runtime
 from app.schemas.chat import PublicConfig
@@ -34,6 +35,7 @@ async def health_check(request: Request, db: AsyncSession = Depends(get_db)) -> 
 async def public_config() -> PublicConfig:
     """Return UI limits and flags sourced from environment settings."""
     settings = get_runtime()
+    base = get_settings()
     return PublicConfig(
         message_max_length=settings.message_max_length,
         search_query_max_length=settings.search_query_max_length,
@@ -43,4 +45,8 @@ async def public_config() -> PublicConfig:
         generation_poll_interval_ms=max(100, int(settings.generation_poll_interval_seconds * 1000)),
         model_name=settings.model_name,
         model_context_window=settings.model_context_window,
+        upload_max_file_bytes=base.upload_max_file_bytes,
+        upload_max_files_per_chat=base.upload_max_files_per_chat,
+        upload_allowed_extensions=base.allowed_document_extensions,
+        document_context_max_tokens=base.document_context_max_tokens,
     )

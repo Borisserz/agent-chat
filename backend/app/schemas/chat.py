@@ -4,10 +4,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.document import DocumentPublic
+
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1)
+    message: str = ""
     chat_id: uuid.UUID
+    document_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class ChatCreateRequest(BaseModel):
@@ -52,10 +55,12 @@ class ChatMessagePublic(BaseModel):
     role: Literal["user", "bot"]
     text: str
     seq: int | None = None
+    attachments: list[DocumentPublic] = Field(default_factory=list)
 
 
 class ChatDetail(ChatPublic):
     messages: list[ChatMessagePublic]
+    documents: list[DocumentPublic] = Field(default_factory=list)
     generating: bool = False
     last_prompt_tokens: int | None = None
     last_completion_tokens: int | None = None
@@ -84,3 +89,9 @@ class PublicConfig(BaseModel):
     generation_poll_interval_ms: int
     model_name: str = ""
     model_context_window: int = 40000
+    upload_max_file_bytes: int = 20 * 1024 * 1024
+    upload_max_files_per_chat: int = 10
+    upload_allowed_extensions: list[str] = Field(
+        default_factory=lambda: [".pdf", ".docx", ".doc", ".txt", ".md"]
+    )
+    document_context_max_tokens: int = 24_000
