@@ -15,7 +15,12 @@ import {
 import {
   estimateDocTokens,
   estimateTextTokensFromChars,
+  getActiveVisionImageIds,
+  getAllAllowedUploadExtensions,
+  isImageDocument,
+  isImageFile,
   mergeUniqueDocuments,
+  normalizeClipboardImageFile,
   parseMarkdownFrontmatter,
   resolveDocumentPreviewMode,
   resolveUploadLimits,
@@ -73,7 +78,7 @@ describe("core/format & documents validation", () => {
     );
     assert.match(
       validateUploadFile({ name: "macro.docm", size: 200 }, 0, limits) ?? "",
-      /Неподдерживаемый формат/,
+      /Формат не поддерживается/,
     );
     assert.match(
       validateUploadFile({ name: "empty.pdf", size: 0 }, 0, limits) ?? "",
@@ -83,6 +88,66 @@ describe("core/format & documents validation", () => {
       validateUploadFile({ name: "huge.pdf", size: 11 * 1024 * 1024 }, 0, limits) ?? "",
       /больше 10 МБ/,
     );
+  });
+
+  it("validates image extensions and separate image byte limit, rejecting svg", () => {
+    const limits = resolveUploadLimits({
+      upload_max_file_bytes: 20 * 1024 * 1024,
+      upload_max_image_bytes: 10 * 1024 * 1024,
+      upload_allowed_extensions: [".pdf", ".md"],
+      upload_allowed_image_extensions: [".png", ".jpg", ".jpeg", ".webp", ".gif"],
+    });
+
+    assert.equal(validateUploadFile({ name: "photo.png", size: 1024 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "PHOTO.JPG", size: 2048 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "shot.webp", size: 4096 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "anim.gif", size: 512 }, 0, limits), null);
+    assert.match(
+      validateUploadFile({ name: "huge.png", size: 11 * 1024 * 1024 }, 0, limits) ?? "",
+      /Изображение превышает лимит 10 МБ/,
+    );
+    assert.match(
+      validateUploadFile({ name: "vector.svg", size: 512 }, 0, limits) ?? "",
+      /Формат не поддерживается/,
+    );
+    assert.deepEqual(getAllAllowedUploadExtensions(limits), [
+      ".pdf",
+      ".md",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".gif",
+    ]);
+  });
+
+  it("detects image documents/files and normalizes generic clipboard image filenames", () => {
+    assert.equal(isImageDocument({ kind: "image", ext: ".png" }), true);
+    assert.equal(isImageDocument({ kind: "document", ext: ".pdf" }), false);
+    assert.equal(isImageDocument({ ext: ".webp" }), true);
+    assert.equal(isImageDocument({ ext: ".docx" }), false);
+
+    assert.equal(isImageFile({ name: "diagram.png", type: "image/png" }), true);
+    assert.equal(isImageFile({ name: "blob", type: "image/jpeg" }), true);
+    assert.equal(isImageFile({ name: "vector.svg", type: "image/svg+xml" }), false);
+    assert.equal(isImageFile({ name: "report.pdf", type: "application/pdf" }), false);
+
+    const fixedNow = new Date(2026, 11, 23, 9, 5, 7);
+    const genericPng = new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" });
+    const normalizedPng = normalizeClipboardImageFile(genericPng, fixedNow);
+    assert.equal(normalizedPng.name, "image-09-05-07.png");
+    assert.equal(normalizedPng.type, "image/png");
+
+    const blobJpg = new File([new Uint8Array([1, 2, 3])], "blob", { type: "image/jpeg" });
+    const normalizedBlob = normalizeClipboardImageFile(blobJpg, fixedNow);
+    assert.equal(normalizedBlob.name, "image-09-05-07.jpg");
+    assert.equal(normalizedBlob.type, "image/jpeg");
+
+    const emptyName = new File([new Uint8Array([1])], "", { type: "image/webp" });
+    assert.equal(normalizeClipboardImageFile(emptyName, fixedNow).name, "image-09-05-07.webp");
+
+    const namedFile = new File([new Uint8Array([1])], "architecture.png", { type: "image/png" });
+    assert.equal(normalizeClipboardImageFile(namedFile, fixedNow), namedFile);
   });
 });
 
@@ -103,6 +168,38 @@ describe("document token estimation & ContextEstimate integration", () => {
       mergeUniqueDocuments([d1], [d1Dup, d2]).map((d) => d.id),
       ["a", "b"],
     );
+  });
+
+  it("caps image tokens to the active vision window while summing all text documents", () => {
+    const textDoc = makeDoc({ id: "doc-1", kind: "document", ext: ".pdf", token_estimate: 500 });
+    const imgs = [1, 2, 3, 4, 5].map((i) =>
+      makeDoc({
+        id: `img-${i}`,
+        kind: "image",
+        ext: ".png",
+        mime_type: "image/png",
+        message_seq: i - 1,
+        token_estimate: 1000,
+        created_at: `2026-01-0${i}T00:00:00Z`,
+      }),
+    );
+
+    const activeIds = getActiveVisionImageIds([textDoc, ...imgs], 4);
+    assert.deepEqual([...activeIds].sort(), ["img-2", "img-3", "img-4", "img-5"]);
+    assert.equal(sumDocumentTokens([textDoc, ...imgs], undefined, 4), 4500);
+
+    // Unsent pending image (message_seq: null) ranks as newest inside the vision window.
+    const pendingImg = makeDoc({
+      id: "img-pending",
+      kind: "image",
+      ext: ".webp",
+      mime_type: "image/webp",
+      message_seq: null,
+      token_estimate: 1000,
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const withPending = getActiveVisionImageIds([pendingImg, ...imgs], 4);
+    assert.deepEqual([...withPending].sort(), ["img-3", "img-4", "img-5", "img-pending"]);
   });
 
   it("combines chat tokens and document tokens in buildContextEstimate cleanly", () => {
@@ -152,6 +249,11 @@ describe("apiUpload & documentApi", () => {
     assert.equal(result.id, "u-1");
 
     assert.equal(documentApi.downloadUrl("doc 1/a"), "/api/documents/doc%201%2Fa/download");
+    assert.equal(documentApi.previewUrl("doc 1/a"), "/api/documents/doc%201%2Fa/preview?size=thumb");
+    assert.equal(
+      documentApi.previewUrl("doc 1/a", "full"),
+      "/api/documents/doc%201%2Fa/preview?size=full",
+    );
 
     globalThis.fetch = (async () =>
       new Response(

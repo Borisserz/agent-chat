@@ -23,6 +23,9 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
   upload_max_file_bytes: 20 * 1024 * 1024,
   upload_max_files_per_chat: 10,
   upload_allowed_extensions: [".pdf", ".docx", ".doc", ".txt", ".md"],
+  upload_allowed_image_extensions: [".png", ".jpg", ".jpeg", ".webp", ".gif"],
+  upload_max_image_bytes: 10 * 1024 * 1024,
+  vision_max_images_per_turn: 4,
   document_context_max_tokens: 24_000,
 };
 

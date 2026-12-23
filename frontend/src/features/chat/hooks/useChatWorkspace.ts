@@ -12,7 +12,7 @@ import {
   estimateMessagesTokens,
   estimateTextTokens,
 } from "../lib/contextEstimate";
-import { sumDocumentTokens } from "../lib/documents";
+import { isImageDocument, sumDocumentTokens } from "../lib/documents";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
@@ -198,9 +198,15 @@ export function useChatWorkspace(userId: string | null) {
 
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
+  const maxVisionImages = config.vision_max_images_per_turn ?? 4;
   const documentTokens = useMemo(
-    () => sumDocumentTokens(documents.allDocuments, documents.limits.maxContextTokens),
-    [documents.allDocuments, documents.limits.maxContextTokens],
+    () =>
+      sumDocumentTokens(
+        documents.allDocuments,
+        documents.limits.maxContextTokens,
+        maxVisionImages,
+      ),
+    [documents.allDocuments, documents.limits.maxContextTokens, maxVisionImages],
   );
   const contextEstimate = useMemo(() => {
     const draftTokens = draft ? estimateTextTokens(draft) : 0;
@@ -235,9 +241,10 @@ export function useChatWorkspace(userId: string | null) {
 
   const requestDeleteDocument = useCallback(
     async (doc: DocumentPublic) => {
+      const isImg = isImageDocument(doc);
       const ok = await confirm({
-        title: "Удалить документ?",
-        eyebrow: "Документы чата",
+        title: isImg ? "Удалить изображение?" : "Удалить документ?",
+        eyebrow: "Файлы чата",
         message: `«${doc.original_filename}» будет удалён из контекста этого чата.`,
         confirmLabel: "Удалить",
         danger: true,

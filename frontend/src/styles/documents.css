@@ -122,6 +122,17 @@ button.doc-chip-main:focus-visible {
   line-height: 1;
 }
 
+.doc-chip-thumb {
+  display: block;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
 .doc-chip.is-error .doc-chip-ext {
   color: var(--danger);
   background: color-mix(in oklch, var(--danger) 10%, transparent);
@@ -503,12 +514,38 @@ button.doc-chip-main:focus-visible {
   color: var(--ink);
 }
 
+.docs-drawer-thumb {
+  display: block;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
 .docs-drawer-item-turn {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.35rem;
   font-size: 0.72rem;
   color: var(--muted);
+}
+
+.docs-drawer-item-muted-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.04rem 0.34rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .docs-drawer-item-turn .doc-chip-warn-dot {
@@ -1204,6 +1241,43 @@ button.doc-chip-main:focus-visible {
 
 .doc-math-matrix.is-cases .doc-math-matrix-table td {
   text-align: left;
+}
+
+/* ——— Full-image lightbox inside preview dialog ——— */
+.doc-image-lightbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  padding: clamp(0.75rem, 2vw, 1.25rem);
+  border-radius: 12px;
+  border: 1px solid var(--rule);
+  background: var(--bg-app);
+}
+
+.doc-image-lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: 74vh;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  object-fit: contain;
+  background-color: var(--sheet);
+  background-image:
+    linear-gradient(45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-2) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
 }
 
 /* ——— Embedded safe images inside document preview ——— */

@@ -27,4 +27,6 @@ export const documentApi = {
     apiJson<void>(`/api/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }),
   downloadUrl: (docId: string): string =>
     `/api/documents/${encodeURIComponent(docId)}/download`,
+  previewUrl: (docId: string, size: "thumb" | "full" = "thumb"): string =>
+    `/api/documents/${encodeURIComponent(docId)}/preview?size=${size}`,
 };

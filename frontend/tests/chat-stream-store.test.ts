@@ -275,6 +275,7 @@ describe("chat/lib/chatStreamStore", () => {
       chat_id: "c-docs",
       document_ids: ["doc-42"],
     });
+    assert.equal(h.getActiveMsgs()[0].text, "Проанализируй прикреплённые документы.");
     assert.equal(h.getActiveMsgs()[0].attachments?.[0].id, "doc-42");
     assert.equal(h.persisted[0].titleSource, "spec.pdf");
 
@@ -285,5 +286,62 @@ describe("chat/lib/chatStreamStore", () => {
       message: "Обычный вопрос",
       chat_id: "c-docs",
     });
+  });
+
+  it("uses natural Russian default prompts for single image, multiple images, and mixed files", async () => {
+    const payloads: ChatSendRequest[] = [];
+    const h = makeHarness({
+      api: {
+        send: async (payload) => {
+          payloads.push(payload);
+          return new Response("");
+        },
+      },
+    });
+    h.setActiveChatId("c-vision");
+
+    const img1: DocumentPublic = {
+      id: "img-1",
+      chat_id: "c-vision",
+      message_seq: null,
+      original_filename: "shot-1.png",
+      ext: ".png",
+      mime_type: "image/png",
+      size_bytes: 4096,
+      status: "ready",
+      kind: "image",
+      width: 1200,
+      height: 800,
+      char_count: 0,
+      token_estimate: 1000,
+      page_count: null,
+      image_count: 0,
+      warnings: [],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const img2: DocumentPublic = { ...img1, id: "img-2", original_filename: "shot-2.webp", ext: ".webp" };
+    const doc: DocumentPublic = {
+      ...img1,
+      id: "doc-1",
+      original_filename: "notes.pdf",
+      ext: ".pdf",
+      mime_type: "application/pdf",
+      kind: "document",
+      width: null,
+      height: null,
+    };
+
+    await h.store.send("", { documentIds: ["img-1"], attachments: [img1] });
+    assert.equal(payloads[0].message, "");
+    assert.equal(h.getActiveMsgs()[0].text, "Опиши и проанализируй прикреплённое изображение.");
+    assert.equal(h.persisted[0].titleSource, "shot-1.png");
+
+    await h.store.send("", { documentIds: ["img-1", "img-2"], attachments: [img1, img2] });
+    assert.equal(payloads[1].message, "");
+    assert.equal(h.getActiveMsgs()[2].text, "Опиши и проанализируй прикреплённые изображения.");
+
+    await h.store.send("", { documentIds: ["img-1", "doc-1"], attachments: [img1, doc] });
+    assert.equal(payloads[2].message, "");
+    assert.equal(h.getActiveMsgs()[4].text, "Проанализируй прикреплённые файлы.");
   });
 });

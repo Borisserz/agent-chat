@@ -26,7 +26,10 @@ import { GenerationBanner } from "./components/GenerationBanner";
 import { useAutoResize } from "./hooks/useAutoResize";
 import { useChatScroll } from "./hooks/useChatScroll";
 import { useChatWorkspace } from "./hooks/useChatWorkspace";
-import { formatAllowedExtensionsLabel } from "./lib/documents";
+import {
+  formatAllowedExtensionsLabel,
+  getAllAllowedUploadExtensions,
+} from "./lib/documents";
 import { Sidebar, type SidebarFooterConfig } from "./sidebar/Sidebar";
 import { SidebarActionsProvider } from "./sidebar/SidebarActionsContext";
 
@@ -182,10 +185,17 @@ export function ChatWorkspace({
   );
 
   const isEmptyHome = workspace.msgs.length === 0;
-  const acceptExtensions = documents.limits.allowedExtensions.join(",");
+  const allAllowedExtensions = useMemo(
+    () => getAllAllowedUploadExtensions(documents.limits),
+    [documents.limits],
+  );
+  const acceptExtensions = useMemo(
+    () => allAllowedExtensions.join(","),
+    [allAllowedExtensions],
+  );
   const formatsLabel = useMemo(
-    () => formatAllowedExtensionsLabel(documents.limits.allowedExtensions),
-    [documents.limits.allowedExtensions],
+    () => formatAllowedExtensionsLabel(allAllowedExtensions),
+    [allAllowedExtensions],
   );
   const docCount = documents.allDocuments.length;
   const anyDocHasWarnings = useMemo(
@@ -231,7 +241,7 @@ export function ChatWorkspace({
   );
 
   const handleAttachFiles = useCallback(
-    (files: FileList) => {
+    (files: FileList | File[]) => {
       void documents.attachFiles(files);
     },
     [documents.attachFiles],
@@ -287,7 +297,7 @@ export function ChatWorkspace({
             <div className="chat-drop-overlay" aria-hidden="true">
               <div className="chat-drop-card">
                 <IconFileText size={26} />
-                <p className="chat-drop-title">Отпустите файлы, чтобы прикрепить</p>
+                <p className="chat-drop-title">Перетащите файлы или изображения</p>
                 <p className="chat-drop-sub">{formatsLabel}</p>
               </div>
             </div>
@@ -336,10 +346,10 @@ export function ChatWorkspace({
                     className={`topbar-docs-btn${workspace.docsDrawerOpen ? " is-active" : ""}`}
                     onClick={() => workspace.setDocsDrawerOpen((open) => !open)}
                     aria-expanded={workspace.docsDrawerOpen}
-                    title="Документы чата"
+                    title="Файлы чата"
                   >
                     <IconFileText size={14} />
-                    <span>Документы · {docCount}</span>
+                    <span>Файлы · {docCount}</span>
                     {anyDocHasWarnings ? (
                       <span className="topbar-docs-dot" aria-label="Есть предупреждения" />
                     ) : null}
@@ -428,6 +438,7 @@ export function ChatWorkspace({
         open={workspace.docsDrawerOpen}
         documents={documents.allDocuments}
         maxContextTokens={documents.limits.maxContextTokens}
+        maxVisionImages={config.vision_max_images_per_turn ?? 4}
         onClose={() => workspace.setDocsDrawerOpen(false)}
         onPreview={workspace.setPreviewDoc}
         onDelete={workspace.requestDeleteDocument}

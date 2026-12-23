@@ -20,5 +20,8 @@ export type PublicConfig = {
   upload_max_file_bytes?: number;
   upload_max_files_per_chat?: number;
   upload_allowed_extensions?: string[];
+  upload_allowed_image_extensions?: string[];
+  upload_max_image_bytes?: number;
+  vision_max_images_per_turn?: number;
   document_context_max_tokens?: number;
 };

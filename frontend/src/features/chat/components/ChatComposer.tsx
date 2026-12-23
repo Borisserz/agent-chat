@@ -5,6 +5,7 @@ import { IconPaperclip, IconSend, IconStop } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
 import type { PendingAttachment } from "../hooks/useChatDocuments";
 import type { ContextEstimate } from "../lib/contextEstimate";
+import { normalizeClipboardImageFile } from "../lib/documents";
 import { AttachmentChip } from "./AttachmentChip";
 import { ContextRing } from "./ContextRing";
 import { useFlipVertical } from "./useFlipVertical";
@@ -24,7 +25,7 @@ type Props = {
   contextEstimate: ContextEstimate;
   lastUserMessage?: string;
   onChatChange: (value: string) => void;
-  onAttachFiles: (files: FileList) => void;
+  onAttachFiles: (files: FileList | File[]) => void;
   onPreviewDocument: (doc: DocumentPublic) => void;
   onRetryAttachment: (localId: string) => void;
   onRemoveAttachment: (localId: string) => void;
@@ -68,7 +69,7 @@ export const ChatComposer = memo(function ChatComposer({
     >
       <div className="composer-stack">
         {pendingAttachments.length > 0 ? (
-          <div className="composer-attachments" aria-label="Прикреплённые документы">
+          <div className="composer-attachments" aria-label="Прикреплённые файлы">
             {pendingAttachments.map((item) => (
               <AttachmentChip
                 key={item.localId}
@@ -76,6 +77,7 @@ export const ChatComposer = memo(function ChatComposer({
                 extOrName={item.doc?.ext ?? item.file.name}
                 status={item.status}
                 doc={item.doc}
+                previewUrl={item.localPreviewUrl}
                 error={item.error}
                 variant="composer"
                 onPreview={onPreviewDocument}
@@ -113,8 +115,8 @@ export const ChatComposer = memo(function ChatComposer({
             className="composer-attach-btn"
             disabled={busy}
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Прикрепить документ"
-            title="Прикрепить документ"
+            aria-label="Прикрепить файл или изображение"
+            title="Прикрепить файл или изображение"
           >
             <IconPaperclip size={17} />
           </button>
@@ -126,12 +128,36 @@ export const ChatComposer = memo(function ChatComposer({
               busy
                 ? "Можно набрать следующий вопрос…"
                 : pendingAttachments.length > 0
-                  ? "Спросите про документ или отправьте…"
+                  ? "Спросите про файл или отправьте…"
                   : "Напишите сообщение…"
             }
             aria-label="Сообщение"
             value={chat}
             onChange={(e) => onChatChange(e.target.value)}
+            onPaste={(e) => {
+              const plainText = e.clipboardData?.getData("text/plain") ?? "";
+              if (plainText.trim() !== "") return;
+              const files: File[] = [];
+              const items = e.clipboardData?.items;
+              if (items && items.length > 0) {
+                for (const item of Array.from(items)) {
+                  if (item.kind === "file" && item.type.startsWith("image/")) {
+                    const file = item.getAsFile();
+                    if (file) files.push(normalizeClipboardImageFile(file));
+                  }
+                }
+              }
+              if (files.length === 0 && e.clipboardData?.files?.length) {
+                for (const file of Array.from(e.clipboardData.files)) {
+                  if (file.type.startsWith("image/")) {
+                    files.push(normalizeClipboardImageFile(file));
+                  }
+                }
+              }
+              if (files.length === 0) return;
+              e.preventDefault();
+              onAttachFiles(files);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Escape" && busy && onStop) {
                 e.preventDefault();

@@ -1,15 +1,17 @@
 /** Compact minimalist attachment chip for staged composer files and message bubbles. */
 
 import { memo } from "react";
+import { documentApi } from "../../../api";
 import { IconRotateCcw, IconX } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
-import { formatDocFormatLabel } from "../lib/documents";
+import { formatDocFormatLabel, isImageDocument } from "../lib/documents";
 
 type Props = {
   filename: string;
   extOrName: string;
   status: "uploading" | "ready" | "error";
   doc?: DocumentPublic;
+  previewUrl?: string;
   error?: string;
   variant?: "composer" | "message";
   onPreview?: (doc: DocumentPublic) => void;
@@ -22,6 +24,7 @@ export const AttachmentChip = memo(function AttachmentChip({
   extOrName,
   status,
   doc,
+  previewUrl,
   error,
   variant = "composer",
   onPreview,
@@ -34,6 +37,11 @@ export const AttachmentChip = memo(function AttachmentChip({
   const warningTitle = hasWarnings
     ? warnings.map((w) => w.message).join("\n")
     : undefined;
+  const thumbSrc =
+    previewUrl ||
+    (status === "ready" && doc && isImageDocument(doc)
+      ? documentApi.previewUrl(doc.id, "thumb")
+      : null);
 
   const statusText =
     status === "uploading"
@@ -46,7 +54,11 @@ export const AttachmentChip = memo(function AttachmentChip({
 
   const innerContent = (
     <>
-      <span className="doc-chip-ext">{formatLabel}</span>
+      {thumbSrc ? (
+        <img className="doc-chip-thumb" src={thumbSrc} alt="" loading="lazy" />
+      ) : (
+        <span className="doc-chip-ext">{formatLabel}</span>
+      )}
       <span className="doc-chip-copy">
         <span className="doc-chip-name" title={filename}>
           {filename}

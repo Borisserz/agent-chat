@@ -17,6 +17,8 @@ export type DocumentImagePublic = {
   url: string;
 };
 
+export type DocumentKind = "document" | "image";
+
 export type DocumentPublic = {
   id: string;
   chat_id: string;
@@ -26,6 +28,9 @@ export type DocumentPublic = {
   mime_type: string;
   size_bytes: number;
   status: "ready" | "parsing" | "failed";
+  kind?: DocumentKind;
+  width?: number | null;
+  height?: number | null;
   char_count: number;
   token_estimate: number;
   page_count: number | null;

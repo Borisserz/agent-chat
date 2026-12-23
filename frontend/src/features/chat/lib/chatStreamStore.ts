@@ -4,7 +4,22 @@ import type { ChatStreamEvent } from "../../../api/sse";
 import { getErrorMessage, isAbortError } from "../../../core/errors";
 import type { ChatMessagePublic, ChatMsg, ChatSendRequest, DocumentPublic } from "../../../types/chat";
 import { toChatMsgs, uid, withGeneratingState } from "./chatMappers";
+import { isImageDocument } from "./documents";
 import { createStreamPacer } from "./streamPacer";
+
+export function getDefaultAttachmentPrompt(attachments: DocumentPublic[]): string {
+  if (attachments.length === 0) return "Проанализируй прикреплённые документы.";
+  const imageCount = attachments.filter((doc) => isImageDocument(doc)).length;
+  if (imageCount === attachments.length) {
+    return imageCount === 1
+      ? "Опиши и проанализируй прикреплённое изображение."
+      : "Опиши и проанализируй прикреплённые изображения.";
+  }
+  if (imageCount > 0) {
+    return "Проанализируй прикреплённые файлы.";
+  }
+  return "Проанализируй прикреплённые документы.";
+}
 
 export type ChatStreamApi = {
   create: () => Promise<{ id: string }>;
@@ -295,11 +310,13 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         return;
       }
 
+      const outgoingText =
+        text || (documentIds.length > 0 ? getDefaultAttachmentPrompt(attachments) : "");
       markBusy(chatId, true);
       const userMsg: ChatMsg = {
         id: uid("u"),
         role: "user",
-        text,
+        text: outgoingText,
         createdAt: Date.now(),
         ...(attachments.length > 0 ? { attachments } : {}),
       };

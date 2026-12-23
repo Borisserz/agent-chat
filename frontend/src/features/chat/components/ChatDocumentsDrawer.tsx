@@ -11,7 +11,10 @@ import {
 } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
 import {
+  DEFAULT_VISION_MAX_IMAGES_PER_TURN,
   formatDocFormatLabel,
+  getActiveVisionImageIds,
+  isImageDocument,
   sumDocumentTokens,
 } from "../lib/documents";
 
@@ -19,6 +22,7 @@ type Props = {
   open: boolean;
   documents: DocumentPublic[];
   maxContextTokens: number;
+  maxVisionImages?: number;
   onClose: () => void;
   onPreview: (doc: DocumentPublic) => void;
   onDelete: (doc: DocumentPublic) => Promise<boolean>;
@@ -29,6 +33,7 @@ export function ChatDocumentsDrawer({
   open,
   documents,
   maxContextTokens,
+  maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
   onClose,
   onPreview,
   onDelete,
@@ -58,8 +63,9 @@ export function ChatDocumentsDrawer({
 
   if (!mounted) return null;
 
-  const totalTokens = sumDocumentTokens(documents, maxContextTokens);
-  const rawTotalTokens = sumDocumentTokens(documents);
+  const totalTokens = sumDocumentTokens(documents, maxContextTokens, maxVisionImages);
+  const rawTotalTokens = sumDocumentTokens(documents, undefined, maxVisionImages);
+  const activeVisionIds = getActiveVisionImageIds(documents, maxVisionImages);
   const fillPct =
     totalTokens === 0
       ? 0
@@ -78,13 +84,13 @@ export function ChatDocumentsDrawer({
         className="docs-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Документы чата"
+        aria-label="Файлы чата"
         data-state={state}
       >
         <header className="docs-drawer-head">
           <div className="docs-drawer-head-copy">
             <h2 className="docs-drawer-title">
-              Документы
+              Файлы
               <span className="docs-drawer-count">{documents.length}</span>
             </h2>
           </div>
@@ -93,7 +99,7 @@ export function ChatDocumentsDrawer({
             type="button"
             className="ui-dialog-close"
             onClick={onClose}
-            aria-label="Закрыть панель документов"
+            aria-label="Закрыть панель файлов"
             title="Закрыть (Esc)"
           >
             <IconX size={16} />
@@ -110,7 +116,7 @@ export function ChatDocumentsDrawer({
           <div
             className="docs-drawer-meter"
             role="progressbar"
-            aria-label="Заполнение контекста документов"
+            aria-label="Заполнение контекста файлов"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={fillPct}
@@ -124,6 +130,12 @@ export function ChatDocumentsDrawer({
 
         <div className="docs-drawer-list">
           {documents.map((doc) => {
+            const isImage = isImageDocument(doc);
+            const outsideVisionWindow =
+              isImage &&
+              doc.status !== "parsing" &&
+              doc.status !== "failed" &&
+              !activeVisionIds.has(doc.id);
             const turnLabel =
               doc.message_seq != null
                 ? `Сообщение #${doc.message_seq + 1}`
@@ -140,15 +152,32 @@ export function ChatDocumentsDrawer({
                   className="docs-drawer-item-main"
                   onClick={() => onPreview(doc)}
                 >
-                  <span className="doc-chip-ext">
-                    {formatDocFormatLabel(doc.ext || doc.original_filename)}
-                  </span>
+                  {isImage ? (
+                    <img
+                      className="docs-drawer-thumb"
+                      src={documentApi.previewUrl(doc.id, "thumb")}
+                      alt=""
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span className="doc-chip-ext">
+                      {formatDocFormatLabel(doc.ext || doc.original_filename)}
+                    </span>
+                  )}
                   <span className="docs-drawer-item-copy">
                     <span className="docs-drawer-item-name" title={doc.original_filename}>
                       {doc.original_filename}
                     </span>
                     <span className="docs-drawer-item-turn">
                       <span>{turnLabel}</span>
+                      {outsideVisionWindow ? (
+                        <span
+                          className="docs-drawer-item-muted-tag"
+                          title={`Модель видит последние ${maxVisionImages} изображения в чате. Удалите лишние, чтобы вернуть это в контекст.`}
+                        >
+                          вне окна
+                        </span>
+                      ) : null}
                       {hasWarnings ? (
                         <span
                           className="doc-chip-warn-dot"
@@ -195,7 +224,7 @@ export function ChatDocumentsDrawer({
             }}
           >
             <IconPlus size={15} />
-            <span>Добавить документ</span>
+            <span>Добавить файл</span>
           </button>
         </footer>
       </aside>
