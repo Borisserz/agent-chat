@@ -15,6 +15,7 @@ type Props = {
   eyebrow?: string;
   subtitle?: string;
   size?: DialogSize;
+  headerActions?: ReactNode;
   footer?: ReactNode;
   bodyRef?: RefObject<HTMLDivElement | null>;
   className?: string;
@@ -31,6 +32,7 @@ export function DialogShell({
   eyebrow,
   subtitle,
   size = "md",
+  headerActions,
   footer,
   bodyRef,
   className,
@@ -58,15 +60,30 @@ export function DialogShell({
               </h2>
               {subtitle ? <p className="ui-dialog-subtitle">{subtitle}</p> : null}
             </div>
-            <button
-              type="button"
-              className="ui-dialog-close"
-              onClick={onClose}
-              aria-label="Закрыть"
-              title="Закрыть (Esc)"
-            >
-              <IconX size={16} />
-            </button>
+            {headerActions ? (
+              <div className="ui-dialog-head-actions">
+                {headerActions}
+                <button
+                  type="button"
+                  className="ui-dialog-close"
+                  onClick={onClose}
+                  aria-label="Закрыть"
+                  title="Закрыть (Esc)"
+                >
+                  <IconX size={16} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="ui-dialog-close"
+                onClick={onClose}
+                aria-label="Закрыть"
+                title="Закрыть (Esc)"
+              >
+                <IconX size={16} />
+              </button>
+            )}
           </header>
 
           <div ref={bodyRef} className={bodyClass}>

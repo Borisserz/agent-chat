@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { documentApi } from "../../../api";
 import { getErrorMessage, isAbortError } from "../../../core/errors";
-import { formatBytes, formatNumber } from "../../../core/format";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import type { ShowToast } from "../../../shared/providers/ToastProvider";
 import { CopyButton } from "../../../shared/ui/CopyButton";
@@ -16,11 +15,7 @@ import {
 } from "../../../shared/ui/icons";
 import { Skeleton } from "../../../shared/ui/Skeleton";
 import type { DocumentDetail, DocumentPublic } from "../../../types/chat";
-import {
-  estimateDocTokens,
-  formatDocFormatLabel,
-  pluralPagesRu,
-} from "../lib/documents";
+import { formatDocFormatLabel } from "../lib/documents";
 
 type Props = {
   doc: DocumentPublic | null;
@@ -78,20 +73,44 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   const shown = detail ?? doc;
   const formatLabel = shown ? formatDocFormatLabel(shown.ext || shown.original_filename) : "";
 
-  const metaParts: string[] = [];
-  if (shown) {
-    metaParts.push(formatBytes(shown.size_bytes));
-    if (shown.page_count && shown.page_count > 0) {
-      metaParts.push(pluralPagesRu(shown.page_count));
-    }
-    if (shown.image_count > 0) {
-      metaParts.push(`${shown.image_count} рис.`);
-    }
-    const tokens = estimateDocTokens(shown);
-    if (tokens > 0) {
-      metaParts.push(`~${formatNumber(tokens)} ток.`);
-    }
-  }
+  const headerActions = shown ? (
+    <>
+      {detail?.parsed_markdown ? (
+        <CopyButton
+          text={detail.parsed_markdown}
+          label="Копировать"
+          copiedLabel="Скопировано"
+          revealLabel
+          className="doc-preview-head-btn"
+          title="Копировать текст"
+          onCopied={() => showToast("Текст документа скопирован", "ok", 2000)}
+        />
+      ) : null}
+      <a
+        className="doc-preview-head-btn is-reveal"
+        href={documentApi.downloadUrl(shown.id)}
+        download={shown.original_filename}
+        aria-label={`Скачать ${shown.original_filename}`}
+      >
+        <IconDownload size={14} />
+        <span className="btn-reveal-track">
+          <span className="btn-reveal-inner">Скачать</span>
+        </span>
+      </a>
+      <button
+        type="button"
+        className="doc-preview-head-btn is-reveal is-danger"
+        onClick={() => void handleDelete()}
+        aria-label={`Удалить ${shown.original_filename}`}
+      >
+        <IconTrash size={14} />
+        <span className="btn-reveal-track">
+          <span className="btn-reveal-inner">Удалить</span>
+        </span>
+      </button>
+      <span className="doc-preview-head-sep" aria-hidden="true" />
+    </>
+  ) : undefined;
 
   return (
     <DialogShell
@@ -99,40 +118,13 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       onClose={onClose}
       eyebrow={formatLabel || "Документ"}
       title={shown?.original_filename ?? "Документ"}
-      subtitle={metaParts.length > 0 ? metaParts.join(" · ") : undefined}
+      headerActions={headerActions}
       size="lg"
       className="doc-preview-dialog"
       bodyClassName="doc-preview-body"
     >
       {shown ? (
         <>
-          <div className="doc-preview-actions">
-            {detail?.parsed_markdown ? (
-              <CopyButton
-                text={detail.parsed_markdown}
-                label="Копировать текст"
-                copiedLabel="Скопировано"
-                onCopied={() => showToast("Текст документа скопирован", "ok", 2000)}
-              />
-            ) : null}
-            <a
-              className="ui-btn ui-btn--secondary ui-btn--sm doc-preview-download"
-              href={documentApi.downloadUrl(shown.id)}
-              download={shown.original_filename}
-            >
-              <IconDownload size={14} />
-              <span>Скачать</span>
-            </a>
-            <button
-              type="button"
-              className="ui-btn ui-btn--ghost ui-btn--sm doc-preview-delete"
-              onClick={() => void handleDelete()}
-            >
-              <IconTrash size={14} />
-              <span>Удалить из чата</span>
-            </button>
-          </div>
-
           {shown.warnings.length > 0 ? (
             <div className="doc-preview-warnings" role="alert">
               <IconAlertTriangle size={15} className="doc-preview-warn-ico" />

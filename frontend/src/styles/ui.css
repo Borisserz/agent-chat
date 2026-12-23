@@ -309,6 +309,14 @@
 
 .ui-dialog-head-copy {
   min-width: 0;
+  flex: 1;
+}
+
+.ui-dialog-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
 }
 
 .ui-dialog-eyebrow {

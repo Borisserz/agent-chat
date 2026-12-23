@@ -62,7 +62,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   key={doc.id}
                   filename={doc.original_filename}
                   extOrName={doc.ext || doc.original_filename}
-                  sizeBytes={doc.size_bytes}
                   status="ready"
                   doc={doc}
                   variant="message"

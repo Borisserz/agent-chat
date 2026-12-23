@@ -1,19 +1,13 @@
 /** Compact minimalist attachment chip for staged composer files and message bubbles. */
 
 import { memo } from "react";
-import { formatBytes, formatNumber } from "../../../core/format";
 import { IconRotateCcw, IconX } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
-import {
-  estimateDocTokens,
-  formatDocFormatLabel,
-  pluralPagesRu,
-} from "../lib/documents";
+import { formatDocFormatLabel } from "../lib/documents";
 
 type Props = {
   filename: string;
   extOrName: string;
-  sizeBytes: number;
   status: "uploading" | "ready" | "error";
   doc?: DocumentPublic;
   error?: string;
@@ -26,7 +20,6 @@ type Props = {
 export const AttachmentChip = memo(function AttachmentChip({
   filename,
   extOrName,
-  sizeBytes,
   status,
   doc,
   error,
@@ -42,22 +35,12 @@ export const AttachmentChip = memo(function AttachmentChip({
     ? warnings.map((w) => w.message).join("\n")
     : undefined;
 
-  let metaText = formatBytes(sizeBytes);
-  if (status === "uploading") {
-    metaText = "Обработка…";
-  } else if (status === "error") {
-    metaText = error || "Ошибка загрузки";
-  } else if (doc) {
-    const parts: string[] = [formatBytes(doc.size_bytes)];
-    if (doc.page_count && doc.page_count > 0) {
-      parts.push(pluralPagesRu(doc.page_count));
-    }
-    const tokens = estimateDocTokens(doc);
-    if (tokens > 0) {
-      parts.push(`~${formatNumber(tokens)} ток.`);
-    }
-    metaText = parts.join(" · ");
-  }
+  const statusText =
+    status === "uploading"
+      ? "Загрузка…"
+      : status === "error"
+        ? error || "Ошибка загрузки"
+        : null;
 
   const canPreview = status === "ready" && Boolean(doc && onPreview);
 
@@ -68,12 +51,14 @@ export const AttachmentChip = memo(function AttachmentChip({
         <span className="doc-chip-name" title={filename}>
           {filename}
         </span>
-        <span
-          className={`doc-chip-meta${status === "error" ? " is-error" : ""}`}
-          title={status === "error" ? error : metaText}
-        >
-          {metaText}
-        </span>
+        {statusText ? (
+          <span
+            className={`doc-chip-meta${status === "error" ? " is-error" : ""}`}
+            title={status === "error" ? statusText : undefined}
+          >
+            {statusText}
+          </span>
+        ) : null}
       </span>
       {status === "uploading" ? (
         <span className="doc-spinner" aria-label="Загрузка" />

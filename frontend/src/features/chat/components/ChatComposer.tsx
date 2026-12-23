@@ -74,7 +74,6 @@ export const ChatComposer = memo(function ChatComposer({
                 key={item.localId}
                 filename={item.doc?.original_filename ?? item.file.name}
                 extOrName={item.doc?.ext ?? item.file.name}
-                sizeBytes={item.doc?.size_bytes ?? item.file.size}
                 status={item.status}
                 doc={item.doc}
                 error={item.error}

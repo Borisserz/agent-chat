@@ -2,10 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { documentApi } from "../../../api";
-import { formatBytes, formatNumber } from "../../../core/format";
+import { formatNumber } from "../../../core/format";
 import { usePresence } from "../../../shared/hooks/usePresence";
 import {
-  IconAlertTriangle,
   IconDownload,
   IconPlus,
   IconTrash,
@@ -13,9 +12,7 @@ import {
 } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
 import {
-  estimateDocTokens,
   formatDocFormatLabel,
-  pluralPagesRu,
   sumDocumentTokens,
 } from "../lib/documents";
 
@@ -114,17 +111,6 @@ export function ChatDocumentsDrawer({
 
         <div className="docs-drawer-list">
           {documents.map((doc) => {
-            const parts: string[] = [formatBytes(doc.size_bytes)];
-            if (doc.page_count && doc.page_count > 0) {
-              parts.push(pluralPagesRu(doc.page_count));
-            }
-            if (doc.image_count > 0) {
-              parts.push(`${doc.image_count} рис.`);
-            }
-            const tokens = estimateDocTokens(doc);
-            if (tokens > 0) {
-              parts.push(`~${formatNumber(tokens)} ток.`);
-            }
             const turnLabel =
               doc.message_seq != null
                 ? `Сообщение #${doc.message_seq + 1}`
@@ -148,17 +134,15 @@ export function ChatDocumentsDrawer({
                     <span className="docs-drawer-item-name" title={doc.original_filename}>
                       {doc.original_filename}
                     </span>
-                    <span className="docs-drawer-item-meta">{parts.join(" · ")}</span>
                     <span className="docs-drawer-item-turn">
                       <span>{turnLabel}</span>
                       {hasWarnings ? (
                         <span
-                          className="docs-drawer-warn-badge"
+                          className="doc-chip-warn-dot"
+                          role="img"
+                          aria-label={warnText}
                           title={warnText}
-                        >
-                          <IconAlertTriangle size={11} />
-                          <span>Предупреждение</span>
-                        </span>
+                        />
                       ) : null}
                     </span>
                   </span>
