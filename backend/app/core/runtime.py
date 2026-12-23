@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.secrets import decrypt_secret, encrypt_secret
 from app.models.app_setting import AppSetting
 
 RUNTIME_KEYS = (
@@ -17,9 +19,14 @@ RUNTIME_KEYS = (
     "model_path",
     "signup_enabled",
     "deleted_chat_retention_days",
+    "system_prompt",
+    "model_context_window",
 )
+GRAPH_KEYS = {"model_api_key", "model_name", "model_path", "system_prompt"}
+SECRET_KEYS = {"model_api_key"}
 
 _overrides: dict[str, str] = {}
+_loaded_stamp: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,8 @@ class RuntimeSettings:
     folder_name_max_length: int
     generation_poll_interval_seconds: float
     stream_persist_interval_seconds: float
+    system_prompt: str
+    model_context_window: int
 
 
 def _as_bool(value: str, fallback: bool) -> bool:
@@ -48,15 +57,22 @@ def _as_bool(value: str, fallback: bool) -> bool:
     return fallback
 
 
+def _as_int(value: str, fallback: int) -> int:
+    try:
+        return max(1, int(value))
+    except ValueError:
+        return fallback
+
+
 def get_runtime() -> RuntimeSettings:
     """Return env settings merged with persisted admin overrides."""
     base = get_settings()
     retention = base.deleted_chat_retention_days
     if "deleted_chat_retention_days" in _overrides:
-        try:
-            retention = max(1, int(_overrides["deleted_chat_retention_days"]))
-        except ValueError:
-            retention = base.deleted_chat_retention_days
+        retention = _as_int(_overrides["deleted_chat_retention_days"], retention)
+    context_window = base.model_context_window
+    if "model_context_window" in _overrides:
+        context_window = _as_int(_overrides["model_context_window"], context_window)
     return RuntimeSettings(
         model_api_key=_overrides.get("model_api_key", base.model_api_key),
         model_name=_overrides.get("model_name", base.model_name),
@@ -76,6 +92,8 @@ def get_runtime() -> RuntimeSettings:
         folder_name_max_length=base.folder_name_max_length,
         generation_poll_interval_seconds=base.generation_poll_interval_seconds,
         stream_persist_interval_seconds=base.stream_persist_interval_seconds,
+        system_prompt=_overrides.get("system_prompt", base.system_prompt),
+        model_context_window=context_window,
     )
 
 
@@ -88,30 +106,66 @@ def mask_api_key(value: str) -> str:
     return f"{key[:4]}…{key[-4:]}"
 
 
+def _decode_override(key: str, value: str) -> str:
+    if key in SECRET_KEYS:
+        return decrypt_secret(value)
+    return value
+
+
+def _encode_override(key: str, value: str) -> str:
+    if key in SECRET_KEYS:
+        return encrypt_secret(value)
+    return value
+
+
+async def _settings_stamp(db: AsyncSession) -> datetime | None:
+    return await db.scalar(select(func.max(AppSetting.updated_at)))
+
+
 async def load_runtime_overrides(db: AsyncSession) -> None:
     """Load persisted overrides into process memory."""
-    rows = await db.scalars(select(AppSetting))
+    global _loaded_stamp
+    rows = list(await db.scalars(select(AppSetting)))
     _overrides.clear()
+    dirty = False
     for row in rows:
-        if row.key in RUNTIME_KEYS:
-            _overrides[row.key] = row.value
+        if row.key not in RUNTIME_KEYS:
+            continue
+        decoded = _decode_override(row.key, row.value)
+        _overrides[row.key] = decoded
+        if row.key in SECRET_KEYS and row.value and not row.value.startswith("fernet:"):
+            row.value = encrypt_secret(decoded)
+            dirty = True
+    if dirty:
+        await db.commit()
+    _loaded_stamp = await _settings_stamp(db)
+
+
+async def refresh_runtime_if_stale(db: AsyncSession) -> bool:
+    """Reload overrides when another worker persisted a newer revision."""
+    stamp = await _settings_stamp(db)
+    if stamp == _loaded_stamp:
+        return False
+    await load_runtime_overrides(db)
+    return True
 
 
 async def save_runtime_overrides(db: AsyncSession, updates: dict[str, Any]) -> RuntimeSettings:
     """Persist selected overrides and refresh the in-memory overlay."""
-    from datetime import datetime, timezone
-
     now = datetime.now(timezone.utc)
     for key, value in updates.items():
         if key not in RUNTIME_KEYS:
             continue
         stored = "" if value is None else str(value)
+        encoded = _encode_override(key, stored)
         row = await db.get(AppSetting, key)
         if row is None:
-            db.add(AppSetting(key=key, value=stored, updated_at=now))
+            db.add(AppSetting(key=key, value=encoded, updated_at=now))
         else:
-            row.value = stored
+            row.value = encoded
             row.updated_at = now
         _overrides[key] = stored
     await db.commit()
+    global _loaded_stamp
+    _loaded_stamp = await _settings_stamp(db)
     return get_runtime()

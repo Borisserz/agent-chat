@@ -82,13 +82,14 @@ export function ArchiveUsersTable({
                 <th>Пользователь</th>
                 <th>Роль</th>
                 <th>Создан</th>
+                <th>Активность</th>
                 <th>Чаты</th>
                 <th className="is-right">Действие</th>
               </tr>
             </thead>
             <tbody>
               {users.map((user) => {
-                const activeCount = Math.max(0, user.chat_count - user.deleted_chat_count);
+                const activeCount = user.active_chat_count;
                 return (
                 <tr
                   key={user.id}
@@ -118,6 +119,9 @@ export function ArchiveUsersTable({
                   </td>
                   <td className="admin-td-muted admin-td-num">
                     {formatDateShort(user.created_at)}
+                  </td>
+                  <td className="admin-td-muted admin-td-num">
+                    {user.last_active_at ? formatDateShort(user.last_active_at) : "—"}
                   </td>
                   <td className="admin-td-num" title={`Всего: ${user.chat_count}`}>
                     <span className="admin-chats-stat">

@@ -3,7 +3,7 @@
 import type {
   AdminChat,
   AdminChatDetail,
-  AdminModel,
+  AdminModelList,
   AdminModelProbe,
   AdminModelTest,
   AdminSettings,
@@ -23,12 +23,18 @@ export const adminApi = {
     apiJson<AdminChat>(`/api/admin/chats/${encodeURIComponent(chatId)}/restore`, {
       method: "POST",
     }),
-  usage: () => apiJson<AdminUsage>("/api/admin/usage"),
+  usage: (params?: { from?: string; to?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.from) query.set("from", params.from);
+    if (params?.to) query.set("to", params.to);
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return apiJson<AdminUsage>(`/api/admin/usage${suffix}`);
+  },
   settings: () => apiJson<AdminSettings>("/api/admin/settings"),
   saveSettings: (payload: AdminSettingsUpdate) =>
     apiJson<AdminSettings>("/api/admin/settings", jsonInit("PATCH", payload)),
   models: (payload: AdminModelProbe = {}) =>
-    apiJson<AdminModel[]>("/api/admin/models", jsonInit("POST", payload)),
+    apiJson<AdminModelList>("/api/admin/models", jsonInit("POST", payload)),
   testModel: (payload: AdminModelProbe = {}) =>
     apiJson<AdminModelTest>("/api/admin/models/test", jsonInit("POST", payload)),
 };

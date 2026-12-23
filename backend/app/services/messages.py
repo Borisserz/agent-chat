@@ -12,18 +12,31 @@ from app.models.chat import Chat
 from app.models.message import Message
 
 
-async def list_chat_messages(db: AsyncSession, chat_id: uuid.UUID) -> list[Message]:
-    result = await db.scalars(
-        select(Message)
-        .where(Message.chat_id == chat_id)
-        .order_by(Message.seq.asc(), Message.created_at.asc(), Message.id.asc())
-    )
+async def list_chat_messages(
+    db: AsyncSession,
+    chat_id: uuid.UUID,
+    *,
+    limit: int | None = None,
+    after_seq: int | None = None,
+) -> list[Message]:
+    stmt = select(Message).where(Message.chat_id == chat_id)
+    if after_seq is not None:
+        stmt = stmt.where(Message.seq > after_seq)
+    stmt = stmt.order_by(Message.seq.asc(), Message.created_at.asc(), Message.id.asc())
+    if limit is not None:
+        stmt = stmt.limit(limit + 1)
+    result = await db.scalars(stmt)
     return list(result)
 
 
-def messages_to_public(messages: list[Message]) -> list[dict[str, str]]:
+def messages_to_public(messages: list[Message]) -> list[dict[str, str | int]]:
     return [
-        {"id": str(message.id), "role": message.role, "text": message.text}
+        {
+            "id": str(message.id),
+            "role": message.role,
+            "text": message.text,
+            "seq": message.seq,
+        }
         for message in messages
         if message.role in {"user", "bot"} and (message.role != "bot" or message.text.strip())
     ]
@@ -214,7 +227,7 @@ async def align_cancelled_turn(
     if removals:
         await graph.aupdate_state(config, {"messages": removals})
     additions: list[Any] = [HumanMessage(content=user_text)]
-    reply = partial_reply.strip() or last_ai_text(current)
+    reply = partial_reply.strip() or last_ai_text(extras)
     if reply:
         additions.append(AIMessage(content=reply))
     await graph.aupdate_state(config, {"messages": additions})

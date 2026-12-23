@@ -4,6 +4,7 @@ export type ChatMessagePublic = {
   id: string;
   role: "user" | "bot";
   text: string;
+  seq?: number | null;
 };
 
 export type ChatMsg = ChatMessagePublic & {
@@ -16,8 +17,9 @@ export type ChatMsg = ChatMessagePublic & {
 export type ChatSearchHit = {
   chat_id: string;
   title: string;
-  message_id: string;
-  role: string;
+  message_id: string | null;
+  message_seq: number | null;
+  role: "user" | "bot" | null;
   text: string;
   snippet: string;
   created_at: string;
@@ -52,6 +54,11 @@ export type FolderPublic = {
 export type ChatDetail = ChatPublic & {
   messages: ChatMessagePublic[];
   generating: boolean;
+  last_prompt_tokens?: number | null;
+  last_completion_tokens?: number | null;
+  last_total_tokens?: number | null;
+  context_tokens?: number | null;
+  next_message_cursor?: number | null;
 };
 
 export type HistoryItem = {

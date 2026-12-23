@@ -10,7 +10,9 @@ export type AdminUser = {
   is_active: boolean;
   created_at: string;
   chat_count: number;
+  active_chat_count: number;
   deleted_chat_count: number;
+  last_active_at: string | null;
 };
 
 export type AdminChat = ChatPublic & {
@@ -21,6 +23,10 @@ export type AdminChat = ChatPublic & {
 export type AdminChatDetail = AdminChat & {
   messages: ChatMessagePublic[];
   generating: boolean;
+  last_prompt_tokens?: number | null;
+  last_completion_tokens?: number | null;
+  last_total_tokens?: number | null;
+  context_tokens?: number | null;
 };
 
 export type AdminSettings = {
@@ -30,6 +36,8 @@ export type AdminSettings = {
   has_api_key: boolean;
   signup_enabled: boolean;
   deleted_chat_retention_days: number;
+  system_prompt: string;
+  model_context_window: number;
 };
 
 export type AdminSettingsUpdate = {
@@ -39,11 +47,19 @@ export type AdminSettingsUpdate = {
   clear_api_key?: boolean;
   signup_enabled?: boolean;
   deleted_chat_retention_days?: number;
+  system_prompt?: string;
+  model_context_window?: number;
 };
 
 export type AdminModel = {
   id: string;
   owned_by: string;
+  context_length?: number | null;
+};
+
+export type AdminModelList = {
+  models: AdminModel[];
+  truncated: boolean;
 };
 
 export type AdminModelProbe = {

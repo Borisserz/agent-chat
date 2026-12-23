@@ -23,6 +23,8 @@ export function useChatWorkspace(userId: string | null) {
     () => typeof window !== "undefined" && window.innerWidth < 1024,
   );
   const [draft, setDraft] = useState("");
+  const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
+  const [contextTokens, setContextTokens] = useState<number | null>(null);
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
 
   const history = useChatHistory({ userId, showToast });
@@ -44,11 +46,13 @@ export function useChatWorkspace(userId: string | null) {
   });
 
   const openHistoryItem = useCallback(
-    (item: HistoryItem) => {
+    (item: HistoryItem, target?: { messageId?: string | null }) => {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
         setSidebarCollapsed(true);
       }
+      setFocusMessageId(target?.messageId ?? null);
       void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
+        if (result?.contextTokens != null) setContextTokens(result.contextTokens);
         if (result?.generating) {
           void session.attach(result.chatId, result.messages);
         }
@@ -117,10 +121,11 @@ export function useChatWorkspace(userId: string | null) {
   );
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
-  const contextEstimate = useMemo(
-    () => buildContextEstimate(historyTokens + (draft ? estimateTextTokens(draft) : 0)),
-    [historyTokens, draft],
-  );
+  const contextEstimate = useMemo(() => {
+    const estimated = historyTokens + (draft ? estimateTextTokens(draft) : 0);
+    const tokens = !draft && contextTokens != null ? Math.max(contextTokens, estimated) : estimated;
+    return buildContextEstimate(tokens, config.model_context_window ?? 40_000);
+  }, [historyTokens, draft, contextTokens, config.model_context_window]);
   const overLimit = draft.trim().length > config.message_max_length;
   const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;
 
@@ -130,6 +135,8 @@ export function useChatWorkspace(userId: string | null) {
     }
     history.startNewChat();
     setDraft("");
+    setFocusMessageId(null);
+    setContextTokens(null);
   }, [history.startNewChat]);
 
   const chatHandlers = useMemo(
@@ -183,6 +190,7 @@ export function useChatWorkspace(userId: string | null) {
     composerBusy,
     otherBusyIds,
     contextEstimate,
+    focusMessageId,
     overLimit,
     canSend,
     startNewChat,

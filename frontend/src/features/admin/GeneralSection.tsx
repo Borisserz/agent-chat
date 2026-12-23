@@ -34,11 +34,13 @@ function parseRetention(raw: string): { value: number | null; error: string | nu
 export function GeneralSection({ onError }: Props) {
   const [signup, setSignup] = useState(true);
   const [retentionDraft, setRetentionDraft] = useState("30");
+  const [systemPrompt, setSystemPrompt] = useState("");
   const [saving, setSaving] = useState(false);
 
   const hydrate = useCallback((next: AdminSettings) => {
     setSignup(next.signup_enabled);
     setRetentionDraft(String(next.deleted_chat_retention_days));
+    setSystemPrompt(next.system_prompt ?? "");
   }, []);
 
   const {
@@ -58,7 +60,8 @@ export function GeneralSection({ onError }: Props) {
   const isDirty = Boolean(
     settings &&
       (signup !== settings.signup_enabled ||
-        retentionDraft.trim() !== String(settings.deleted_chat_retention_days)),
+        retentionDraft.trim() !== String(settings.deleted_chat_retention_days) ||
+        systemPrompt !== (settings.system_prompt ?? "")),
   );
 
   function resetDraft() {
@@ -75,6 +78,7 @@ export function GeneralSection({ onError }: Props) {
         {
           signup_enabled: signup,
           deleted_chat_retention_days: retention.value,
+          system_prompt: systemPrompt,
         },
         "Не удалось сохранить настройки",
       );
@@ -153,6 +157,26 @@ export function GeneralSection({ onError }: Props) {
             </div>
           ) : null}
         </div>
+      </div>
+
+      <div className="admin-setting-row admin-setting-row-stack">
+        <div className="admin-setting-copy">
+          <strong>Системный промпт</strong>
+          <small>
+            Добавляется перед историей каждого чата. Пустое поле оставляет поведение модели по умолчанию.
+          </small>
+        </div>
+        <textarea
+          className="admin-prompt-input"
+          rows={5}
+          aria-label="Системный промпт"
+          value={systemPrompt}
+          onChange={(event) => {
+            setSystemPrompt(event.target.value);
+            clearSavedNotice();
+          }}
+          placeholder="Например: отвечай кратко и по делу"
+        />
       </div>
 
       <DirtySaveBar

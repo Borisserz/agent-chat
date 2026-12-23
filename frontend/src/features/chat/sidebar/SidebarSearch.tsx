@@ -11,7 +11,7 @@ type Props = {
   searching: boolean;
   error?: boolean;
   maxLength: number;
-  onOpenHistory: (item: HistoryItem) => void;
+  onOpenHistory: (item: HistoryItem, target?: { messageId?: string | null }) => void;
 };
 
 export function SidebarSearchInput({
@@ -77,16 +77,19 @@ export function SidebarSearchResults({
       {hits.map((hit) => {
         const snippet = hit.snippet || hit.text;
         return (
-          <li key={hit.message_id} className="hist-row">
+          <li key={`${hit.chat_id}:${hit.message_id ?? "title"}:${hit.message_seq ?? 0}`} className="hist-row">
             <button
               type="button"
               className="sidebar-history-item"
               onClick={() =>
-                onOpenHistory({
-                  id: hit.chat_id,
-                  title: hit.title,
-                  savedAt: Date.parse(hit.created_at) || Date.now(),
-                })
+                onOpenHistory(
+                  {
+                    id: hit.chat_id,
+                    title: hit.title,
+                    savedAt: Date.parse(hit.created_at) || Date.now(),
+                  },
+                  { messageId: hit.message_id },
+                )
               }
               title={snippet}
             >

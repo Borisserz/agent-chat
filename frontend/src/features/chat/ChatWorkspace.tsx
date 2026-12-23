@@ -69,10 +69,15 @@ export function ChatWorkspace({
   );
 
   const composerMultiline = useAutoResize(workspace.draft, chatRef);
+  useEffect(() => {
+    if (workspace.focusMessageId) stickBottom.current = false;
+  }, [workspace.focusMessageId]);
+
   const { showScrollBottom, scrollToBottom } = useChatScroll({
     msgs: workspace.msgs,
     messagesRef,
     stickBottom,
+    holdPosition: Boolean(workspace.focusMessageId),
   });
 
   const lastUserMessage = useMemo(() => {
@@ -210,6 +215,11 @@ export function ChatWorkspace({
                     {workspace.chatTitle}
                   </h1>
                 ) : null}
+                {config.model_name ? (
+                  <span className="chat-model-badge" title={config.model_name}>
+                    {config.model_name}
+                  </span>
+                ) : null}
               </div>
               <div className="chat-topbar-right">
                 <button
@@ -228,6 +238,7 @@ export function ChatWorkspace({
               <ChatMessages
                 msgs={workspace.msgs}
                 messagesRef={messagesRef}
+                focusMessageId={workspace.focusMessageId}
                 onReusePrompt={handleReusePrompt}
                 onRetry={handleReusePrompt}
               />

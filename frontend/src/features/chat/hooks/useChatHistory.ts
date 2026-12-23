@@ -45,7 +45,12 @@ export function useChatHistory({ userId, showToast }: Deps) {
     async (
       item: HistoryItem,
       liveMsgs?: ChatMsg[] | null,
-    ): Promise<{ chatId: string; generating: boolean; messages: ChatMsg[] } | null> => {
+    ): Promise<{
+      chatId: string;
+      generating: boolean;
+      messages: ChatMsg[];
+      contextTokens: number | null;
+    } | null> => {
       const seq = openSeqRef.current + 1;
       openSeqRef.current = seq;
       try {
@@ -54,7 +59,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
           setChatTitle(item.title);
           setMsgs(liveMsgs);
           rememberOpenChat(item.id, userId);
-          return { chatId: item.id, generating: false, messages: liveMsgs };
+          return { chatId: item.id, generating: false, messages: liveMsgs, contextTokens: null };
         }
         const detail = await chatApi.get(item.id);
         if (openSeqRef.current !== seq) return null;
@@ -63,7 +68,12 @@ export function useChatHistory({ userId, showToast }: Deps) {
         setChatTitle(detail.title);
         setMsgs(loaded);
         rememberOpenChat(detail.id, userId);
-        return { chatId: detail.id, generating: Boolean(detail.generating), messages: loaded };
+        return {
+          chatId: detail.id,
+          generating: Boolean(detail.generating),
+          messages: loaded,
+          contextTokens: detail.context_tokens ?? null,
+        };
       } catch (err) {
         if (openSeqRef.current !== seq) return null;
         if (activeChatIdRef.current === null || activeChatIdRef.current === item.id) {

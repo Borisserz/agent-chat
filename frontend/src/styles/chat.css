@@ -131,6 +131,12 @@
   animation: msg-enter var(--dur-base) var(--ease-out) both;
 }
 
+.msg.is-focus {
+  outline: 2px solid color-mix(in oklch, var(--accent) 55%, transparent);
+  outline-offset: 4px;
+  border-radius: 12px;
+}
+
 .empty-hero {
   animation: empty-enter var(--dur-slow) var(--ease-out) both;
 }

@@ -42,3 +42,13 @@ def test_reachable_model_url_leaves_lan_hosts_alone(monkeypatch) -> None:
         model_url.reachable_model_url("http://192.168.1.20:1234/v1")
         == "http://192.168.1.20:1234/v1"
     )
+
+
+def test_validate_model_url_allows_localhost_and_blocks_metadata() -> None:
+    assert model_url.validate_model_url("http://127.0.0.1:1234/v1") == "http://127.0.0.1:1234/v1"
+    try:
+        model_url.validate_model_url("http://169.254.169.254/latest/meta-data")
+    except ValueError as exc:
+        assert "запрещён" in str(exc)
+    else:
+        raise AssertionError("metadata URL must be rejected")

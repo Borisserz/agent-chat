@@ -1,13 +1,15 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_generation_hub, get_graph
 from app.api.routers.chat import sse_response, stream_generation
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
+from app.core.pagination import clamp_limit
 from app.models.user import User
 from app.schemas.chat import (
     ChatCreateRequest,
@@ -31,30 +33,52 @@ from app.services.messages import (
     search_user_messages,
     sync_messages_with_checkpoint,
 )
+from app.services.usage import context_tokens_for_messages, last_chat_usage
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
 
-def _graph(request: Request):
-    graph = getattr(request.app.state, "graph", None)
-    if graph is None:
-        raise HTTPException(status_code=503, detail="Граф ещё не готов")
-    return graph
+def _set_next_cursor(response: Response, cursor: str | None) -> None:
+    if cursor:
+        response.headers["X-Next-Cursor"] = cursor
 
 
-def _hub(request: Request) -> GenerationHub:
-    hub = getattr(request.app.state, "generations", None)
-    if hub is None:
-        raise HTTPException(status_code=503, detail="Генерация ещё не готова")
-    return hub
+async def _chat_detail(
+    db: AsyncSession,
+    chat,
+    stored,
+    generating: bool,
+    *,
+    next_message_cursor: int | None = None,
+) -> ChatDetail:
+    usage = await last_chat_usage(db, chat.id)
+    return ChatDetail(
+        **ChatPublic.model_validate(chat).model_dump(),
+        messages=messages_to_public(stored),
+        generating=generating,
+        last_prompt_tokens=usage.prompt_tokens if usage else None,
+        last_completion_tokens=usage.completion_tokens if usage else None,
+        last_total_tokens=usage.total_tokens if usage else None,
+        context_tokens=context_tokens_for_messages(stored, usage),
+        next_message_cursor=next_message_cursor,
+    )
 
 
 @router.get("", response_model=list[ChatPublic])
 async def list_chats(
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    cursor: uuid.UUID | None = Query(default=None),
 ) -> list[ChatPublic]:
-    chats = await list_user_chats(db, user.id)
+    chats, next_cursor = await list_user_chats(
+        db,
+        user.id,
+        limit=clamp_limit(limit),
+        cursor=cursor,
+    )
+    _set_next_cursor(response, next_cursor)
     return [ChatPublic.model_validate(chat) for chat in chats]
 
 
@@ -78,12 +102,14 @@ async def search_chats(
     for chat, message in rows:
         source = message.text if message is not None else chat.title
         snippet = make_search_snippet(source, query)
+        role = message.role if message is not None and message.role in {"user", "bot"} else None
         hits.append(
             ChatSearchHit(
                 chat_id=chat.id,
                 title=chat.title,
-                message_id=message.id if message is not None else chat.id,
-                role=message.role if message is not None else "user",
+                message_id=message.id if message is not None else None,
+                message_seq=message.seq if message is not None else None,
+                role=role,
                 text=snippet,
                 snippet=snippet,
                 created_at=message.created_at if message is not None else chat.updated_at,
@@ -115,18 +141,22 @@ async def get_chat(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
+    graph: Any = Depends(get_graph),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    cursor: int | None = Query(default=None, ge=0),
 ) -> ChatDetail:
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    generating = _hub(request).is_generating(chat.id)
+    generating = await hub.is_generating(chat.id)
     if generating:
-        stored = await list_chat_messages(db, chat.id)
+        stored = await list_chat_messages(db, chat.id, after_seq=cursor)
     else:
         async with try_chat_advisory_lock(chat.id) as acquired:
             if acquired:
-                snapshot = await _graph(request).aget_state(
+                snapshot = await graph.aget_state(
                     {"configurable": {"thread_id": str(chat.id)}}
                 )
                 stored = await sync_messages_with_checkpoint(
@@ -134,13 +164,22 @@ async def get_chat(
                     chat.id,
                     snapshot.values.get("messages") or [],
                 )
+                if cursor is not None:
+                    stored = [item for item in stored if item.seq > cursor]
             else:
                 generating = True
-                stored = await list_chat_messages(db, chat.id)
-    return ChatDetail(
-        **ChatPublic.model_validate(chat).model_dump(),
-        messages=messages_to_public(stored),
-        generating=generating,
+                stored = await list_chat_messages(db, chat.id, after_seq=cursor)
+    page_limit = clamp_limit(limit, default_max=500)
+    next_message_cursor = None
+    if page_limit is not None and len(stored) > page_limit:
+        stored = stored[:page_limit]
+        next_message_cursor = stored[-1].seq if stored else None
+    return await _chat_detail(
+        db,
+        chat,
+        stored,
+        generating,
+        next_message_cursor=next_message_cursor,
     )
 
 
@@ -150,28 +189,30 @@ async def stream_chat(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
 ):
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    hub = _hub(request)
     generation = hub.get(chat.id)
-    if generation is None:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    return sse_response(stream_generation(hub, generation, request))
+    if generation is not None:
+        return sse_response(stream_generation(hub, generation, request))
+    if await hub.is_generating(chat.id):
+        return sse_response(hub.stream_remote(chat.id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{chat_id}/stop")
 async def stop_chat(
     chat_id: uuid.UUID,
-    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
 ) -> dict[str, bool]:
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    stopped = await _hub(request).stop(chat.id)
+    stopped = await hub.stop(chat.id)
     return {"ok": True, "stopped": stopped}
 
 
@@ -212,14 +253,14 @@ async def update_chat(
 @router.delete("/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_chat(
     chat_id: uuid.UUID,
-    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
 ) -> None:
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    await _hub(request).stop(chat.id)
+    await hub.stop(chat.id)
     async with chat_advisory_lock(chat.id):
         await soft_delete_user_chat(db, chat, user.id)

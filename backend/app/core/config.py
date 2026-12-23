@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     model_name: str = ""
     model_path: str = "http://127.0.0.1:1234/v1"
     model_health_timeout_seconds: float = 4
+    model_allow_private_urls: bool = True
+    model_context_window: int = 40000
+    system_prompt: str = ""
+    settings_encryption_key: str = ""
     auth_rate_limit: int = 10
     auth_rate_window_seconds: int = 600
     chat_rate_limit: int = 30
@@ -68,6 +72,7 @@ class Settings(BaseSettings):
         "chat_rate_limit",
         "deleted_chat_retention_days",
         "deleted_chat_purge_interval_seconds",
+        "model_context_window",
     )
     @classmethod
     def validate_positive_int(cls, value: int) -> int:

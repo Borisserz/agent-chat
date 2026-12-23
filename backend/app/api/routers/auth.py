@@ -2,9 +2,10 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import bearer_scheme, extract_access_token, get_current_user
 from app.core.config import Settings, get_settings
 from app.core.runtime import get_runtime
 from app.core.database import get_db
@@ -44,6 +45,40 @@ def _issue_session(response: Response, user: User, settings: Settings) -> AuthRe
         expires_at=expires_at,
         user=UserPublic.model_validate(user),
     )
+
+
+def _clear_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        key=settings.auth_cookie_name,
+        path="/",
+        samesite=settings.auth_cookie_samesite,
+        secure=settings.auth_cookie_secure,
+    )
+
+
+async def _revoke_current_session(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None,
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    all_devices: bool,
+) -> None:
+    token = extract_access_token(request, creds, settings)
+    claims = decode_access_token(token, settings=settings) if token else None
+    if claims and claims.get("jti") and claims.get("exp"):
+        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
+        await revoke_token(db, str(claims["jti"]), expires_at)
+    if not all_devices or not claims or not claims.get("sub"):
+        return
+    try:
+        user_id = uuid.UUID(str(claims["sub"]))
+    except ValueError:
+        return
+    user = await db.get(User, user_id)
+    if user is not None:
+        user.token_version = int(user.token_version or 0) + 1
+        await db.commit()
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED, response_model=AuthResponse)
@@ -110,30 +145,25 @@ async def read_current_user(current_user: User = Depends(get_current_user)) -> U
 async def signout(
     request: Request,
     response: Response,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, bool]:
     """Revoke the current JWT and clear the authentication cookie."""
-    token = request.cookies.get(settings.auth_cookie_name)
-    claims = decode_access_token(token, settings=settings) if token else None
-    if claims and claims.get("jti") and claims.get("exp"):
-        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
-        await revoke_token(db, str(claims["jti"]), expires_at)
-    if claims and claims.get("sub"):
-        try:
-            user_id = uuid.UUID(str(claims["sub"]))
-        except ValueError:
-            user_id = None
-        if user_id is not None:
-            user = await db.get(User, user_id)
-            if user is not None:
-                user.token_version = int(user.token_version or 0) + 1
-                await db.commit()
+    await _revoke_current_session(request, creds, db, settings, all_devices=False)
+    _clear_session_cookie(response, settings)
+    return {"ok": True}
 
-    response.delete_cookie(
-        key=settings.auth_cookie_name,
-        path="/",
-        samesite=settings.auth_cookie_samesite,
-        secure=settings.auth_cookie_secure,
-    )
+
+@router.post("/signout-all")
+async def signout_all(
+    request: Request,
+    response: Response,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, bool]:
+    """Revoke every session for the current user and clear the cookie."""
+    await _revoke_current_session(request, creds, db, settings, all_devices=True)
+    _clear_session_cookie(response, settings)
     return {"ok": True}

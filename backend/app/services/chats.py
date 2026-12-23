@@ -20,13 +20,31 @@ def _active_chat_filters(user_id: uuid.UUID):
     return Chat.user_id == user_id, Chat.deleted_at.is_(None)
 
 
-async def list_user_chats(db: AsyncSession, user_id: uuid.UUID) -> list[Chat]:
+async def list_user_chats(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    limit: int | None = None,
+    cursor: uuid.UUID | None = None,
+) -> tuple[list[Chat], str | None]:
     result = await db.scalars(
         select(Chat)
         .where(*_active_chat_filters(user_id))
-        .order_by(Chat.pinned.desc(), Chat.updated_at.desc())
+        .order_by(Chat.pinned.desc(), Chat.updated_at.desc(), Chat.id.desc())
     )
-    return list(result)
+    chats = list(result)
+    if cursor is not None:
+        start = 0
+        for index, chat in enumerate(chats):
+            if chat.id == cursor:
+                start = index + 1
+                break
+        chats = chats[start:]
+    next_cursor = None
+    if limit is not None and len(chats) > limit:
+        chats = chats[:limit]
+        next_cursor = str(chats[-1].id) if chats else None
+    return chats, next_cursor
 
 
 async def get_user_chat(db: AsyncSession, user_id: uuid.UUID, chat_id: uuid.UUID) -> Chat | None:
@@ -42,13 +60,31 @@ async def get_chat_by_id(db: AsyncSession, chat_id: uuid.UUID) -> Chat | None:
     return await db.get(Chat, chat_id)
 
 
-async def list_user_chats_for_admin(db: AsyncSession, user_id: uuid.UUID) -> list[Chat]:
+async def list_user_chats_for_admin(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    limit: int | None = None,
+    cursor: uuid.UUID | None = None,
+) -> tuple[list[Chat], str | None]:
     result = await db.scalars(
         select(Chat)
         .where(Chat.user_id == user_id)
-        .order_by(Chat.deleted_at.is_(None).desc(), Chat.updated_at.desc())
+        .order_by(Chat.deleted_at.is_(None).desc(), Chat.updated_at.desc(), Chat.id.desc())
     )
-    return list(result)
+    chats = list(result)
+    if cursor is not None:
+        start = 0
+        for index, chat in enumerate(chats):
+            if chat.id == cursor:
+                start = index + 1
+                break
+        chats = chats[start:]
+    next_cursor = None
+    if limit is not None and len(chats) > limit:
+        chats = chats[:limit]
+        next_cursor = str(chats[-1].id) if chats else None
+    return chats, next_cursor
 
 
 async def create_user_chat(

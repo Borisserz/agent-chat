@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
@@ -46,6 +48,8 @@ class FakeGraph:
 
 @pytest.fixture
 def client() -> TestClient:
+    os.environ["AUTH_RATE_LIMIT"] = "1000"
+    os.environ["CHAT_RATE_LIMIT"] = "1000"
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as test_client:
@@ -124,6 +128,21 @@ def test_signout_revokes_session(client: TestClient) -> None:
     assert client.get("/api/auth/me").status_code == 401
 
 
+def test_signout_all_invalidates_previous_token(client: TestClient) -> None:
+    user = _signup(client, "revoke-all")
+    cookie = client.cookies.get("access_token")
+    assert cookie
+    assert client.post("/api/auth/signout-all").status_code == 200
+    client.cookies.set("access_token", cookie)
+    assert client.get("/api/auth/me").status_code == 401
+    signin = client.post(
+        "/api/auth/signin",
+        json={"email": user["email"], "password": "Password123"},
+    )
+    assert signin.status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
+
+
 def test_chat_and_folder_isolation(client: TestClient) -> None:
     _signup(client, "owner")
     folder = client.post("/api/folders", json={"name": "Работа"}).json()
@@ -169,6 +188,10 @@ def test_chat_persists_messages_and_search(client: TestClient) -> None:
     assert any(item["chat_id"] == chat["id"] for item in payload)
     assert all("snippet" in item and "привет" in item["snippet"].lower() for item in payload)
     assert all(len(item["snippet"]) <= 160 for item in payload)
+    matched = next(item for item in payload if item["chat_id"] == chat["id"])
+    assert matched["message_id"]
+    assert matched["message_seq"] is not None
+    assert matched["role"] in {"user", "bot"}
 
 
 def test_rejects_too_long_message(client: TestClient) -> None:
@@ -211,6 +234,8 @@ def test_admin_sees_deleted_user_chat(client: TestClient) -> None:
     assert users.status_code == 200
     owner_row = next(item for item in users.json() if item["id"] == owner["id"])
     assert owner_row["deleted_chat_count"] >= 1
+    assert owner_row["active_chat_count"] == owner_row["chat_count"] - owner_row["deleted_chat_count"]
+    assert "last_active_at" in owner_row
 
     chats = client.get(f"/api/admin/users/{owner['id']}/chats")
     assert chats.status_code == 200
@@ -324,3 +349,19 @@ def test_admin_settings_hide_api_key(client: TestClient) -> None:
     )
     assert saved.status_code == 200
     assert saved.json()["deleted_chat_retention_days"] == 30
+    prompted = client.patch(
+        "/api/admin/settings",
+        json={"system_prompt": "Отвечай кратко", "model_context_window": 32000},
+    )
+    assert prompted.status_code == 200
+    assert prompted.json()["system_prompt"] == "Отвечай кратко"
+    assert prompted.json()["model_context_window"] == 32000
+    config = client.get("/api/config")
+    assert config.status_code == 200
+    assert "model_name" in config.json()
+    assert config.json()["model_context_window"] == 32000
+    restored = client.patch(
+        "/api/admin/settings",
+        json={"system_prompt": "", "model_context_window": 40000},
+    )
+    assert restored.status_code == 200

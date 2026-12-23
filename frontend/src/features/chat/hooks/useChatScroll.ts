@@ -22,6 +22,7 @@ type Deps = {
   msgs: ChatMsg[];
   messagesRef: RefObject<HTMLDivElement | null>;
   stickBottom: MutableRefObject<boolean>;
+  holdPosition?: boolean;
 };
 
 function activeTrailingTableHeader(el: HTMLElement): HTMLElement | null {
@@ -58,7 +59,7 @@ function hasNestedVerticalScroll(
   return false;
 }
 
-export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
+export function useChatScroll({ msgs, messagesRef, stickBottom, holdPosition = false }: Deps) {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const rafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
@@ -228,7 +229,9 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
 
     const appendedUser =
       msgs.length > prevCount && msgs.slice(prevCount).some((m) => m.role === "user");
-    if (threadSwitched || appendedUser) {
+    if (holdPosition) {
+      stickBottom.current = false;
+    } else if (threadSwitched || appendedUser) {
       stickBottom.current = true;
       setShowScrollBottom(false);
     }
@@ -239,7 +242,7 @@ export function useChatScroll({ msgs, messagesRef, stickBottom }: Deps) {
     } else if (el) {
       syncScrollBottomFlag(el);
     }
-  }, [msgs, messagesRef, stickBottom, follow, stopScrollLoop, syncScrollBottomFlag]);
+  }, [msgs, messagesRef, stickBottom, follow, stopScrollLoop, syncScrollBottomFlag, holdPosition]);
 
   useEffect(() => () => stopScrollLoop(), [stopScrollLoop]);
 

@@ -2,7 +2,7 @@ import asyncio
 from contextvars import ContextVar
 from typing import Annotated, Any, TypedDict
 
-from langchain_core.messages import AnyMessage, BaseMessage
+from langchain_core.messages import AnyMessage, BaseMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
@@ -33,7 +33,11 @@ def build_graph(checkpointer: BaseCheckpointSaver):
 
     async def agent(state: State) -> dict:
         assembled: Any = None
-        stream = model.astream(state["messages"])
+        prompt_messages: list[Any] = list(state["messages"])
+        system_prompt = settings.system_prompt.strip()
+        if system_prompt:
+            prompt_messages = [SystemMessage(content=system_prompt), *prompt_messages]
+        stream = model.astream(prompt_messages)
         iterator = stream.__aiter__()
         cancelled = False
         try:

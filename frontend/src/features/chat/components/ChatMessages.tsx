@@ -9,6 +9,7 @@ import type { ChatMsg } from "../../../types/chat";
 type Props = {
   msgs: ChatMsg[];
   messagesRef: RefObject<HTMLDivElement | null>;
+  focusMessageId?: string | null;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
@@ -18,6 +19,7 @@ type RowProps = {
   msg: ChatMsg;
   animateEnter: boolean;
   isLastBot: boolean;
+  focused: boolean;
   prevUserText: string | null;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
@@ -30,6 +32,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   msg,
   animateEnter,
   isLastBot,
+  focused,
   prevUserText,
   onCopied,
   onReusePrompt,
@@ -41,7 +44,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <div
       data-msg-row=""
-      className={`msg ${msg.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}`}
+      data-msg-id={msg.id}
+      className={`msg ${msg.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}${focused ? " is-focus" : ""}`}
       style={animateEnter ? ({ "--msg-delay": "0ms" } as CSSProperties) : undefined}
     >
       {msg.role === "user" ? (
@@ -134,6 +138,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
 export const ChatMessages = memo(function ChatMessages({
   msgs,
   messagesRef,
+  focusMessageId = null,
   onCopied,
   onReusePrompt,
   onRetry,
@@ -160,6 +165,15 @@ export const ChatMessages = memo(function ChatMessages({
     }
     for (const m of msgs) seenIdsRef.current.add(m.id);
   }, [msgs, firstId]);
+
+  useEffect(() => {
+    if (!focusMessageId) return;
+    const root = messagesRef.current;
+    const node = root?.querySelector(`[data-msg-id="${CSS.escape(focusMessageId)}"]`);
+    if (node instanceof HTMLElement) {
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [focusMessageId, msgs, messagesRef]);
 
   let lastBotIdx = -1;
   for (let i = msgs.length - 1; i >= 0; i -= 1) {
@@ -188,6 +202,7 @@ export const ChatMessages = memo(function ChatMessages({
             msg={m}
             animateEnter={freshIds.has(m.id)}
             isLastBot={m.role === "bot" && idx === lastBotIdx}
+            focused={m.id === focusMessageId}
             prevUserText={prevUserText}
             onCopied={onCopied}
             onReusePrompt={onReusePrompt}

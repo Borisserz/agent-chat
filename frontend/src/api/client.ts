@@ -10,6 +10,7 @@ const AUTH_EXPIRED_EXCLUDED = new Set([
   "/api/auth/signup",
   "/api/auth/me",
   "/api/auth/signout",
+  "/api/auth/signout-all",
 ]);
 
 function apiUrl(path: string): string {

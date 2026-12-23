@@ -51,18 +51,25 @@ class ChatMessagePublic(BaseModel):
     id: str
     role: Literal["user", "bot"]
     text: str
+    seq: int | None = None
 
 
 class ChatDetail(ChatPublic):
     messages: list[ChatMessagePublic]
     generating: bool = False
+    last_prompt_tokens: int | None = None
+    last_completion_tokens: int | None = None
+    last_total_tokens: int | None = None
+    context_tokens: int | None = None
+    next_message_cursor: int | None = None
 
 
 class ChatSearchHit(BaseModel):
     chat_id: uuid.UUID
     title: str
-    message_id: uuid.UUID
-    role: str
+    message_id: uuid.UUID | None = None
+    message_seq: int | None = None
+    role: Literal["user", "bot"] | None = None
     text: str
     snippet: str
     created_at: datetime
@@ -75,3 +82,5 @@ class PublicConfig(BaseModel):
     folder_name_max_length: int
     signup_enabled: bool
     generation_poll_interval_ms: int
+    model_name: str = ""
+    model_context_window: int = 40000

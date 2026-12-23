@@ -7,26 +7,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.runtime import get_runtime
 from app.schemas.chat import PublicConfig
+from app.schemas.system import HealthResponse
 from app.services.provider import probe_model
 
 router = APIRouter(prefix="/api", tags=["system"])
 
 
-@router.get("/health")
-async def health_check(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, object]:
+@router.get("/health", response_model=HealthResponse)
+async def health_check(request: Request, db: AsyncSession = Depends(get_db)) -> HealthResponse:
     """Verify API, database, graph readiness, and live model availability."""
     await db.execute(text("SELECT 1"))
     settings = get_runtime()
     graph_ready = getattr(request.app.state, "graph", None) is not None
     checkpointer_ready = getattr(request.app.state, "checkpointer", None) is not None
     model_status = await asyncio.to_thread(probe_model, settings)
-    return {
-        "ok": graph_ready and checkpointer_ready and model_status == "ok",
-        "db": "ok",
-        "graph": "ok" if graph_ready else "missing",
-        "checkpointer": "ok" if checkpointer_ready else "missing",
-        "model": model_status,
-    }
+    return HealthResponse(
+        ok=graph_ready and checkpointer_ready and model_status == "ok",
+        db="ok",
+        graph="ok" if graph_ready else "missing",
+        checkpointer="ok" if checkpointer_ready else "missing",
+        model=model_status,
+    )
 
 
 @router.get("/config", response_model=PublicConfig)
@@ -40,4 +41,6 @@ async def public_config() -> PublicConfig:
         folder_name_max_length=settings.folder_name_max_length,
         signup_enabled=settings.signup_enabled,
         generation_poll_interval_ms=max(100, int(settings.generation_poll_interval_seconds * 1000)),
+        model_name=settings.model_name,
+        model_context_window=settings.model_context_window,
     )

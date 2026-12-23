@@ -40,7 +40,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   const [path, setPath] = useState("");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [contextWindow, setContextWindow] = useState("40000");
   const [models, setModels] = useState<AdminModel[]>([]);
+  const [modelsTruncated, setModelsTruncated] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [test, setTest] = useState<AdminModelTest | null>(null);
   const [busy, setBusy] = useState<"save" | "list" | "test" | "clear" | null>(null);
@@ -50,6 +52,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     setPath(next.model_path);
     setModel(next.model_name);
     setApiKey("");
+    setContextWindow(String(next.model_context_window || 40000));
   }, []);
 
   const {
@@ -76,11 +79,17 @@ export function ConnectionSection({ onError, onSaved }: Props) {
 
   const urlError = validateUrl(path);
   const modelError = !model.trim() ? "Укажите имя модели" : null;
+  const contextValue = Number(contextWindow);
+  const contextError =
+    !Number.isInteger(contextValue) || contextValue < 1
+      ? "Укажите размер окна контекста"
+      : null;
   const isDirty = Boolean(
     settings &&
       (path.trim() !== settings.model_path ||
         model.trim() !== settings.model_name ||
-        apiKey.trim().length > 0),
+        apiKey.trim().length > 0 ||
+        contextWindow.trim() !== String(settings.model_context_window || 40000)),
   );
 
   function resetDraft() {
@@ -98,13 +107,14 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   }
 
   async function save() {
-    if (urlError || modelError) return;
+    if (urlError || modelError || contextError) return;
     setBusy("save");
     try {
       await saveSettings(
         {
           model_path: path.trim(),
           model_name: model.trim(),
+          model_context_window: contextValue,
           ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
         },
         "Не удалось сохранить подключение",
@@ -136,7 +146,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     setBusy("list");
     onError(null);
     try {
-      setModels(await adminApi.models(probePayload()));
+      const result = await adminApi.models(probePayload());
+      setModels(result.models);
+      setModelsTruncated(result.truncated);
     } catch (err) {
       onError(getErrorMessage(err, "Не удалось получить список моделей"));
     } finally {
@@ -242,13 +254,31 @@ export function ConnectionSection({ onError, onSaved }: Props) {
           />
           {modelError ? <span className="admin-field-error">{modelError}</span> : null}
         </label>
+
+        <label className="admin-field">
+          <span>Окно контекста, токены</span>
+          <Input
+            value={contextWindow}
+            aria-invalid={Boolean(contextError)}
+            onChange={(event) => {
+              setContextWindow(event.target.value);
+              clearSavedNotice();
+            }}
+            inputMode="numeric"
+          />
+          {contextError ? (
+            <span className="admin-field-error">{contextError}</span>
+          ) : (
+            <span className="admin-note">Используется кольцом контекста в чате.</span>
+          )}
+        </label>
       </div>
 
       <DirtySaveBar
         dirty={isDirty}
         saving={busy === "save"}
         savedNotice={savedNotice}
-        saveDisabled={Boolean(urlError || modelError)}
+        saveDisabled={Boolean(urlError || modelError || contextError)}
         controlsDisabled={busy !== null}
         onSave={() => void save()}
         onReset={resetDraft}
@@ -309,6 +339,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             />
             <span className="admin-count-pill">{visibleModels.length}</span>
           </div>
+          {modelsTruncated ? (
+            <p className="admin-note">Список обрезан на 500 моделях. Уточните поиск у провайдера.</p>
+          ) : null}
           {visibleModels.length === 0 ? (
             <p className="admin-empty">Модели не найдены</p>
           ) : (
@@ -322,6 +355,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
                       className={`admin-model-row${active ? " is-active" : ""}`}
                       onClick={() => {
                         setModel(item.id);
+                        if (item.context_length) {
+                          setContextWindow(String(item.context_length));
+                        }
                         clearSavedNotice();
                       }}
                     >

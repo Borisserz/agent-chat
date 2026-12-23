@@ -3,7 +3,12 @@
 export type ChatStreamEvent =
   | { type: "chat"; chat_id: string }
   | { type: "message"; content: string }
-  | { type: "done" }
+  | {
+      type: "done";
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+    }
   | { type: "error"; detail?: string };
 
 function isStreamEvent(value: unknown): value is ChatStreamEvent {

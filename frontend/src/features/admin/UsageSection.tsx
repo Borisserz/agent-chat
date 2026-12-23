@@ -25,10 +25,16 @@ function pct(part: number, total: number): number {
 export function UsageSection({ onError, onSelectUser }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>("total_tokens");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
 
   const { data: usage, loading, reload } = useAsyncResource<AdminUsage>(
-    () => adminApi.usage(),
-    [],
+    () =>
+      adminApi.usage({
+        from: from ? `${from}T00:00:00.000Z` : undefined,
+        to: to ? `${to}T23:59:59.999Z` : undefined,
+      }),
+    [from, to],
     {
       errorFallback: "Не удалось загрузить использование",
       onError,
@@ -111,6 +117,26 @@ export function UsageSection({ onError, onSelectUser }: Props) {
   return (
     <div className="admin-stack">
       <div className="admin-section-top">
+        <div className="admin-usage-filters">
+          <label>
+            С
+            <input
+              type="date"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+              aria-label="Начало периода"
+            />
+          </label>
+          <label>
+            По
+            <input
+              type="date"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+              aria-label="Конец периода"
+            />
+          </label>
+        </div>
         <div className="admin-legend-inline">
           <span>
             <i className="admin-legend-dot is-accent" /> Живые

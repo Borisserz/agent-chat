@@ -16,7 +16,9 @@ class AdminUserPublic(BaseModel):
     is_active: bool
     created_at: datetime
     chat_count: int = 0
+    active_chat_count: int = 0
     deleted_chat_count: int = 0
+    last_active_at: datetime | None = None
 
 
 class AdminChatPublic(ChatPublic):
@@ -27,6 +29,10 @@ class AdminChatPublic(ChatPublic):
 class AdminChatDetail(AdminChatPublic):
     messages: list[ChatMessagePublic]
     generating: bool = False
+    last_prompt_tokens: int | None = None
+    last_completion_tokens: int | None = None
+    last_total_tokens: int | None = None
+    context_tokens: int | None = None
 
 
 class AdminSettingsPublic(BaseModel):
@@ -36,6 +42,8 @@ class AdminSettingsPublic(BaseModel):
     has_api_key: bool
     signup_enabled: bool
     deleted_chat_retention_days: int
+    system_prompt: str = ""
+    model_context_window: int = 40000
 
 
 class AdminSettingsUpdate(BaseModel):
@@ -45,11 +53,19 @@ class AdminSettingsUpdate(BaseModel):
     clear_api_key: bool = False
     signup_enabled: bool | None = None
     deleted_chat_retention_days: int | None = Field(default=None, ge=1, le=3650)
+    system_prompt: str | None = Field(default=None, max_length=20000)
+    model_context_window: int | None = Field(default=None, ge=1, le=2_000_000)
 
 
 class AdminModelPublic(BaseModel):
     id: str
     owned_by: str = ""
+    context_length: int | None = None
+
+
+class AdminModelListPublic(BaseModel):
+    models: list[AdminModelPublic]
+    truncated: bool = False
 
 
 class AdminModelProbeRequest(BaseModel):

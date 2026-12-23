@@ -31,7 +31,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_chat}:${POSTGRES_PASSWORD:-agent_chat}@postgres:5432/${POSTGRES_DB:-agent_chat}
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    command: ["sh", "-c", "uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    command: ["sh", "-c", "uv sync --frozen && uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     depends_on:
       postgres:
         condition: service_healthy

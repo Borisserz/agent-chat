@@ -1,4 +1,5 @@
 from app.models.app_setting import AppSetting
+from app.models.chat_generation import ChatGeneration, ChatGenerationEvent
 from app.models.folder import Folder
 from app.models.chat import Chat
 from app.models.message import Message
@@ -10,6 +11,8 @@ from app.models.user import User
 __all__ = [
     "AppSetting",
     "Chat",
+    "ChatGeneration",
+    "ChatGenerationEvent",
     "Folder",
     "Message",
     "RateLimitHit",

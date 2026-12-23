@@ -1,13 +1,21 @@
-"""Resolve OpenAI-compatible model URLs so Docker can reach host providers."""
+"""Resolve and validate OpenAI-compatible model URLs."""
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from app.core.config import get_settings
+
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 DOCKER_HOST_ALIASES = LOCAL_HOSTS | {"host.docker.internal"}
+BLOCKED_NETWORKS = (
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("0.0.0.0/8"),
+)
 
 
 def in_docker() -> bool:
@@ -32,12 +40,7 @@ def host_gateway_ipv4() -> str | None:
 
 
 def reachable_model_url(url: str) -> str:
-    """Return a URL the current process can use to reach the provider.
-
-    In Docker, localhost points at the container itself, and
-    ``host.docker.internal`` may resolve to an unreachable IPv6 address.
-    Local and host-gateway URLs are rewritten to the host IPv4 address.
-    """
+    """Return a URL the current process can use to reach the provider."""
     raw = url.strip()
     if not raw or not in_docker():
         return raw
@@ -53,6 +56,45 @@ def reachable_model_url(url: str) -> str:
             return _replace_host(parts, "host.docker.internal")
         return raw
     return _replace_host(parts, ipv4)
+
+
+def validate_model_url(url: str) -> str:
+    """Reject unsafe provider URLs while keeping local model servers reachable."""
+    raw = url.strip().rstrip("/")
+    parts = urlsplit(raw)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("Адрес API должен начинаться с http:// или https://")
+
+    host = parts.hostname.lower()
+    if host in DOCKER_HOST_ALIASES:
+        return raw
+
+    allow_private = get_settings().model_allow_private_urls
+    for address in _resolve_host(host):
+        if any(address in network for network in BLOCKED_NETWORKS):
+            raise ValueError("Этот адрес API запрещён")
+        if address.is_loopback or address.is_unspecified:
+            continue
+        if (address.is_private or address.is_link_local) and not allow_private:
+            raise ValueError("Приватный адрес API разрешён только при MODEL_ALLOW_PRIVATE_URLS")
+    return raw
+
+
+def _resolve_host(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    try:
+        return [ipaddress.ip_address(host)]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError("Не удалось разрешить адрес API") from exc
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    for info in infos:
+        addresses.append(ipaddress.ip_address(info[4][0]))
+    if not addresses:
+        raise ValueError("Не удалось разрешить адрес API")
+    return addresses
 
 
 def _replace_host(parts, host: str) -> str:

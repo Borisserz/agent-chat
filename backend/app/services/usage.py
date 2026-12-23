@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import uuid
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.runtime import get_runtime
@@ -21,7 +22,9 @@ def estimate_tokens(text: str) -> int:
     compact = text.strip()
     if not compact:
         return 0
-    return max(1, math.ceil(len(compact) / 4))
+    cyrillic = sum(1 for char in compact if "\u0400" <= char <= "\u04FF")
+    other = len(compact) - cyrillic
+    return max(1, math.ceil(other / 4 + cyrillic / 2.6))
 
 
 def usage_from_message(message: Any) -> tuple[int, int, int] | None:
@@ -38,6 +41,23 @@ def usage_from_message(message: Any) -> tuple[int, int, int] | None:
     if total <= 0:
         return None
     return prompt, completion, total
+
+
+async def last_chat_usage(db: AsyncSession, chat_id: uuid.UUID) -> TokenUsage | None:
+    return await db.scalar(
+        select(TokenUsage)
+        .where(TokenUsage.chat_id == chat_id)
+        .order_by(TokenUsage.created_at.desc(), TokenUsage.id.desc())
+        .limit(1)
+    )
+
+
+def context_tokens_for_messages(messages: list[Message], usage: TokenUsage | None) -> int | None:
+    if usage is not None and usage.prompt_tokens > 0:
+        return usage.prompt_tokens
+    if not messages:
+        return 0
+    return sum(estimate_tokens(item.text) for item in messages)
 
 
 async def record_token_usage(
@@ -76,6 +96,18 @@ async def record_token_usage(
     return row
 
 
+def _empty_bucket() -> dict[str, int]:
+    return {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "archived_tokens": 0,
+        "live_tokens": 0,
+        "estimated_tokens": 0,
+        "provider_tokens": 0,
+    }
+
+
 def _add_usage(
     bucket: dict[str, int],
     *,
@@ -98,91 +130,69 @@ def _add_usage(
         bucket["provider_tokens"] += total
 
 
-async def collect_usage_for_admin(db: AsyncSession) -> AdminUsagePublic:
-    totals = {
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "total_tokens": 0,
-        "archived_tokens": 0,
-        "live_tokens": 0,
-        "estimated_tokens": 0,
-        "provider_tokens": 0,
-    }
+async def collect_usage_for_admin(
+    db: AsyncSession,
+    *,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> AdminUsagePublic:
+    archived_expr = or_(Chat.id.is_(None), Chat.deleted_at.is_not(None))
+    estimated_expr = TokenUsage.source != "provider"
+    stmt = (
+        select(
+            TokenUsage.user_id,
+            func.coalesce(func.sum(TokenUsage.prompt_tokens), 0),
+            func.coalesce(func.sum(TokenUsage.completion_tokens), 0),
+            func.coalesce(func.sum(TokenUsage.total_tokens), 0),
+            func.coalesce(
+                func.sum(case((archived_expr, TokenUsage.total_tokens), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((~archived_expr, TokenUsage.total_tokens), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((estimated_expr, TokenUsage.total_tokens), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((~estimated_expr, TokenUsage.total_tokens), else_=0)),
+                0,
+            ),
+        )
+        .outerjoin(Chat, Chat.id == TokenUsage.chat_id)
+        .group_by(TokenUsage.user_id)
+    )
+    if date_from is not None:
+        stmt = stmt.where(TokenUsage.created_at >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(TokenUsage.created_at <= date_to)
+
+    totals = _empty_bucket()
     per_user: dict[uuid.UUID, dict[str, int]] = {}
-
-    recorded = list(await db.scalars(select(TokenUsage)))
-    chats = {chat.id: chat for chat in await db.scalars(select(Chat))}
-    recorded_chats = {row.chat_id for row in recorded if row.chat_id is not None}
-
-    def user_bucket(user_id: uuid.UUID) -> dict[str, int]:
-        bucket = per_user.get(user_id)
-        if bucket is None:
-            bucket = {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "archived_tokens": 0,
-                "live_tokens": 0,
-                "estimated_tokens": 0,
-                "provider_tokens": 0,
-            }
-            per_user[user_id] = bucket
-        return bucket
-
-    for row in recorded:
-        chat = chats.get(row.chat_id) if row.chat_id is not None else None
-        archived = chat is None or chat.deleted_at is not None
-        estimated = row.source != "provider"
-        _add_usage(
-            totals,
-            prompt=row.prompt_tokens,
-            completion=row.completion_tokens,
-            total=row.total_tokens,
-            archived=archived,
-            estimated=estimated,
-        )
-        _add_usage(
-            user_bucket(row.user_id),
-            prompt=row.prompt_tokens,
-            completion=row.completion_tokens,
-            total=row.total_tokens,
-            archived=archived,
-            estimated=estimated,
-        )
-
-    messages = list(await db.scalars(select(Message)))
-    grouped: dict[uuid.UUID, list[Message]] = {}
-    for message in messages:
-        grouped.setdefault(message.chat_id, []).append(message)
-
-    for chat_id, chat_messages in grouped.items():
-        if chat_id in recorded_chats:
-            continue
-        chat = chats.get(chat_id)
-        if chat is None:
-            continue
-        prompt = sum(estimate_tokens(item.text) for item in chat_messages if item.role == "user")
-        completion = sum(estimate_tokens(item.text) for item in chat_messages if item.role == "bot")
-        total = prompt + completion
-        if total <= 0:
-            continue
-        archived = chat.deleted_at is not None
-        _add_usage(
-            totals,
-            prompt=prompt,
-            completion=completion,
-            total=total,
-            archived=archived,
-            estimated=True,
-        )
-        _add_usage(
-            user_bucket(chat.user_id),
-            prompt=prompt,
-            completion=completion,
-            total=total,
-            archived=archived,
-            estimated=True,
-        )
+    for (
+        user_id,
+        prompt,
+        completion,
+        total,
+        archived,
+        live,
+        estimated,
+        provider,
+    ) in (await db.execute(stmt)).all():
+        bucket = {
+            "prompt_tokens": int(prompt or 0),
+            "completion_tokens": int(completion or 0),
+            "total_tokens": int(total or 0),
+            "archived_tokens": int(archived or 0),
+            "live_tokens": int(live or 0),
+            "estimated_tokens": int(estimated or 0),
+            "provider_tokens": int(provider or 0),
+        }
+        per_user[user_id] = bucket
+        for key, value in bucket.items():
+            totals[key] += value
 
     users = list(await db.scalars(select(User).order_by(User.created_at.asc())))
     usage_users = [
@@ -202,3 +212,46 @@ async def collect_usage_for_admin(db: AsyncSession) -> AdminUsagePublic:
     ]
     usage_users.sort(key=lambda item: item.total_tokens, reverse=True)
     return AdminUsagePublic(**totals, users=usage_users)
+
+
+async def backfill_estimated_usage(db: AsyncSession) -> int:
+    """Create estimated token_usage rows for chats that predate live accounting."""
+    recorded = {
+        chat_id
+        for chat_id in await db.scalars(
+            select(TokenUsage.chat_id).where(TokenUsage.chat_id.is_not(None))
+        )
+        if chat_id is not None
+    }
+    chats = list(await db.scalars(select(Chat)))
+    created = 0
+    for chat in chats:
+        if chat.id in recorded:
+            continue
+        messages = list(
+            await db.scalars(
+                select(Message).where(Message.chat_id == chat.id).order_by(Message.seq.asc())
+            )
+        )
+        prompt = sum(estimate_tokens(item.text) for item in messages if item.role == "user")
+        completion = sum(estimate_tokens(item.text) for item in messages if item.role == "bot")
+        total = prompt + completion
+        if total <= 0:
+            continue
+        db.add(
+            TokenUsage(
+                user_id=chat.user_id,
+                chat_id=chat.id,
+                chat_title=chat.title[:120],
+                model_name="",
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                total_tokens=total,
+                source="estimated",
+                created_at=chat.updated_at,
+            )
+        )
+        created += 1
+    if created:
+        await db.commit()
+    return created

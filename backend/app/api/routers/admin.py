@@ -3,19 +3,23 @@ import json
 import urllib.error
 import uuid
 from dataclasses import replace
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import build_graph
-from app.api.deps import get_current_admin
+from app.api.deps import get_current_admin, get_generation_hub
 from app.core.database import get_db
 from app.core.locks import try_chat_advisory_lock
-from app.core.runtime import RuntimeSettings, get_runtime, mask_api_key, save_runtime_overrides
+from app.core.model_url import validate_model_url
+from app.core.pagination import clamp_limit
+from app.core.runtime import GRAPH_KEYS, RuntimeSettings, get_runtime, mask_api_key, save_runtime_overrides
 from app.models.user import User
 from app.schemas.admin import (
     AdminChatDetail,
     AdminChatPublic,
+    AdminModelListPublic,
     AdminModelProbeRequest,
     AdminModelPublic,
     AdminModelTestResult,
@@ -33,16 +37,9 @@ from app.services.messages import (
     sync_messages_with_checkpoint,
 )
 from app.services.provider import list_provider_models, test_provider_model
-from app.services.usage import collect_usage_for_admin
+from app.services.usage import collect_usage_for_admin, context_tokens_for_messages, last_chat_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
-
-
-def _hub(request: Request) -> GenerationHub:
-    hub = getattr(request.app.state, "generations", None)
-    if hub is None:
-        raise HTTPException(status_code=503, detail="Генерация ещё не готова")
-    return hub
 
 
 def _settings_public(settings: RuntimeSettings) -> AdminSettingsPublic:
@@ -53,14 +50,16 @@ def _settings_public(settings: RuntimeSettings) -> AdminSettingsPublic:
         has_api_key=bool(settings.model_api_key.strip()),
         signup_enabled=settings.signup_enabled,
         deleted_chat_retention_days=settings.deleted_chat_retention_days,
+        system_prompt=settings.system_prompt,
+        model_context_window=settings.model_context_window,
     )
 
 
 def _normalize_model_path(value: str) -> str:
-    path = value.strip().rstrip("/")
-    if not path.startswith(("http://", "https://")):
-        raise HTTPException(status_code=422, detail="Адрес API должен начинаться с http:// или https://")
-    return path
+    try:
+        return validate_model_url(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _probe_settings(payload: AdminModelProbeRequest) -> RuntimeSettings:
@@ -85,24 +84,47 @@ def _provider_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=502, detail="Не удалось проверить подключение")
 
 
+def _set_next_cursor(response: Response, cursor: str | None) -> None:
+    if cursor:
+        response.headers["X-Next-Cursor"] = cursor
+
+
 @router.get("/users", response_model=list[AdminUserPublic])
 async def admin_list_users(
+    response: Response,
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    cursor: uuid.UUID | None = Query(default=None),
 ) -> list[AdminUserPublic]:
-    return await list_users_for_admin(db)
+    users, next_cursor = await list_users_for_admin(
+        db,
+        limit=clamp_limit(limit),
+        cursor=cursor,
+    )
+    _set_next_cursor(response, next_cursor)
+    return users
 
 
 @router.get("/users/{user_id}/chats", response_model=list[AdminChatPublic])
 async def admin_list_user_chats(
     user_id: uuid.UUID,
+    response: Response,
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    cursor: uuid.UUID | None = Query(default=None),
 ) -> list[AdminChatPublic]:
     user = await get_user_for_admin(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
-    chats = await list_user_chats_for_admin(db, user.id)
+    chats, next_cursor = await list_user_chats_for_admin(
+        db,
+        user.id,
+        limit=clamp_limit(limit),
+        cursor=cursor,
+    )
+    _set_next_cursor(response, next_cursor)
     return [AdminChatPublic.model_validate(chat) for chat in chats]
 
 
@@ -112,12 +134,13 @@ async def admin_get_chat(
     request: Request,
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
 ) -> AdminChatDetail:
     chat = await get_chat_by_id(db, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    generating = _hub(request).is_generating(chat.id)
+    generating = await hub.is_generating(chat.id)
     if generating or chat.deleted_at is not None:
         stored = await list_chat_messages(db, chat.id)
     else:
@@ -136,10 +159,15 @@ async def admin_get_chat(
                 generating = generating or not acquired
                 stored = await list_chat_messages(db, chat.id)
 
+    usage = await last_chat_usage(db, chat.id)
     return AdminChatDetail(
         **AdminChatPublic.model_validate(chat).model_dump(),
         messages=messages_to_public(stored),
         generating=generating,
+        last_prompt_tokens=usage.prompt_tokens if usage else None,
+        last_completion_tokens=usage.completion_tokens if usage else None,
+        last_total_tokens=usage.total_tokens if usage else None,
+        context_tokens=context_tokens_for_messages(stored, usage),
     )
 
 
@@ -162,8 +190,10 @@ async def admin_restore_chat(
 async def admin_usage(
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
+    date_from: datetime | None = Query(default=None, alias="from"),
+    date_to: datetime | None = Query(default=None, alias="to"),
 ) -> AdminUsagePublic:
-    return await collect_usage_for_admin(db)
+    return await collect_usage_for_admin(db, date_from=date_from, date_to=date_to)
 
 
 @router.get("/settings", response_model=AdminSettingsPublic)
@@ -196,27 +226,32 @@ async def admin_update_settings(
         updates["signup_enabled"] = "true" if payload.signup_enabled else "false"
     if payload.deleted_chat_retention_days is not None:
         updates["deleted_chat_retention_days"] = str(payload.deleted_chat_retention_days)
+    if payload.system_prompt is not None:
+        updates["system_prompt"] = payload.system_prompt
+    if payload.model_context_window is not None:
+        updates["model_context_window"] = str(payload.model_context_window)
 
     settings = await save_runtime_overrides(db, updates) if updates else get_runtime()
     checkpointer = getattr(request.app.state, "checkpointer", None)
-    if checkpointer is not None and any(
-        key in updates for key in ("model_path", "model_name", "model_api_key")
-    ):
+    if checkpointer is not None and any(key in updates for key in GRAPH_KEYS):
         request.app.state.graph = build_graph(checkpointer)
     return _settings_public(settings)
 
 
-@router.post("/models", response_model=list[AdminModelPublic])
+@router.post("/models", response_model=AdminModelListPublic)
 async def admin_list_models(
     payload: AdminModelProbeRequest = AdminModelProbeRequest(),
     _admin: User = Depends(get_current_admin),
-) -> list[AdminModelPublic]:
+) -> AdminModelListPublic:
     settings = _probe_settings(payload)
     try:
-        rows = await asyncio.to_thread(list_provider_models, settings)
+        result = await asyncio.to_thread(list_provider_models, settings)
     except Exception as exc:
         raise _provider_error(exc) from exc
-    return [AdminModelPublic.model_validate(row) for row in rows]
+    return AdminModelListPublic(
+        models=[AdminModelPublic.model_validate(row) for row in result["models"]],
+        truncated=bool(result.get("truncated")),
+    )
 
 
 @router.post("/models/test", response_model=AdminModelTestResult)

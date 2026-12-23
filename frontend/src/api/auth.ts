@@ -10,4 +10,6 @@ export const authApi = {
   signup: (payload: SignupRequest) =>
     apiJson<AuthResponse>("/api/auth/signup", jsonInit("POST", payload)),
   signout: () => apiJson<{ ok: boolean }>("/api/auth/signout", { method: "POST" }),
+  signoutAll: () =>
+    apiJson<{ ok: boolean }>("/api/auth/signout-all", { method: "POST" }),
 };

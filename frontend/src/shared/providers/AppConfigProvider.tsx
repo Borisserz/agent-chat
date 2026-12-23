@@ -17,6 +17,8 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
   chat_title_max_length: 120,
   folder_name_max_length: 40,
   signup_enabled: true,
+  model_name: "",
+  model_context_window: 40000,
 };
 
 export type AppConfigContextValue = {

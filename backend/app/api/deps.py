@@ -1,5 +1,7 @@
 import uuid
 
+from typing import Any
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +11,7 @@ from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.user import User
 from app.services.auth import get_user_by_id
+from app.services.generation import GenerationHub
 from app.services.tokens import is_token_revoked
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -22,6 +25,17 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def extract_access_token(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None,
+    settings: Settings,
+) -> str | None:
+    """Return Bearer token first, then the HttpOnly cookie."""
+    if creds and creds.credentials:
+        return creds.credentials
+    return request.cookies.get(settings.auth_cookie_name)
+
+
 async def get_current_user(
     request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -29,7 +43,7 @@ async def get_current_user(
     settings: Settings = Depends(get_settings),
 ) -> User:
     """Resolve authenticated user from Bearer token first, then HttpOnly cookie."""
-    token = creds.credentials if creds else request.cookies.get(settings.auth_cookie_name)
+    token = extract_access_token(request, creds, settings)
     if not token:
         raise _unauthorized()
 
@@ -65,3 +79,17 @@ async def get_current_admin(user: User = Depends(get_current_user)) -> User:
             detail="Недостаточно прав",
         )
     return user
+
+
+def get_generation_hub(request: Request) -> GenerationHub:
+    hub = getattr(request.app.state, "generations", None)
+    if hub is None:
+        raise HTTPException(status_code=503, detail="Генерация ещё не готова")
+    return hub
+
+
+def get_graph(request: Request) -> Any:
+    graph = getattr(request.app.state, "graph", None)
+    if graph is None:
+        raise HTTPException(status_code=503, detail="Граф ещё не готов")
+    return graph

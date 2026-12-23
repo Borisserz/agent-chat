@@ -7,30 +7,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_generation_hub, get_graph
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.models.user import User
 from app.schemas.chat import ChatRequest
 from app.services.chats import get_user_chat
-from app.services.generation import ChatGeneration, GenerationHub, sse
+from app.services.generation import ChatGeneration, GenerationHub
 
 router = APIRouter(prefix="/api", tags=["chat"])
-
-
-def _hub(request: Request) -> GenerationHub:
-    hub = getattr(request.app.state, "generations", None)
-    if hub is None:
-        raise HTTPException(status_code=503, detail="Генерация ещё не готова")
-    return hub
-
-
-def _graph(request: Request) -> Any:
-    graph = getattr(request.app.state, "graph", None)
-    if graph is None:
-        raise HTTPException(status_code=503, detail="Граф ещё не готов")
-    return graph
 
 
 async def stream_generation(
@@ -80,6 +66,8 @@ async def chat(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
+    graph: Any = Depends(get_graph),
 ) -> StreamingResponse:
     settings = get_settings()
     message = payload.message.strip()
@@ -102,8 +90,7 @@ async def chat(
     if chat_row is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
 
-    hub = _hub(request)
-    if hub.is_generating(chat_row.id):
+    if await hub.is_generating(chat_row.id):
         raise HTTPException(status_code=409, detail="В этом чате уже пишется ответ")
 
     try:
@@ -111,12 +98,12 @@ async def chat(
             chat_id=chat_row.id,
             user_id=user.id,
             message=message,
-            graph=_graph(request),
+            graph=graph,
             checkpointer=getattr(request.app.state, "checkpointer", None),
         )
     except RuntimeError as exc:
         detail = str(exc)
-        status = 404 if detail == "Чат не найден" else 503
-        raise HTTPException(status_code=status, detail=detail) from exc
+        status_code = 404 if detail == "Чат не найден" else 503
+        raise HTTPException(status_code=status_code, detail=detail) from exc
 
     return sse_response(stream_generation(hub, generation, request))

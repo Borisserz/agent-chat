@@ -226,6 +226,20 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
+.chat-model-badge {
+  max-width: 14rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .topbar-icon-btn {
   display: grid;
   place-items: center;

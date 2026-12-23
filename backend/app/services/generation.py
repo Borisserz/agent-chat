@@ -1,4 +1,4 @@
-"""In-process chat generation that survives client disconnects."""
+"""Chat generation that survives client disconnects and other backend workers."""
 
 from __future__ import annotations
 
@@ -17,6 +17,18 @@ from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
 from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
+from app.services.generation_store import (
+    DONE,
+    ERROR,
+    append_generation_event,
+    claim_generation,
+    finish_generation,
+    generation_cancel_requested,
+    heartbeat_generation,
+    is_generation_running,
+    list_generation_events,
+    request_generation_cancel,
+)
 from app.services.messages import (
     add_chat_message,
     align_cancelled_turn,
@@ -31,6 +43,20 @@ logger = logging.getLogger(__name__)
 
 def sse(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def done_event(usage: tuple[int, int, int] | None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"type": "done"}
+    if usage is not None:
+        prompt, completion, total = usage
+        payload.update(
+            {
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": total,
+            }
+        )
+    return payload
 
 
 @dataclass
@@ -50,9 +76,10 @@ class ChatGeneration:
 
 
 class GenerationHub:
-    """Track live generations for this backend process."""
+    """Track live generations for this process and coordinate them in Postgres."""
 
     def __init__(self) -> None:
+        self.worker_id = str(uuid.uuid4())
         self._items: dict[uuid.UUID, ChatGeneration] = {}
         self._guard = asyncio.Lock()
 
@@ -62,8 +89,10 @@ class GenerationHub:
             return None
         return item
 
-    def is_generating(self, chat_id: uuid.UUID) -> bool:
-        return self.get(chat_id) is not None
+    async def is_generating(self, chat_id: uuid.UUID) -> bool:
+        if self.get(chat_id) is not None:
+            return True
+        return await is_generation_running(chat_id)
 
     async def start(
         self,
@@ -77,6 +106,15 @@ class GenerationHub:
         async with self._guard:
             current = self.get(chat_id)
             if current is not None:
+                raise RuntimeError("generation already running")
+            async with AsyncSessionLocal() as db:
+                claimed = await claim_generation(
+                    db,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    worker_id=self.worker_id,
+                )
+            if not claimed:
                 raise RuntimeError("generation already running")
             generation = ChatGeneration(chat_id=chat_id, user_id=user_id, message=message)
             self._items[chat_id] = generation
@@ -93,15 +131,16 @@ class GenerationHub:
 
     async def stop(self, chat_id: uuid.UUID) -> bool:
         generation = self.get(chat_id)
-        if generation is None:
-            return False
-        generation.cancel_event.set()
-        if generation.task is not None:
-            try:
-                await asyncio.shield(generation.task)
-            except Exception:
-                logger.exception("Generation stop failed for chat %s", chat_id)
-        return True
+        if generation is not None:
+            generation.cancel_event.set()
+            await request_generation_cancel(chat_id)
+            if generation.task is not None:
+                try:
+                    await asyncio.shield(generation.task)
+                except Exception:
+                    logger.exception("Generation stop failed for chat %s", chat_id)
+            return True
+        return await request_generation_cancel(chat_id)
 
     def subscribe(self, generation: ChatGeneration) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue()
@@ -114,9 +153,31 @@ class GenerationHub:
         if queue in generation.subscribers:
             generation.subscribers.remove(queue)
 
+    async def stream_remote(self, chat_id: uuid.UUID):
+        last_id = 0
+        settings = get_runtime()
+        while True:
+            events = await list_generation_events(chat_id, last_id)
+            for event in events:
+                last_id = event.id
+                yield event.payload
+                try:
+                    payload = json.loads(event.payload.removeprefix("data:").strip())
+                except json.JSONDecodeError:
+                    payload = {}
+                if payload.get("type") in {"done", "error"}:
+                    return
+            if not await is_generation_running(chat_id) and not events:
+                return
+            await asyncio.sleep(settings.generation_poll_interval_seconds)
+
     async def _publish(self, generation: ChatGeneration, item: Any) -> None:
         if isinstance(item, str):
             generation.events.append(item)
+            try:
+                await append_generation_event(generation.chat_id, item)
+            except Exception:
+                logger.exception("Failed to persist generation event for chat %s", generation.chat_id)
         for queue in list(generation.subscribers):
             await queue.put(item)
 
@@ -138,6 +199,7 @@ class GenerationHub:
                     if live_chat is None:
                         generation.start_error = "Чат не найден"
                         generation.ready.set()
+                        await finish_generation(chat_id, status=ERROR, error=generation.start_error)
                         return
 
                     snapshot = await graph.aget_state(config)
@@ -161,7 +223,14 @@ class GenerationHub:
                         _run_graph_stream(graph, generation.message, config, queue, generation.cancel_event)
                     )
                     last_persist_at = 0.0
+                    last_heartbeat_at = 0.0
                     while True:
+                        now = time.monotonic()
+                        if now - last_heartbeat_at >= 2:
+                            if await generation_cancel_requested(chat_id):
+                                generation.cancel_event.set()
+                            await heartbeat_generation(chat_id, reply=generation.reply)
+                            last_heartbeat_at = now
                         if generation.cancel_event.is_set():
                             cancelled = True
                             break
@@ -215,7 +284,7 @@ class GenerationHub:
                             generation.reply,
                         )
                         await replace_messages_from_checkpoint(stream_db, chat_id, aligned)
-                        await record_token_usage(
+                        recorded = await record_token_usage(
                             stream_db,
                             user_id=generation.user_id,
                             chat_id=chat_id,
@@ -224,7 +293,18 @@ class GenerationHub:
                             completion_text=generation.reply,
                             usage=usage_tuple,
                         )
-                        await self._publish(generation, sse({"type": "done"}))
+                        usage_tuple = (
+                            recorded.prompt_tokens,
+                            recorded.completion_tokens,
+                            recorded.total_tokens,
+                        )
+                        await finish_generation(
+                            chat_id,
+                            status=DONE,
+                            reply=generation.reply,
+                            usage=usage_tuple,
+                        )
+                        await self._publish(generation, sse(done_event(usage_tuple)))
                         return
 
                     if graph_task is not None:
@@ -239,7 +319,7 @@ class GenerationHub:
                     )
                     if usage_tuple is None and final_messages:
                         usage_tuple = usage_from_message(final_messages[-1])
-                    await record_token_usage(
+                    recorded = await record_token_usage(
                         stream_db,
                         user_id=generation.user_id,
                         chat_id=chat_id,
@@ -248,12 +328,23 @@ class GenerationHub:
                         completion_text=generation.reply,
                         usage=usage_tuple,
                     )
+                    usage_tuple = (
+                        recorded.prompt_tokens,
+                        recorded.completion_tokens,
+                        recorded.total_tokens,
+                    )
                     if completed and checkpointer is not None and hasattr(checkpointer, "aprune"):
                         try:
                             await checkpointer.aprune([thread_id], strategy="keep_latest")
                         except Exception:
                             logger.exception("Failed to prune checkpoints for chat %s", thread_id)
-                    await self._publish(generation, sse({"type": "done"}))
+                    await finish_generation(
+                        chat_id,
+                        status=DONE,
+                        reply=generation.reply,
+                        usage=usage_tuple,
+                    )
+                    await self._publish(generation, sse(done_event(usage_tuple)))
         except Exception:
             logger.exception("Chat generation failed for chat %s", thread_id)
             generation.cancel_event.set()
@@ -276,6 +367,12 @@ class GenerationHub:
                     )
             except Exception:
                 logger.exception("Failed to resync messages for chat %s", thread_id)
+            await finish_generation(
+                chat_id,
+                status=ERROR,
+                reply=generation.reply,
+                error=generation.error,
+            )
             await self._publish(generation, sse({"type": "error", "detail": generation.error}))
         finally:
             cancel_generation.reset(token)

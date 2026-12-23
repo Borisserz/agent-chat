@@ -14,4 +14,7 @@ export type PublicConfig = {
   chat_title_max_length: number;
   folder_name_max_length: number;
   signup_enabled: boolean;
+  generation_poll_interval_ms?: number;
+  model_name?: string;
+  model_context_window?: number;
 };

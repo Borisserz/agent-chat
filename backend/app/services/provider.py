@@ -8,8 +8,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from app.core.model_url import reachable_model_url
+from app.core.model_url import reachable_model_url, validate_model_url
 from app.core.runtime import RuntimeSettings
+
+MODEL_LIST_LIMIT = 500
 
 
 def _headers(settings: RuntimeSettings) -> dict[str, str]:
@@ -17,6 +19,11 @@ def _headers(settings: RuntimeSettings) -> dict[str, str]:
     if settings.model_api_key.strip():
         headers["Authorization"] = f"Bearer {settings.model_api_key.strip()}"
     return headers
+
+
+def _provider_base(settings: RuntimeSettings) -> str:
+    validate_model_url(settings.model_path)
+    return reachable_model_url(settings.model_path).rstrip("/")
 
 
 def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, timeout: float) -> Any:
@@ -31,50 +38,74 @@ def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, tim
         return json.loads(payload) if payload else {}
 
 
+def _context_length(item: dict[str, Any]) -> int | None:
+    for key in ("context_length", "context_window", "max_model_len", "max_tokens"):
+        raw = item.get(key)
+        if raw is None and isinstance(item.get("meta"), dict):
+            raw = item["meta"].get(key)
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return None
+
+
 def probe_model(settings: RuntimeSettings) -> str:
     if not settings.model_name.strip() or not settings.model_path.strip():
         return "missing"
-    url = reachable_model_url(settings.model_path).rstrip("/") + "/models"
     try:
+        url = _provider_base(settings) + "/models"
         _open(url, settings, timeout=settings.model_health_timeout_seconds)
         return "ok"
     except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
         return "error"
 
 
-def list_provider_models(settings: RuntimeSettings) -> list[dict[str, str]]:
+def list_provider_models(settings: RuntimeSettings) -> dict[str, Any]:
     if not settings.model_path.strip():
         raise ValueError("Не задан адрес API")
-    url = reachable_model_url(settings.model_path).rstrip("/") + "/models"
+    url = _provider_base(settings) + "/models"
     payload = _open(url, settings, timeout=max(8.0, settings.model_health_timeout_seconds))
     rows = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         raise ValueError("Провайдер вернул неожиданный список моделей")
-    models: list[dict[str, str]] = []
+    models: list[dict[str, Any]] = []
     seen: set[str] = set()
+    truncated = False
     for item in rows:
+        context_length = None
         if isinstance(item, str):
             model_id = item.strip()
             owned = ""
         elif isinstance(item, dict):
             model_id = str(item.get("id") or item.get("name") or "").strip()
             owned = str(item.get("owned_by") or item.get("ownedBy") or "").strip()
+            context_length = _context_length(item)
         else:
             continue
         if not model_id or model_id in seen:
             continue
         seen.add(model_id)
-        models.append({"id": model_id, "owned_by": owned})
-        if len(models) >= 500:
+        models.append(
+            {
+                "id": model_id,
+                "owned_by": owned,
+                "context_length": context_length,
+            }
+        )
+        if len(models) >= MODEL_LIST_LIMIT:
+            truncated = True
             break
-    models.sort(key=lambda row: row["id"].lower())
-    return models
+    models.sort(key=lambda row: str(row["id"]).lower())
+    return {"models": models, "truncated": truncated}
 
 
 def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
     if not settings.model_name.strip() or not settings.model_path.strip():
         raise ValueError("Нужны адрес API и имя модели")
-    url = reachable_model_url(settings.model_path).rstrip("/") + "/chat/completions"
+    url = _provider_base(settings) + "/chat/completions"
     body = json.dumps(
         {
             "model": settings.model_name.strip(),
