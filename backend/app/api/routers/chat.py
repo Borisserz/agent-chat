@@ -147,4 +147,5 @@ async def chat(
         status_code = 404 if detail == "Чат не найден" else 503
         raise HTTPException(status_code=status_code, detail=detail) from exc
 
+    await db.rollback()
     return sse_response(stream_generation(hub, generation, request))

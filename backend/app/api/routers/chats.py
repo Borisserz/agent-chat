@@ -154,26 +154,29 @@ async def get_chat(
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
+    chat_public = ChatPublic.model_validate(chat)
+    target_chat_id = chat.id
 
-    generating = await hub.is_generating(chat.id)
+    generating = await hub.is_generating(target_chat_id)
     if generating:
-        stored = await list_chat_messages(db, chat.id, after_seq=cursor)
+        stored = await list_chat_messages(db, target_chat_id, after_seq=cursor)
     else:
-        async with try_chat_advisory_lock(chat.id) as acquired:
+        await db.rollback()
+        async with try_chat_advisory_lock(target_chat_id) as acquired:
             if acquired:
                 snapshot = await graph.aget_state(
-                    {"configurable": {"thread_id": str(chat.id)}}
+                    {"configurable": {"thread_id": str(target_chat_id)}}
                 )
                 stored = await sync_messages_with_checkpoint(
                     db,
-                    chat.id,
+                    target_chat_id,
                     snapshot.values.get("messages") or [],
                 )
                 if cursor is not None:
                     stored = [item for item in stored if item.seq > cursor]
             else:
                 generating = True
-                stored = await list_chat_messages(db, chat.id, after_seq=cursor)
+                stored = await list_chat_messages(db, target_chat_id, after_seq=cursor)
     page_limit = clamp_limit(limit, default_max=500)
     next_message_cursor = None
     if page_limit is not None and len(stored) > page_limit:
@@ -181,7 +184,7 @@ async def get_chat(
         next_message_cursor = stored[-1].seq if stored else None
     return await _chat_detail(
         db,
-        chat,
+        chat_public,
         stored,
         generating,
         next_message_cursor=next_message_cursor,
@@ -199,11 +202,14 @@ async def stream_chat(
     chat = await get_user_chat(db, user.id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    generation = hub.get(chat.id)
+    target_chat_id = chat.id
+    generation = hub.get(target_chat_id)
     if generation is not None:
+        await db.rollback()
         return sse_response(stream_generation(hub, generation, request))
-    if await hub.is_generating(chat.id):
-        return sse_response(hub.stream_remote(chat.id))
+    if await hub.is_generating(target_chat_id):
+        await db.rollback()
+        return sse_response(hub.stream_remote(target_chat_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -262,10 +268,16 @@ async def delete_chat(
     db: AsyncSession = Depends(get_db),
     hub: GenerationHub = Depends(get_generation_hub),
 ) -> None:
-    chat = await get_user_chat(db, user.id, chat_id)
+    user_id = user.id
+    chat = await get_user_chat(db, user_id, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
+    target_chat_id = chat.id
 
-    await hub.stop(chat.id)
-    async with chat_advisory_lock(chat.id):
-        await soft_delete_user_chat(db, chat, user.id)
+    await db.rollback()
+    await hub.stop(target_chat_id)
+    async with chat_advisory_lock(target_chat_id):
+        live_chat = await get_user_chat(db, user_id, target_chat_id)
+        if live_chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+        await soft_delete_user_chat(db, live_chat, user_id)

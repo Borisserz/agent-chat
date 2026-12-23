@@ -9,12 +9,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.core.config import get_settings
 
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 DOCKER_HOST_ALIASES = LOCAL_HOSTS | {"host.docker.internal"}
 BLOCKED_NETWORKS = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("224.0.0.0/4"),
     ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
 )
 
 
@@ -58,6 +60,13 @@ def reachable_model_url(url: str) -> str:
     return _replace_host(parts, ipv4)
 
 
+def _is_blocked_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    for network in BLOCKED_NETWORKS:
+        if address.version == network.version and address in network:
+            return True
+    return False
+
+
 def validate_model_url(url: str) -> str:
     """Reject unsafe provider URLs while keeping local model servers reachable."""
     raw = url.strip().rstrip("/")
@@ -71,11 +80,15 @@ def validate_model_url(url: str) -> str:
 
     allow_private = get_settings().model_allow_private_urls
     for address in _resolve_host(host):
-        if any(address in network for network in BLOCKED_NETWORKS):
+        mapped = getattr(address, "ipv4_mapped", None)
+        target = mapped if mapped is not None else address
+        if _is_blocked_address(address) or (mapped is not None and _is_blocked_address(mapped)):
             raise ValueError("Этот адрес API запрещён")
-        if address.is_loopback or address.is_unspecified:
+        if target.is_loopback:
             continue
-        if (address.is_private or address.is_link_local) and not allow_private:
+        if target.is_unspecified:
+            raise ValueError("Этот адрес API запрещён")
+        if (target.is_private or target.is_link_local) and not allow_private:
             raise ValueError("Приватный адрес API разрешён только при MODEL_ALLOW_PRIVATE_URLS")
     return raw
 

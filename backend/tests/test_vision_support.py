@@ -158,6 +158,23 @@ def test_model_supports_vision_auto_unreachable_returns_none_without_leaking_key
     get_settings.cache_clear()
 
 
+def test_model_supports_vision_catches_http_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import http.client
+
+    monkeypatch.setenv("MODEL_SUPPORTS_VISION", "auto")
+    get_settings.cache_clear()
+    rt = _runtime(model_name="deepseek/deepseek-r1")
+
+    with patch(
+        "app.services.vision_support.fetch_provider_models_raw",
+        side_effect=http.client.BadStatusLine("bad"),
+    ):
+        assert model_supports_vision(rt) is None
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def vision_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -280,8 +297,9 @@ def test_non_vision_model_rejects_image_and_scan_and_drops_pptx_images(
     assert captured_extra_tokens == [estimate_document_tokens(ctx)]
 
     # Pre-turn token estimate excludes document vision tokens when MODEL_SUPPORTS_VISION=false.
-    from app.models.document import Document
     from uuid import uuid4
+
+    from app.models.document import Document
 
     sample_doc = Document(
         id=uuid4(),

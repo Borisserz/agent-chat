@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -28,6 +29,25 @@ SECRET_KEYS = {"model_api_key"}
 
 _overrides: dict[str, str] = {}
 _loaded_stamp: datetime | None = None
+_last_sync_check: float = 0.0
+
+
+def mark_runtime_sync_checked(now: float | None = None) -> None:
+    """Record that runtime settings were synced with the database."""
+    global _last_sync_check
+    _last_sync_check = time.monotonic() if now is None else now
+
+
+def invalidate_runtime_sync_ttl() -> None:
+    """Force the next middleware check to hit the database."""
+    global _last_sync_check
+    _last_sync_check = 0.0
+
+
+def runtime_sync_due(ttl_seconds: float, now: float | None = None) -> bool:
+    """Return True when the runtime sync TTL has elapsed or been invalidated."""
+    current = time.monotonic() if now is None else now
+    return _last_sync_check <= 0.0 or (current - _last_sync_check) >= ttl_seconds
 
 
 @dataclass(frozen=True)
@@ -169,6 +189,7 @@ async def refresh_runtime_if_stale(db: AsyncSession) -> bool:
 async def save_runtime_overrides(db: AsyncSession, updates: dict[str, Any]) -> RuntimeSettings:
     """Persist selected overrides and refresh the in-memory overlay."""
     now = datetime.now(timezone.utc)
+    pending_overrides: dict[str, str] = {}
     for key, value in updates.items():
         if key not in RUNTIME_KEYS:
             continue
@@ -180,8 +201,10 @@ async def save_runtime_overrides(db: AsyncSession, updates: dict[str, Any]) -> R
         else:
             row.value = encoded
             row.updated_at = now
-        _overrides[key] = stored
+        pending_overrides[key] = stored
     await db.commit()
+    _overrides.update(pending_overrides)
+    invalidate_runtime_sync_ttl()
     global _loaded_stamp
     _loaded_stamp = await _settings_stamp(db)
     return get_runtime()

@@ -14,7 +14,13 @@ from app.core.database import get_db
 from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
 from app.core.model_url import validate_model_url
 from app.core.pagination import clamp_limit
-from app.core.runtime import GRAPH_KEYS, RuntimeSettings, get_runtime, mask_api_key, save_runtime_overrides
+from app.core.runtime import (
+    GRAPH_KEYS,
+    RuntimeSettings,
+    get_runtime,
+    mask_api_key,
+    save_runtime_overrides,
+)
 from app.models.user import User
 from app.schemas.admin import (
     AdminChatDetail,
@@ -32,7 +38,11 @@ from app.schemas.admin import (
     AdminUserPublic,
 )
 from app.services.admin import get_user_for_admin, list_users_for_admin
-from app.services.chats import get_chat_by_id, list_user_chats_for_admin, restore_user_chat
+from app.services.chats import (
+    get_chat_by_id,
+    list_user_chats_for_admin,
+    restore_user_chat,
+)
 from app.services.documents.service import (
     count_documents_by_chat_ids,
     load_chat_artifacts_summary,
@@ -71,22 +81,28 @@ def _settings_public(settings: RuntimeSettings) -> AdminSettingsPublic:
     )
 
 
-def _normalize_model_path(value: str) -> str:
+async def _normalize_model_path(value: str) -> str:
     try:
-        return validate_model_url(value)
+        return await asyncio.to_thread(validate_model_url, value)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _probe_settings(payload: AdminModelProbeRequest) -> RuntimeSettings:
+async def _probe_settings(payload: AdminModelProbeRequest) -> RuntimeSettings:
     current = get_runtime()
-    path = current.model_path if payload.model_path is None else _normalize_model_path(payload.model_path)
+    path = (
+        current.model_path
+        if payload.model_path is None
+        else await _normalize_model_path(payload.model_path)
+    )
     name = current.model_name if payload.model_name is None else payload.model_name.strip()
     key = current.model_api_key
     if payload.model_api_key is not None and payload.model_api_key.strip():
         key = payload.model_api_key.strip()
-    elif payload.model_path is not None and path != _normalize_model_path(current.model_path):
-        key = ""
+    elif payload.model_path is not None:
+        current_normalized = current.model_path.strip().rstrip("/")
+        if path != current_normalized:
+            key = ""
     return replace(current, model_path=path, model_name=name, model_api_key=key)
 
 
@@ -161,33 +177,35 @@ async def admin_get_chat(
     chat = await get_chat_by_id(db, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
+    chat_public = AdminChatPublic.model_validate(chat)
+    target_chat_id = chat.id
+    is_deleted = chat.deleted_at is not None
 
-    generating = await hub.is_generating(chat.id)
-    if generating or chat.deleted_at is not None:
-        stored = await list_chat_messages(db, chat.id)
+    generating = await hub.is_generating(target_chat_id)
+    if generating or is_deleted:
+        stored = await list_chat_messages(db, target_chat_id)
     else:
         graph = getattr(request.app.state, "graph", None)
-        async with try_chat_advisory_lock(chat.id) as acquired:
+        await db.rollback()
+        async with try_chat_advisory_lock(target_chat_id) as acquired:
             if acquired and graph is not None:
                 snapshot = await graph.aget_state(
-                    {"configurable": {"thread_id": str(chat.id)}}
+                    {"configurable": {"thread_id": str(target_chat_id)}}
                 )
                 stored = await sync_messages_with_checkpoint(
                     db,
-                    chat.id,
+                    target_chat_id,
                     snapshot.values.get("messages") or [],
                 )
             else:
                 generating = generating or not acquired
-                stored = await list_chat_messages(db, chat.id)
+                stored = await list_chat_messages(db, target_chat_id)
 
-    usage = await last_chat_usage(db, chat.id)
+    usage = await last_chat_usage(db, target_chat_id)
     public_docs, docs_by_seq, context_tokens = await load_chat_artifacts_summary(
-        db, chat.id, stored, usage
+        db, target_chat_id, stored, usage
     )
-    base_chat = AdminChatPublic.model_validate(chat).model_copy(
-        update={"document_count": len(public_docs)}
-    )
+    base_chat = chat_public.model_copy(update={"document_count": len(public_docs)})
     return AdminChatDetail(
         **base_chat.model_dump(),
         messages=messages_to_public(stored, docs_by_seq=docs_by_seq),
@@ -244,7 +262,7 @@ async def admin_update_settings(
 ) -> AdminSettingsPublic:
     updates: dict[str, object] = {}
     if payload.model_path is not None:
-        updates["model_path"] = _normalize_model_path(payload.model_path)
+        updates["model_path"] = await _normalize_model_path(payload.model_path)
     if payload.model_name is not None:
         name = payload.model_name.strip()
         if not name:
@@ -357,7 +375,7 @@ async def admin_list_models(
     payload: AdminModelProbeRequest = AdminModelProbeRequest(),
     _admin: User = Depends(get_current_admin),
 ) -> AdminModelListPublic:
-    settings = _probe_settings(payload)
+    settings = await _probe_settings(payload)
     try:
         result = await asyncio.to_thread(list_provider_models, settings)
     except Exception as exc:
@@ -373,7 +391,7 @@ async def admin_test_model(
     payload: AdminModelProbeRequest = AdminModelProbeRequest(),
     _admin: User = Depends(get_current_admin),
 ) -> AdminModelTestResult:
-    settings = _probe_settings(payload)
+    settings = await _probe_settings(payload)
     try:
         result = await asyncio.to_thread(test_provider_model, settings)
     except Exception as exc:

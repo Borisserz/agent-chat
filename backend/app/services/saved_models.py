@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.runtime import get_runtime, save_runtime_overrides
@@ -66,10 +67,18 @@ async def _apply_enabled_runtime(db: AsyncSession, row: SavedModel) -> None:
 
 
 async def enable_saved_model(db: AsyncSession, model_id: uuid.UUID) -> SavedModel:
-    row = await get_saved_model(db, model_id)
-    await db.execute(
-        update(SavedModel).where(SavedModel.id != row.id).values(enabled=False)
+    rows = list(
+        await db.scalars(select(SavedModel).order_by(SavedModel.id.asc()).with_for_update())
     )
+    row = next((item for item in rows if item.id == model_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Модель не найдена")
+    await db.execute(
+        update(SavedModel)
+        .where(SavedModel.id != row.id, SavedModel.enabled.is_(True))
+        .values(enabled=False)
+    )
+    await db.flush()
     row.enabled = True
     await db.flush()
     await _apply_enabled_runtime(db, row)
@@ -98,7 +107,13 @@ async def add_saved_model(
         enabled=False,
     )
     db.add(row)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if await db.scalar(select(SavedModel).where(SavedModel.name == normalized)) is not None:
+            raise HTTPException(status_code=409, detail="Такая модель уже добавлена") from exc
+        raise
     if should_enable:
         return await enable_saved_model(db, row.id)
     await db.commit()
@@ -176,7 +191,10 @@ async def ensure_saved_models(db: AsyncSession) -> None:
                 enabled=True,
             )
         )
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
         return
 
     enabled = next((row for row in rows if row.enabled), None)
@@ -188,15 +206,19 @@ async def ensure_saved_models(db: AsyncSession) -> None:
     if runtime_name and enabled.name != runtime_name:
         match = next((row for row in rows if row.name == runtime_name), None)
         if match is None:
-            db.add(
-                SavedModel(
-                    name=runtime_name,
-                    context_window=runtime.model_context_window or DEFAULT_CONTEXT_WINDOW,
-                    temperature=runtime.model_temperature,
-                    enabled=False,
-                )
-            )
-            await db.flush()
+            try:
+                async with db.begin_nested():
+                    db.add(
+                        SavedModel(
+                            name=runtime_name,
+                            context_window=runtime.model_context_window or DEFAULT_CONTEXT_WINDOW,
+                            temperature=runtime.model_temperature,
+                            enabled=False,
+                        )
+                    )
+                    await db.flush()
+            except IntegrityError:
+                pass
             match = await db.scalar(select(SavedModel).where(SavedModel.name == runtime_name))
         if match is not None:
             await enable_saved_model(db, match.id)
@@ -225,7 +247,8 @@ async def sync_catalog_from_runtime(
     await ensure_saved_models(db)
     if model_name is None and context_window is None and temperature is None:
         return
-    name = _normalize_name(model_name) if model_name is not None else get_runtime().model_name.strip()
+    runtime = get_runtime()
+    name = _normalize_name(model_name) if model_name is not None else runtime.model_name.strip()
     if not name:
         return
     row = await db.scalar(select(SavedModel).where(SavedModel.name == name))
@@ -238,14 +261,31 @@ async def sync_catalog_from_runtime(
             enabled=True,
         )
         return
+    changed = False
     if context_window is not None:
-        row.context_window = _normalize_context(context_window)
+        normalized_context = _normalize_context(context_window)
+        if row.context_window != normalized_context:
+            row.context_window = normalized_context
+            changed = True
     if temperature is not None:
-        row.temperature = _normalize_temperature(temperature)
-    if context_window is not None or temperature is not None:
-        await db.flush()
+        normalized_temp = _normalize_temperature(temperature)
+        if row.temperature != normalized_temp:
+            row.temperature = normalized_temp
+            changed = True
     if not row.enabled:
+        if changed:
+            await db.flush()
         await enable_saved_model(db, row.id)
         return
-    if context_window is not None or temperature is not None:
+    if not changed:
+        return
+    runtime = get_runtime()
+    if (
+        runtime.model_name != row.name
+        or runtime.model_context_window != row.context_window
+        or runtime.model_temperature != row.temperature
+    ):
+        await db.flush()
         await _apply_enabled_runtime(db, row)
+        return
+    await db.commit()

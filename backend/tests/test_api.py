@@ -1,11 +1,10 @@
+import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
-
-import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -416,3 +415,129 @@ def test_admin_saved_models_enable_switch(client: TestClient) -> None:
     leftover = client.get("/api/admin/saved-models").json()
     assert extra["id"] not in {item["id"] for item in leftover}
     assert client.get("/api/admin/settings").json()["model_name"] == original_enabled["name"]
+
+
+def test_signout_all_with_revoked_token_keeps_other_session_valid(client: TestClient) -> None:
+    user = _signup(client, "revoked-signout-all")
+    first_cookie = client.cookies.get("access_token")
+    assert first_cookie
+
+    client.cookies.clear()
+    signin = client.post(
+        "/api/auth/signin",
+        json={"email": user["email"], "password": "Password123"},
+    )
+    assert signin.status_code == 200
+    second_cookie = client.cookies.get("access_token")
+    assert second_cookie and second_cookie != first_cookie
+
+    client.cookies.clear()
+    assert (
+        client.post(
+            "/api/auth/signout",
+            headers={"Authorization": f"Bearer {first_cookie}"},
+        ).status_code
+        == 200
+    )
+
+    # Replaying the revoked token on signout-all must not bump token_version.
+    assert (
+        client.post(
+            "/api/auth/signout-all",
+            headers={"Authorization": f"Bearer {first_cookie}"},
+        ).status_code
+        == 200
+    )
+
+    assert (
+        client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {second_cookie}"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {first_cookie}"},
+        ).status_code
+        == 401
+    )
+
+    # Active second session can still sign out all devices.
+    assert (
+        client.post(
+            "/api/auth/signout-all",
+            headers={"Authorization": f"Bearer {second_cookie}"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {second_cookie}"},
+        ).status_code
+        == 401
+    )
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_cleanup_scoped_to_key() -> None:
+    from sqlalchemy import delete, func, select
+
+    from app.core.database import AsyncSessionLocal
+    from app.core.rate_limit import enforce_rate_limit
+    from app.models.rate_limit_hit import RateLimitHit
+
+    auth_key = f"auth:test-{uuid4().hex[:8]}"
+    chat_key = f"chat:test-{uuid4().hex[:8]}"
+    old_hit_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+
+    async with AsyncSessionLocal() as db:
+        db.add(RateLimitHit(key=auth_key, hit_at=old_hit_at))
+        await db.commit()
+        try:
+            await enforce_rate_limit(db, chat_key, limit=10, window_seconds=60)
+            remaining = await db.scalar(
+                select(func.count(RateLimitHit.id)).where(RateLimitHit.key == auth_key)
+            )
+            assert remaining == 1
+        finally:
+            await db.execute(delete(RateLimitHit).where(RateLimitHit.key.in_([auth_key, chat_key])))
+            await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_invalidates_connection_when_unlock_fails(monkeypatch) -> None:
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from app.core import locks
+
+    events: list[str] = []
+
+    class _FakeConn:
+        async def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if "pg_advisory_unlock" in sql:
+                events.append("unlock-fail")
+                raise asyncio.CancelledError()
+            events.append("lock")
+
+        async def commit(self):
+            events.append("commit")
+
+        async def invalidate(self):
+            events.append("invalidate")
+
+    class _FakeEngine:
+        @asynccontextmanager
+        async def connect(self):
+            yield _FakeConn()
+
+    monkeypatch.setattr(locks, "engine", _FakeEngine())
+    with pytest.raises(asyncio.CancelledError):
+        async with locks.chat_advisory_lock(uuid4()):
+            pass
+    assert "unlock-fail" in events
+    assert "invalidate" in events

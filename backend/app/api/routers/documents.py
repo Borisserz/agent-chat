@@ -188,11 +188,15 @@ async def download_document(
     doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
+    storage_key = doc.storage_key
+    media_type = doc.mime_type
+    disposition = _content_disposition(doc.original_filename)
+    await db.rollback()
     return _serve_stored_file(
-        doc.storage_key,
-        media_type=doc.mime_type,
+        storage_key,
+        media_type=media_type,
         headers={
-            "Content-Disposition": _content_disposition(doc.original_filename),
+            "Content-Disposition": disposition,
             "X-Content-Type-Options": "nosniff",
         },
         not_found_detail="Файл документа не найден",
@@ -223,6 +227,7 @@ async def preview_image_document(
         media_type = doc.mime_type
     if not storage_key:
         raise HTTPException(status_code=404, detail="Файл изображения не найден")
+    await db.rollback()
     return _serve_stored_file(
         storage_key,
         media_type=media_type,
@@ -250,9 +255,12 @@ async def get_document_image(
     image_meta = find_document_image(doc, image_id)
     if image_meta is None or not image_meta.get("storage_key"):
         raise HTTPException(status_code=404, detail="Изображение не найдено")
+    storage_key = str(image_meta["storage_key"])
+    media_type = str(image_meta.get("mime_type") or "application/octet-stream")
+    await db.rollback()
     return _serve_stored_file(
-        str(image_meta["storage_key"]),
-        media_type=str(image_meta.get("mime_type") or "application/octet-stream"),
+        storage_key,
+        media_type=media_type,
         headers={
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=3600",

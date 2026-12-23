@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import bearer_scheme, extract_access_token, get_current_user
 from app.core.config import Settings, get_settings
-from app.core.runtime import get_runtime
 from app.core.database import get_db
 from app.core.rate_limit import client_ip, enforce_rate_limit
+from app.core.runtime import get_runtime
 from app.core.security import create_access_token, decode_access_token
 from app.models.user import User
 from app.schemas.auth import AuthResponse, SigninRequest, SignupRequest, UserPublic
@@ -18,7 +18,7 @@ from app.services.auth import (
     authenticate_user,
     register_user,
 )
-from app.services.tokens import revoke_token
+from app.services.tokens import is_token_revoked, revoke_token
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -66,19 +66,36 @@ async def _revoke_current_session(
 ) -> None:
     token = extract_access_token(request, creds, settings)
     claims = decode_access_token(token, settings=settings) if token else None
-    if claims and claims.get("jti") and claims.get("exp"):
-        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
-        await revoke_token(db, str(claims["jti"]), expires_at)
-    if not all_devices or not claims or not claims.get("sub"):
+    if not claims:
         return
-    try:
-        user_id = uuid.UUID(str(claims["sub"]))
-    except ValueError:
-        return
-    user = await db.get(User, user_id)
-    if user is not None:
+    jti = claims.get("jti")
+    exp = claims.get("exp")
+    if all_devices:
+        if not jti or not exp or not claims.get("sub"):
+            return
+        if await is_token_revoked(db, str(jti)):
+            return
+        try:
+            user_id = uuid.UUID(str(claims["sub"]))
+        except ValueError:
+            return
+        user = await db.get(User, user_id)
+        if user is None or not user.is_active:
+            return
+        raw_ver = claims.get("ver")
+        try:
+            token_ver = int(raw_ver) if raw_ver is not None else -1
+        except (TypeError, ValueError):
+            return
+        if token_ver != int(user.token_version or 0):
+            return
         user.token_version = int(user.token_version or 0) + 1
-        await db.commit()
+        expires_at = datetime.fromtimestamp(int(exp), tz=timezone.utc)
+        await revoke_token(db, str(jti), expires_at)
+        return
+    if jti and exp:
+        expires_at = datetime.fromtimestamp(int(exp), tz=timezone.utc)
+        await revoke_token(db, str(jti), expires_at)
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED, response_model=AuthResponse)

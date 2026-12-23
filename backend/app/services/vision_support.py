@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -115,7 +116,14 @@ def model_supports_vision(runtime: RuntimeSettings) -> bool | None:
     timeout = min(_DISCOVERY_TIMEOUT_SECONDS, max(1.0, runtime.model_health_timeout_seconds))
     try:
         rows = fetch_provider_models_raw(runtime, timeout=timeout)
-    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        ValueError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
         logger.debug(
             "Could not detect vision capability for model %s (%s)",
             model_name,

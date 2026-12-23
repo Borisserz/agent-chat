@@ -21,7 +21,12 @@ async def enforce_rate_limit(
 ) -> None:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(seconds=window_seconds)
-    await db.execute(delete(RateLimitHit).where(RateLimitHit.hit_at < cutoff))
+    await db.execute(
+        delete(RateLimitHit).where(
+            RateLimitHit.key == key,
+            RateLimitHit.hit_at < cutoff,
+        )
+    )
     hits = await db.scalar(
         select(func.count(RateLimitHit.id)).where(
             RateLimitHit.key == key,

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -12,6 +14,24 @@ from app.core.model_url import reachable_model_url, validate_model_url
 from app.core.runtime import RuntimeSettings
 
 MODEL_LIST_LIMIT = 500
+_MAX_PROVIDER_RESPONSE_BYTES = 5 * 1024 * 1024
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        validate_model_url(target)
+        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        if redirected is None:
+            return None
+        old_netloc = urllib.parse.urlsplit(req.full_url).netloc.lower()
+        new_netloc = urllib.parse.urlsplit(target).netloc.lower()
+        if new_netloc != old_netloc:
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
 
 
 def _headers(settings: RuntimeSettings) -> dict[str, str]:
@@ -33,8 +53,11 @@ def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, tim
         headers=_headers(settings),
         method="POST" if data is not None else "GET",
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = response.read().decode("utf-8")
+    with _OPENER.open(request, timeout=timeout) as response:
+        raw = response.read(_MAX_PROVIDER_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_PROVIDER_RESPONSE_BYTES:
+            raise ValueError("Ответ провайдера слишком большой")
+        payload = raw.decode("utf-8")
         return json.loads(payload) if payload else {}
 
 
@@ -59,7 +82,14 @@ def probe_model(settings: RuntimeSettings) -> str:
         url = _provider_base(settings) + "/models"
         _open(url, settings, timeout=settings.model_health_timeout_seconds)
         return "ok"
-    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+    ):
         return "error"
 
 
