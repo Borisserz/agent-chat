@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from app.core.model_url import reachable_model_url
 from app.core.runtime import RuntimeSettings
 
 
@@ -33,7 +34,7 @@ def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, tim
 def probe_model(settings: RuntimeSettings) -> str:
     if not settings.model_name.strip() or not settings.model_path.strip():
         return "missing"
-    url = settings.model_path.rstrip("/") + "/models"
+    url = reachable_model_url(settings.model_path).rstrip("/") + "/models"
     try:
         _open(url, settings, timeout=settings.model_health_timeout_seconds)
         return "ok"
@@ -44,7 +45,7 @@ def probe_model(settings: RuntimeSettings) -> str:
 def list_provider_models(settings: RuntimeSettings) -> list[dict[str, str]]:
     if not settings.model_path.strip():
         raise ValueError("Не задан адрес API")
-    url = settings.model_path.rstrip("/") + "/models"
+    url = reachable_model_url(settings.model_path).rstrip("/") + "/models"
     payload = _open(url, settings, timeout=max(8.0, settings.model_health_timeout_seconds))
     rows = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
@@ -73,7 +74,7 @@ def list_provider_models(settings: RuntimeSettings) -> list[dict[str, str]]:
 def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
     if not settings.model_name.strip() or not settings.model_path.strip():
         raise ValueError("Нужны адрес API и имя модели")
-    url = settings.model_path.rstrip("/") + "/chat/completions"
+    url = reachable_model_url(settings.model_path).rstrip("/") + "/chat/completions"
     body = json.dumps(
         {
             "model": settings.model_name.strip(),

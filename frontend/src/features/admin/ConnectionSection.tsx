@@ -189,7 +189,14 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             }}
             placeholder="https://openrouter.ai/api/v1"
           />
-          {urlError ? <span className="admin-field-error">{urlError}</span> : null}
+          {urlError ? (
+            <span className="admin-field-error">{urlError}</span>
+          ) : (
+            <span className="admin-note">
+              Любой OpenAI-совместимый API: OpenRouter, LM Studio, Ollama, vLLM.
+              Локальный сервер можно указать как http://127.0.0.1:1234/v1
+            </span>
+          )}
         </label>
 
         <div className="admin-field">
@@ -217,7 +224,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             placeholder={
               settings.has_api_key
                 ? `Сохранён (${settings.model_api_key_masked})`
-                : "Ключ не задан"
+                : "Для локальной модели можно не указывать"
             }
           />
         </div>

@@ -8,6 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
+from app.core.model_url import reachable_model_url
 from app.core.runtime import get_runtime
 
 cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
@@ -25,7 +26,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
     model = ChatOpenAI(
         model=settings.model_name,
         api_key=settings.model_api_key or "not-needed",
-        base_url=settings.model_path,
+        base_url=reachable_model_url(settings.model_path),
         streaming=True,
         stream_usage=True,
     )

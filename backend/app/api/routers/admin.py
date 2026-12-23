@@ -70,6 +70,8 @@ def _probe_settings(payload: AdminModelProbeRequest) -> RuntimeSettings:
     key = current.model_api_key
     if payload.model_api_key is not None and payload.model_api_key.strip():
         key = payload.model_api_key.strip()
+    elif payload.model_path is not None and path != _normalize_model_path(current.model_path):
+        key = ""
     return replace(current, model_path=path, model_name=name, model_api_key=key)
 
 

@@ -950,6 +950,11 @@
   color: var(--danger);
 }
 
+.admin-field .admin-note {
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 .admin-dirty-bar {
   display: flex;
   align-items: center;
