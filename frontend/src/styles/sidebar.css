@@ -355,14 +355,11 @@
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--sheet);
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
 .hist-create:focus-within {
   border-color: var(--border-strong);
-  box-shadow: var(--focus-ring);
 }
 
 .hist-create-icon {
@@ -383,6 +380,12 @@
   font-size: 0.8rem;
   background: transparent;
   color: var(--ink);
+}
+
+.hist-create input:focus,
+.hist-create input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .hist-create input::placeholder {
