@@ -63,7 +63,11 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise _unauthorized()
 
-    token_version = int(claims.get("ver") or 0)
+    raw_ver = claims.get("ver")
+    try:
+        token_version = int(raw_ver) if raw_ver is not None else 0
+    except (TypeError, ValueError) as exc:
+        raise _unauthorized() from exc
     if token_version != int(user.token_version or 0):
         raise _unauthorized()
 

@@ -76,8 +76,9 @@ class ChartData:
 class _EmbeddedWorkbookReader:
     """Lazy, security-validated openpyxl reader for resolving chart c:f range references."""
 
-    def __init__(self, xlsx_bytes: bytes | None) -> None:
+    def __init__(self, xlsx_bytes: bytes | None, *, skip_validation: bool = False) -> None:
         self._raw = xlsx_bytes
+        self._skip_validation = skip_validation
         self._wb: openpyxl.Workbook | None = None
         self._failed = False
 
@@ -87,7 +88,8 @@ class _EmbeddedWorkbookReader:
         if self._failed or not self._raw:
             return None
         try:
-            self._validate_embedded_xlsx(self._raw)
+            if not self._skip_validation:
+                self._validate_embedded_xlsx(self._raw)
             self._wb = openpyxl.load_workbook(
                 io.BytesIO(self._raw), read_only=True, data_only=True
             )
@@ -461,6 +463,7 @@ def parse_chart_xml(
     max_series: int = 20,
     max_points: int = 200,
     embedded_xlsx: bytes | None = None,
+    workbook_reader: _EmbeddedWorkbookReader | None = None,
 ) -> ChartData | None:
     """Parse OOXML chart XML safely into structured ChartData, or None if unsupported/empty."""
     if not xml_bytes or max_series <= 0 or max_points <= 0:
@@ -477,7 +480,8 @@ def parse_chart_xml(
     if chart_el is None or plot_area is None:
         return None
 
-    workbook = _EmbeddedWorkbookReader(embedded_xlsx)
+    owns_workbook = workbook_reader is None
+    workbook = workbook_reader if workbook_reader is not None else _EmbeddedWorkbookReader(embedded_xlsx)
     try:
         title_el = chart_el.find("c:title", _NS)
         title = _extract_tx_text(
@@ -577,7 +581,8 @@ def parse_chart_xml(
             truncated=truncated,
         )
     finally:
-        workbook.close()
+        if owns_workbook:
+            workbook.close()
 
 
 def render_chart_markdown(chart: ChartData) -> str:

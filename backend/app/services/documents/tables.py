@@ -190,7 +190,8 @@ def _header_depth(grid: list[list[TableCell]]) -> int:
     ):
         return 0
     depth, changed = 1, True
-    while changed and depth < rows:
+    max_depth = min(rows, MAX_HEADER_ROWS)
+    while changed and depth < max_depth:
         changed = False
         for r in range(depth):
             for c, cell in enumerate(grid[r]):

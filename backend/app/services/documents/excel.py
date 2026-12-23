@@ -16,12 +16,13 @@ import openpyxl
 import xlrd
 from openpyxl.utils.exceptions import InvalidFileException
 
+from .charts import _EmbeddedWorkbookReader
 from .excel_ooxml import (
-    _build_merges_by_row,
     _extract_xlsx_drawing_assets,
     _inspect_xlsx_sheet_xml,
     _is_merged_non_origin,
     _map_xlsx_sheet_paths,
+    _MergeRowTracker,
     _XlsxImageCollector,
 )
 from .security import open_safe_zip
@@ -231,7 +232,7 @@ def _iter_xlsx_rows(
     merges: tuple[tuple[int, int, int, int], ...] = (),
 ) -> Iterable[Sequence[str]]:
     ws.reset_dimensions()
-    merges_by_row = _build_merges_by_row(merges, max_row=max_raw_rows) if merges else {}
+    merge_tracker = _MergeRowTracker(merges, max_row=max_raw_rows) if merges else None
     for raw_row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
         if raw_row_idx > max_raw_rows:
             raise ExcelLimitExceededError(
@@ -242,7 +243,9 @@ def _iter_xlsx_rows(
                 f"Sheet '{sheet_name}' exceeds max scanned columns ({max_raw_cols})."
             )
         if any(v is not None for v in row):
-            row_merges = merges_by_row.get(raw_row_idx)
+            row_merges = (
+                merge_tracker.active_for_row(raw_row_idx) if merge_tracker is not None else ()
+            )
             if row_merges:
                 yield [
                     ""
@@ -276,6 +279,7 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                 raise DocumentCorruptError(f"Invalid or corrupted XLSX workbook: {exc}") from exc
             raise DocumentCorruptError(f"Failed to open XLSX workbook: {exc}") from exc
 
+        workbook_reader = _EmbeddedWorkbookReader(data)
         try:
             visible_sheets = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
             skipped_hidden = len(wb.worksheets) - len(visible_sheets)
@@ -310,6 +314,7 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                     zip_names_lower,
                     extras.drawing_paths,
                     workbook_bytes=data,
+                    workbook_reader=workbook_reader,
                     sheet_page=next_page_num,
                     limits=limits,
                     img_collector=img_collector,
@@ -334,6 +339,7 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                 raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
             raise DocumentCorruptError(f"Failed to read XLSX workbook: {exc}") from exc
         finally:
+            workbook_reader.close()
             wb.close()
 
     if any_uncached_formula:

@@ -24,9 +24,11 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         redirected = super().redirect_request(req, fp, code, msg, headers, target)
         if redirected is None:
             return None
-        old_netloc = urllib.parse.urlsplit(req.full_url).netloc.lower()
-        new_netloc = urllib.parse.urlsplit(target).netloc.lower()
-        if new_netloc != old_netloc:
+        old_parts = urllib.parse.urlsplit(req.full_url)
+        new_parts = urllib.parse.urlsplit(target)
+        if new_parts.netloc.lower() != old_parts.netloc.lower() or (
+            old_parts.scheme.lower() == "https" and new_parts.scheme.lower() != "https"
+        ):
             redirected.remove_header("Authorization")
         return redirected
 

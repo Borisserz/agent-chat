@@ -71,11 +71,11 @@ def encode_pil_image(pil_img: Image.Image, max_bytes: int) -> bytes | None:
         if len(data) <= max_bytes:
             return data
         buf = io.BytesIO()
-        rgb = pil_img if pil_img.mode == "RGB" else pil_img.convert("RGB")
+        rgb, owns_rgb = _composite_rgb_on_white(pil_img)
         try:
             rgb.save(buf, format="JPEG", quality=85)
         finally:
-            if rgb is not pil_img:
+            if owns_rgb:
                 rgb.close()
         data = buf.getvalue()
         return data if len(data) <= max_bytes else None

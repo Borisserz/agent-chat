@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from lxml import etree
 from openpyxl.utils import column_index_from_string
 
-from .charts import parse_chart_xml, render_chart_markdown
+from .charts import _EmbeddedWorkbookReader, parse_chart_xml, render_chart_markdown
 from .ooxml import lookup_zip_target, parse_part_rels, sanitize_alt
 from .security import safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
 from .types import DocumentCorruptError, ExtractedImage, ParseLimits
@@ -117,25 +117,47 @@ def _parse_merge_ref(ref: str) -> tuple[int, int, int, int] | None:
     return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
 
 
-def _build_merges_by_row(
-    merges: tuple[tuple[int, int, int, int], ...], *, max_row: int
-) -> dict[int, list[tuple[int, int, int]]]:
-    """Index merge ranges by touched row (capped at max_row) for O(1) per-row lookup."""
-    by_row: dict[int, list[tuple[int, int, int]]] = {}
-    for r1, c1, r2, c2 in merges:
-        if r1 > max_row:
-            continue
-        r_end = min(r2, max_row)
-        entry = (r1, c1, c2)
-        for r in range(r1, r_end + 1):
-            by_row.setdefault(r, []).append(entry)
-    return by_row
+class _MergeRowTracker:
+    """O(M) memory sweep-line tracker for XLSX merge ranges sorted by starting row."""
+
+    def __init__(
+        self,
+        merges: tuple[tuple[int, int, int, int], ...],
+        *,
+        max_row: int,
+    ) -> None:
+        self._sorted = sorted(
+            dict.fromkeys(m for m in merges if m[0] <= max_row),
+            key=lambda m: m[0],
+        )
+        self._cursor = 0
+        self._active: list[tuple[int, int, int, int]] = []
+        self._last_row = 0
+
+    @property
+    def merge_count(self) -> int:
+        return len(self._sorted)
+
+    def active_for_row(self, row_idx: int) -> list[tuple[int, int, int, int]]:
+        """Return merge ranges covering row_idx without expanding rows into memory."""
+        if row_idx < self._last_row:
+            self._cursor = 0
+            self._active = []
+        self._last_row = row_idx
+        while self._cursor < len(self._sorted) and self._sorted[self._cursor][0] <= row_idx:
+            entry = self._sorted[self._cursor]
+            if entry[2] >= row_idx:
+                self._active.append(entry)
+            self._cursor += 1
+        if self._active:
+            self._active = [m for m in self._active if m[2] >= row_idx]
+        return self._active
 
 
 def _is_merged_non_origin(
-    row_idx: int, col_idx: int, row_merges: Sequence[tuple[int, int, int]]
+    row_idx: int, col_idx: int, row_merges: Sequence[tuple[int, int, int, int]]
 ) -> bool:
-    for r1, c1, c2 in row_merges:
+    for r1, c1, _r2, c2 in row_merges:
         if c1 <= col_idx <= c2:
             return (row_idx, col_idx) != (r1, c1)
     return False
@@ -226,6 +248,7 @@ def _extract_xlsx_drawing_assets(
     drawing_paths: tuple[str, ...],
     *,
     workbook_bytes: bytes,
+    workbook_reader: _EmbeddedWorkbookReader | None = None,
     sheet_page: int,
     limits: ParseLimits,
     img_collector: _XlsxImageCollector,
@@ -285,7 +308,6 @@ def _extract_xlsx_drawing_assets(
                 seen_charts.add(chart_path)
                 try:
                     chart_bytes = safe_read_zip_member(zf, chart_path, max_bytes=10_000_000)
-                    safe_xml_frombytes(chart_bytes)
                 except DocumentCorruptError:
                     any_chart_unparsed = True
                     continue
@@ -293,7 +315,8 @@ def _extract_xlsx_drawing_assets(
                     chart_bytes,
                     max_series=limits.max_chart_series,
                     max_points=limits.max_chart_points,
-                    embedded_xlsx=workbook_bytes,
+                    embedded_xlsx=None if workbook_reader is not None else workbook_bytes,
+                    workbook_reader=workbook_reader,
                 )
                 if chart is None:
                     any_chart_unparsed = True

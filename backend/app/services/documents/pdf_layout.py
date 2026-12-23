@@ -250,8 +250,10 @@ def _extract_tables(pl_page: Any) -> tuple[list[_Block], list[tuple[float, float
     blocks: list[_Block] = []
     bboxes: list[tuple[float, float, float, float]] = []
 
-    vector_count = len(getattr(pl_page, "lines", None) or ()) + len(
-        getattr(pl_page, "rects", None) or ()
+    vector_count = (
+        len(getattr(pl_page, "lines", None) or ())
+        + len(getattr(pl_page, "rects", None) or ())
+        + len(getattr(pl_page, "curves", None) or ())
     )
     if vector_count > _MAX_VECTOR_OBJECTS_FOR_TABLES:
         return blocks, bboxes

@@ -523,19 +523,35 @@ async def test_xlsx_chart_warnings_and_image_limit_and_stale_merge_cleanup() -> 
 
 
 async def test_xlsx_row_indexed_merges_and_chart_only_sheet_warning() -> None:
+    import time
+
     from app.services.documents.excel_ooxml import (
-        _build_merges_by_row,
         _is_merged_non_origin,
+        _MergeRowTracker,
     )
 
-    # Row-indexed merges cap range expansion to max_row and answer per-row lookups accurately
-    by_row = _build_merges_by_row(((1, 1, 1_048_576, 2), (5, 3, 5, 4)), max_row=10)
-    assert len(by_row) == 10
-    assert _is_merged_non_origin(1, 1, by_row[1]) is False
-    assert _is_merged_non_origin(1, 2, by_row[1]) is True
-    assert _is_merged_non_origin(2, 1, by_row[2]) is True
-    assert _is_merged_non_origin(5, 4, by_row[5]) is True
-    assert _is_merged_non_origin(5, 5, by_row[5]) is False
+    # Sweep-line merge tracker answers per-row lookups without expanding rows into memory
+    tracker = _MergeRowTracker(((1, 1, 1_048_576, 2), (5, 3, 5, 4)), max_row=10)
+    assert tracker.merge_count == 2
+    r1 = tracker.active_for_row(1)
+    assert _is_merged_non_origin(1, 1, r1) is False
+    assert _is_merged_non_origin(1, 2, r1) is True
+    assert _is_merged_non_origin(2, 1, tracker.active_for_row(2)) is True
+    r5 = tracker.active_for_row(5)
+    assert _is_merged_non_origin(5, 4, r5) is True
+    assert _is_merged_non_origin(5, 5, r5) is False
+    # Non-monotonic lookup resets cleanly
+    assert _is_merged_non_origin(1, 1, tracker.active_for_row(1)) is False
+
+    # Adversarial 10k merge ranges spanning 10k rows must stay O(M) memory and fast
+    t0 = time.perf_counter()
+    adv_merges = tuple((1, i + 1, 10_000, i + 1) for i in range(10_000))
+    adv_tracker = _MergeRowTracker(adv_merges, max_row=10_000)
+    assert adv_tracker.merge_count == 10_000
+    assert _is_merged_non_origin(1, 1, adv_tracker.active_for_row(1)) is False
+    assert _is_merged_non_origin(10_000, 1, adv_tracker.active_for_row(10_000)) is True
+    assert adv_tracker.active_for_row(10_001) == []
+    assert time.perf_counter() - t0 < 1.0
 
     # Sheet 1 has ONLY an unparsed chart (grid=None), sheet 2 has data -> chart_unparsed MUST be kept
     wb = openpyxl.Workbook()

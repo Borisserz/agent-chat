@@ -433,6 +433,9 @@ class GenerationHub:
         state: _TurnState,
     ) -> None:
         chat_id = generation.chat_id
+        if generation.cancel_event.is_set():
+            state.cancelled = True
+            return
         queue: asyncio.Queue = asyncio.Queue()
         state.graph_task = asyncio.create_task(
             _run_graph_stream(
@@ -464,6 +467,8 @@ class GenerationHub:
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=0.2)
             except TimeoutError:
+                if state.graph_task.done() and queue.empty():
+                    break
                 continue
             if item is None:
                 state.completed = True

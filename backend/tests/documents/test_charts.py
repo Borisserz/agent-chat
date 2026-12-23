@@ -308,6 +308,64 @@ def test_embedded_xlsx_fallback_when_cache_missing() -> None:
     )
 
 
+def test_shared_embedded_workbook_reader_validates_and_loads_once(monkeypatch) -> None:
+    import openpyxl
+
+    from app.services.documents.charts import _EmbeddedWorkbookReader
+
+    xlsx = _make_xlsx(
+        [
+            ["Period", "ARR", "Churn"],
+            ["2023", 1200, 50],
+            ["2024", 2400, 40],
+        ],
+        sheet_name="Sales '24",
+    )
+    xml = _wrap_chart(
+        """
+        <c:lineChart>
+          <c:ser>
+            <c:tx><c:strRef><c:f>'Sales ''24'!$B$1</c:f></c:strRef></c:tx>
+            <c:cat><c:strRef><c:f>'Sales ''24'!$A$2:$A$3</c:f></c:strRef></c:cat>
+            <c:val><c:numRef><c:f>'Sales ''24'!$B$2:$B$3</c:f></c:numRef></c:val>
+          </c:ser>
+        </c:lineChart>
+        """
+    )
+
+    validate_calls = 0
+    load_calls = 0
+    orig_validate = _EmbeddedWorkbookReader._validate_embedded_xlsx
+    orig_load = openpyxl.load_workbook
+
+    def _counting_validate(raw: bytes) -> None:
+        nonlocal validate_calls
+        validate_calls += 1
+        orig_validate(raw)
+
+    def _counting_load(*args, **kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        return orig_load(*args, **kwargs)
+
+    monkeypatch.setattr(
+        _EmbeddedWorkbookReader, "_validate_embedded_xlsx", staticmethod(_counting_validate)
+    )
+    monkeypatch.setattr(openpyxl, "load_workbook", _counting_load)
+
+    reader = _EmbeddedWorkbookReader(xlsx)
+    try:
+        for _ in range(3):
+            parsed = parse_chart_xml(xml, workbook_reader=reader)
+            assert parsed is not None
+            assert parsed.series == (ChartSeries("ARR", ("1200", "2400")),)
+    finally:
+        reader.close()
+
+    assert validate_calls == 1
+    assert load_calls == 1
+
+
 def test_truncation_limits_series_and_points() -> None:
     pts = "".join(f'<c:pt idx="{i}"><c:v>{i * 10}</c:v></c:pt>' for i in range(6))
     cats = "".join(f'<c:pt idx="{i}"><c:v>C{i}</c:v></c:pt>' for i in range(6))

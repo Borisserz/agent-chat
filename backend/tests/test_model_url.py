@@ -116,6 +116,17 @@ def test_provider_redirect_validates_target_and_caps_response(monkeypatch) -> No
     assert redirected is not None
     assert not redirected.has_header("Authorization")
 
+    downgraded = handler.redirect_request(
+        req,
+        None,
+        302,
+        "Found",
+        {},
+        "http://openrouter.ai/api/v1/models",
+    )
+    assert downgraded is not None
+    assert not downgraded.has_header("Authorization")
+
     class _OversizedResponse:
         def __enter__(self):
             return self

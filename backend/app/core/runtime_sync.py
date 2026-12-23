@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -36,7 +37,7 @@ class RuntimeSyncMiddleware:
                     if changed and app is not None:
                         checkpointer = getattr(app.state, "checkpointer", None)
                         if checkpointer is not None:
-                            app.state.graph = build_graph(checkpointer)
+                            app.state.graph = await asyncio.to_thread(build_graph, checkpointer)
                 except Exception as exc:
                     logger.debug("Runtime settings sync skipped (%s)", type(exc).__name__)
         await self.app(scope, receive, send)

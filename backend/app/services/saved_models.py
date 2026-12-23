@@ -256,8 +256,14 @@ async def sync_catalog_from_runtime(
         await add_saved_model(
             db,
             name=name,
-            context_window=context_window,
-            temperature=temperature,
+            context_window=(
+                context_window
+                if context_window is not None
+                else (runtime.model_context_window or DEFAULT_CONTEXT_WINDOW)
+            ),
+            temperature=(
+                temperature if temperature is not None else runtime.model_temperature
+            ),
             enabled=True,
         )
         return

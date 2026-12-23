@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.rate_limit_hit import RateLimitHit
@@ -21,6 +21,7 @@ async def enforce_rate_limit(
 ) -> None:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(seconds=window_seconds)
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": key})
     await db.execute(
         delete(RateLimitHit).where(
             RateLimitHit.key == key,

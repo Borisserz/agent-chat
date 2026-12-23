@@ -14,7 +14,7 @@ from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 
-from .charts import parse_chart_xml, render_chart_markdown
+from .charts import _EmbeddedWorkbookReader, parse_chart_xml, render_chart_markdown
 from .ooxml import lookup_zip_target, parse_core_metadata, parse_part_rels, sanitize_alt
 from .pptx_render import (
     SlideRenderCandidate,
@@ -94,6 +94,7 @@ class _ExtractContext:
     image_limit_warned: bool = False
     chart_truncated_slides: list[int] = field(default_factory=list)
     chart_unparsed_slides: list[int] = field(default_factory=list)
+    workbook_readers: dict[str, _EmbeddedWorkbookReader] = field(default_factory=dict)
 
     def warn_image_limit(self) -> None:
         if self.image_limit_warned:
@@ -147,7 +148,7 @@ def _extract_chart_shape(
         logger.debug("Failed to read PPTX chart '%s': %s", chart_member, exc)
         return None, True
 
-    embedded_xlsx: bytes | None = None
+    workbook_reader: _EmbeddedWorkbookReader | None = None
     chart_rels = parse_part_rels(ctx.zf, ctx.zip_names_lower, chart_member)
     for rel_target, rel_mode, _ in chart_rels.values():
         if rel_mode.lower() == "external" or not rel_target.lower().endswith(".xlsx"):
@@ -156,22 +157,28 @@ def _extract_chart_shape(
             ctx.zip_names, ctx.zip_names_lower, rel_target, base_part=chart_member
         )
         if xlsx_member is not None:
-            try:
-                embedded_xlsx = safe_read_zip_member(
-                    ctx.zf, xlsx_member, max_bytes=ctx.limits.max_file_bytes
-                )
-            except ZipBombError:
-                raise
-            except Exception as exc:
-                logger.debug("Failed to read PPTX embedded workbook '%s': %s", xlsx_member, exc)
-                embedded_xlsx = None
+            workbook_reader = ctx.workbook_readers.get(xlsx_member)
+            if workbook_reader is None:
+                try:
+                    embedded_xlsx = safe_read_zip_member(
+                        ctx.zf, xlsx_member, max_bytes=ctx.limits.max_file_bytes
+                    )
+                except ZipBombError:
+                    raise
+                except Exception as exc:
+                    logger.debug(
+                        "Failed to read PPTX embedded workbook '%s': %s", xlsx_member, exc
+                    )
+                    embedded_xlsx = None
+                workbook_reader = _EmbeddedWorkbookReader(embedded_xlsx)
+                ctx.workbook_readers[xlsx_member] = workbook_reader
             break
 
     chart_data = parse_chart_xml(
         chart_xml,
         max_series=ctx.limits.max_chart_series,
         max_points=ctx.limits.max_chart_points,
-        embedded_xlsx=embedded_xlsx,
+        workbook_reader=workbook_reader,
     )
     if chart_data is None:
         return None, True
@@ -358,63 +365,67 @@ def _extract_pptx_slides_sync(data: bytes, *, limits: ParseLimits) -> _PptxSyncS
         render_candidates: list[SlideRenderCandidate] = []
         visible_index = 0
 
-        for slide_num, slide in enumerate(prs.slides, start=1):
-            if _is_hidden_slide(slide):
-                hidden_slides.append(slide_num)
-                continue
+        try:
+            for slide_num, slide in enumerate(prs.slides, start=1):
+                if _is_hidden_slide(slide):
+                    hidden_slides.append(slide_num)
+                    continue
 
-            slide_part_path = str(slide.part.partname).lstrip("/")
-            slide_rels = parse_part_rels(zf, zip_names_lower, slide_part_path)
-            title_shape, title_text = extract_title_shape(slide)
-            blocks: list[str] = []
-            flags: dict[str, Any] = {
-                "text_chars": len(title_text),
-                "has_smartart": False,
-                "unparsed_chart": False,
-                "has_image": False,
-            }
-            _walk_shapes(
-                slide.shapes,
-                title_shape=title_shape,
-                slide_part_path=slide_part_path,
-                slide_rels=slide_rels,
-                slide_num=slide_num,
-                ctx=ctx,
-                blocks=blocks,
-                flags=flags,
-            )
-            notes = extract_slide_notes(slide)
+                slide_part_path = str(slide.part.partname).lstrip("/")
+                slide_rels = parse_part_rels(zf, zip_names_lower, slide_part_path)
+                title_shape, title_text = extract_title_shape(slide)
+                blocks: list[str] = []
+                flags: dict[str, Any] = {
+                    "text_chars": len(title_text),
+                    "has_smartart": False,
+                    "unparsed_chart": False,
+                    "has_image": False,
+                }
+                _walk_shapes(
+                    slide.shapes,
+                    title_shape=title_shape,
+                    slide_part_path=slide_part_path,
+                    slide_rels=slide_rels,
+                    slide_num=slide_num,
+                    ctx=ctx,
+                    blocks=blocks,
+                    flags=flags,
+                )
+                notes = extract_slide_notes(slide)
 
-            reason: str | None = None
-            if flags["has_smartart"]:
-                reason = "smartart"
-            elif flags["unparsed_chart"]:
-                reason = "unparsed_chart"
-            elif is_slide_diagram_like(slide.shapes, flags["text_chars"]):
-                reason = "diagram"
+                reason: str | None = None
+                if flags["has_smartart"]:
+                    reason = "smartart"
+                elif flags["unparsed_chart"]:
+                    reason = "unparsed_chart"
+                elif is_slide_diagram_like(slide.shapes, flags["text_chars"]):
+                    reason = "diagram"
 
-            if reason is not None:
-                render_candidates.append(
-                    SlideRenderCandidate(
+                if reason is not None:
+                    render_candidates.append(
+                        SlideRenderCandidate(
+                            slide_number=slide_num,
+                            visible_index=visible_index,
+                            reason=reason,
+                        )
+                    )
+
+                slide_results.append(
+                    _SlideResult(
                         slide_number=slide_num,
                         visible_index=visible_index,
-                        reason=reason,
+                        title=title_text,
+                        blocks=blocks,
+                        notes=notes,
+                        has_meaningful_content=bool(
+                            title_text or blocks or notes or flags["has_image"]
+                        ),
                     )
                 )
-
-            slide_results.append(
-                _SlideResult(
-                    slide_number=slide_num,
-                    visible_index=visible_index,
-                    title=title_text,
-                    blocks=blocks,
-                    notes=notes,
-                    has_meaningful_content=bool(
-                        title_text or blocks or notes or flags["has_image"]
-                    ),
-                )
-            )
-            visible_index += 1
+                visible_index += 1
+        finally:
+            for reader in ctx.workbook_readers.values():
+                reader.close()
 
         if hidden_slides:
             ctx.warnings.append(

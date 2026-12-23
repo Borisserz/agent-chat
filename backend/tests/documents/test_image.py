@@ -248,3 +248,20 @@ def test_compute_render_scale_and_encode_pil_image() -> None:
     img = Image.new("CMYK", (16, 16), (0, 255, 255, 0))
     encoded = encode_pil_image(img, 100_000)
     assert encoded is not None and encoded.startswith(b"\x89PNG")
+
+    # RGBA -> JPEG fallback must composite transparency onto white instead of black
+    import random
+
+    rng = random.Random(42)
+    noisy = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    for x in range(0, 64):
+        for y in range(0, 128):
+            noisy.putpixel((x, y), (rng.randrange(256), rng.randrange(256), rng.randrange(256), 255))
+    png_buf = io.BytesIO()
+    noisy.save(png_buf, format="PNG")
+    png_len = len(png_buf.getvalue())
+    jpeg_data = encode_pil_image(noisy, png_len - 1)
+    assert jpeg_data is not None and jpeg_data.startswith(b"\xff\xd8")
+    with Image.open(io.BytesIO(jpeg_data)) as out:
+        r, g, b = out.getpixel((110, 64))
+        assert r >= 250 and g >= 250 and b >= 250
