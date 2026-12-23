@@ -27,9 +27,8 @@ from app.services.chats import (
     soft_delete_user_chat,
 )
 from app.services.documents.service import (
-    effective_document_context_budget,
+    estimate_pre_turn_document_tokens,
     list_chat_documents,
-    select_vision_images,
 )
 from app.services.folders import get_user_folder
 from app.services.generation import GenerationHub
@@ -67,17 +66,10 @@ async def _chat_detail(
             docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
     context_tokens = context_tokens_for_messages(stored, usage)
     if not context_tokens and docs:
-        base = get_settings()
-        doc_budget = effective_document_context_budget(
-            base.document_context_max_tokens,
+        context_tokens = estimate_pre_turn_document_tokens(
+            docs,
             get_runtime().model_context_window,
         )
-        ready_docs = [doc for doc in docs if doc.status == "ready"]
-        text_tokens = sum(doc.token_estimate for doc in ready_docs if doc.kind != "image")
-        image_docs = [doc for doc in ready_docs if doc.kind == "image"]
-        selected_images, _ = select_vision_images(image_docs, base.vision_max_images_per_turn)
-        image_tokens = sum(doc.token_estimate for doc in selected_images)
-        context_tokens = min(text_tokens + image_tokens, doc_budget)
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
         messages=messages_to_public(stored, docs_by_seq=docs_by_seq),

@@ -4,6 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.chat import ChatMessagePublic, ChatPublic
+from app.schemas.document import DocumentPublic
 
 
 class AdminUserPublic(BaseModel):
@@ -24,10 +25,12 @@ class AdminUserPublic(BaseModel):
 class AdminChatPublic(ChatPublic):
     user_id: uuid.UUID
     deleted_at: datetime | None = None
+    document_count: int = 0
 
 
 class AdminChatDetail(AdminChatPublic):
     messages: list[ChatMessagePublic]
+    documents: list[DocumentPublic] = Field(default_factory=list)
     generating: bool = False
     last_prompt_tokens: int | None = None
     last_completion_tokens: int | None = None

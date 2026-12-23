@@ -144,6 +144,18 @@ def _set_chat_deleted_at(chat_id: str, deleted_at: datetime) -> None:
         engine.dispose()
 
 
+def _promote_admin(email: str) -> None:
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE users SET role = 'admin' WHERE email = :email"),
+                {"email": email},
+            )
+    finally:
+        engine.dispose()
+
+
 def _png_bytes(size: tuple[int, int] = (96, 72), color: tuple[int, int, int] = (20, 120, 220)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format="PNG")
@@ -1059,3 +1071,133 @@ async def test_build_graph_injects_vision_parts_without_checkpointing_base64() -
     assert stored_human[0].content == "Что на картинке?"
     assert "base64" not in str(stored)
     assert "ZmFrZS1iYXNlNjQ=" not in str(stored)
+
+
+def test_admin_can_inspect_user_chat_artifacts_including_archived_readonly(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+
+    # User A creates chat, uploads DOCX (with embedded PNG) + direct PNG, sends message attaching both,
+    # and uploads a staged .txt file.
+    user_a = _signup(client, "admin-inspect-owner")
+    user_a_id = user_a["id"]
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    docx_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "отчёт.docx",
+                _make_docx_with_table_numbering_and_image(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert docx_res.status_code == 201, docx_res.text
+    docx_id = docx_res.json()["id"]
+
+    img_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("diagram.png", _png_bytes((160, 100), (40, 120, 200)), "image/png")},
+    )
+    assert img_res.status_code == 201, img_res.text
+    img_id = img_res.json()["id"]
+
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={
+            "chat_id": chat_id,
+            "message": "Проанализируй файлы",
+            "document_ids": [docx_id, img_id],
+        },
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+
+    staged_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("staged.txt", "Черновая заметка для проверки.".encode("utf-8"), "text/plain")},
+    )
+    assert staged_res.status_code == 201, staged_res.text
+    staged_id = staged_res.json()["id"]
+
+    # Create and promote admin user, then check document_count on user A's chats list.
+    client.post("/api/auth/signout")
+    admin_user = _signup(client, "admin-inspector")
+    _promote_admin(admin_user["email"])
+
+    listed = client.get(f"/api/admin/users/{user_a_id}/chats")
+    assert listed.status_code == 200, listed.text
+    target_chat = next(item for item in listed.json() if item["id"] == chat_id)
+    assert target_chat["document_count"] == 3
+
+    # Soft-delete user A's chat so it becomes archived.
+    client.post("/api/auth/signout")
+    signin_a = client.post(
+        "/api/auth/signin",
+        json={"email": user_a["email"], "password": "Password123"},
+    )
+    assert signin_a.status_code == 200, signin_a.text
+    assert client.delete(f"/api/chats/{chat_id}").status_code == 204
+    client.post("/api/auth/signout")
+
+    # Admin inspects archived chat and all read-only document endpoints, but cannot delete.
+    signin_admin = client.post(
+        "/api/auth/signin",
+        json={"email": admin_user["email"], "password": "Password123"},
+    )
+    assert signin_admin.status_code == 200, signin_admin.text
+
+    admin_detail_res = client.get(f"/api/admin/chats/{chat_id}")
+    assert admin_detail_res.status_code == 200, admin_detail_res.text
+    detail = admin_detail_res.json()
+    assert detail["deleted_at"] is not None
+    assert detail["document_count"] == 3
+    assert len(detail["documents"]) == 3
+    assert {doc["id"] for doc in detail["documents"]} == {docx_id, img_id, staged_id}
+    assert {att["id"] for att in detail["messages"][0]["attachments"]} == {docx_id, img_id}
+
+    doc_detail_res = client.get(f"/api/documents/{docx_id}")
+    assert doc_detail_res.status_code == 200, doc_detail_res.text
+    assert f"/api/documents/{docx_id}/images/img-1" in doc_detail_res.json()["parsed_markdown"]
+
+    embedded_img_res = client.get(f"/api/documents/{docx_id}/images/img-1")
+    assert embedded_img_res.status_code == 200
+    assert embedded_img_res.headers["content-type"] == "image/png"
+
+    thumb_res = client.get(f"/api/documents/{img_id}/preview?size=thumb")
+    assert thumb_res.status_code == 200
+    assert thumb_res.headers["content-type"] == "image/webp"
+
+    full_res = client.get(f"/api/documents/{img_id}/preview?size=full")
+    assert full_res.status_code == 200
+    assert full_res.headers["content-type"] == "image/png"
+
+    dl_res = client.get(f"/api/documents/{docx_id}/download")
+    assert dl_res.status_code == 200
+    assert dl_res.headers["content-disposition"].startswith("attachment;")
+
+    assert client.delete(f"/api/documents/{docx_id}").status_code == 404
+
+    restore_res = client.post(f"/api/admin/chats/{chat_id}/restore")
+    assert restore_res.status_code == 200, restore_res.text
+    restored = restore_res.json()
+    assert restored["deleted_at"] is None
+    assert restored["document_count"] == 3
+
+    restore_again_res = client.post(f"/api/admin/chats/{chat_id}/restore")
+    assert restore_again_res.status_code == 200, restore_again_res.text
+    assert restore_again_res.json()["document_count"] == 3
+
+    # Regular user B (non-admin) is strictly isolated from all document endpoints.
+    client.post("/api/auth/signout")
+    _signup(client, "admin-inspect-other")
+    assert client.get(f"/api/documents/{docx_id}").status_code == 404
+    assert client.get(f"/api/documents/{docx_id}/images/img-1").status_code == 404
+    assert client.get(f"/api/documents/{img_id}/preview?size=thumb").status_code == 404
+    assert client.get(f"/api/documents/{img_id}/preview?size=full").status_code == 404
+    assert client.get(f"/api/documents/{docx_id}/download").status_code == 404
+    assert client.delete(f"/api/documents/{docx_id}").status_code == 404

@@ -441,6 +441,48 @@ async def get_user_document(
     )
 
 
+async def get_accessible_document(
+    db: AsyncSession, user: User, document_id: uuid.UUID
+) -> Document | None:
+    """Return a document visible to user: any document for admins, owner-only live chats otherwise."""
+    if user.role == "admin":
+        return await db.scalar(select(Document).where(Document.id == document_id))
+    return await get_user_document(db, user.id, document_id)
+
+
+async def count_documents_by_chat_ids(
+    db: AsyncSession, chat_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    """Return {chat_id: document_count} for the given chat IDs in a single query."""
+    if not chat_ids:
+        return {}
+    result = await db.execute(
+        select(Document.chat_id, func.count(Document.id))
+        .where(Document.chat_id.in_(chat_ids))
+        .group_by(Document.chat_id)
+    )
+    return {row[0]: int(row[1]) for row in result.all()}
+
+
+def estimate_pre_turn_document_tokens(
+    docs: Sequence[Document], model_context_window: int
+) -> int:
+    """Estimate document + vision token footprint before the first chat turn."""
+    if not docs:
+        return 0
+    base = get_settings()
+    doc_budget = effective_document_context_budget(
+        base.document_context_max_tokens,
+        model_context_window,
+    )
+    ready_docs = [doc for doc in docs if doc.status == "ready"]
+    text_tokens = sum(doc.token_estimate for doc in ready_docs if doc.kind != "image")
+    image_docs = [doc for doc in ready_docs if doc.kind == "image"]
+    selected_images, _ = select_vision_images(image_docs, base.vision_max_images_per_turn)
+    image_tokens = sum(doc.token_estimate for doc in selected_images)
+    return min(text_tokens + image_tokens, doc_budget)
+
+
 async def delete_user_document(
     db: AsyncSession, doc: Document, storage: DocumentStorage
 ) -> None:

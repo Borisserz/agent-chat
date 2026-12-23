@@ -23,6 +23,7 @@ from app.services.chats import get_user_chat
 from app.services.documents.service import (
     DocumentServiceError,
     delete_user_document,
+    get_accessible_document,
     get_user_document,
     ingest_chat_document,
     ingest_chat_image,
@@ -152,7 +153,7 @@ async def get_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentDetail:
-    doc = await get_user_document(db, user.id, document_id)
+    doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     return document_to_detail(doc)
@@ -164,7 +165,7 @@ async def download_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    doc = await get_user_document(db, user.id, document_id)
+    doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     storage = get_document_storage()
@@ -191,7 +192,7 @@ async def preview_image_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    doc = await get_user_document(db, user.id, document_id)
+    doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     if doc.kind != "image":
@@ -240,7 +241,7 @@ async def get_document_image(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    doc = await get_user_document(db, user.id, document_id)
+    doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     if doc.kind == "image":

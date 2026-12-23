@@ -31,8 +31,14 @@ from app.schemas.admin import (
     AdminUsagePublic,
     AdminUserPublic,
 )
+from app.schemas.document import DocumentPublic, document_to_public
 from app.services.admin import get_user_for_admin, list_users_for_admin
 from app.services.chats import get_chat_by_id, list_user_chats_for_admin, restore_user_chat
+from app.services.documents.service import (
+    count_documents_by_chat_ids,
+    estimate_pre_turn_document_tokens,
+    list_chat_documents,
+)
 from app.services.generation import GenerationHub
 from app.services.messages import (
     list_chat_messages,
@@ -137,7 +143,13 @@ async def admin_list_user_chats(
         cursor=cursor,
     )
     _set_next_cursor(response, next_cursor)
-    return [AdminChatPublic.model_validate(chat) for chat in chats]
+    doc_counts = await count_documents_by_chat_ids(db, [chat.id for chat in chats])
+    return [
+        AdminChatPublic.model_validate(chat).model_copy(
+            update={"document_count": doc_counts.get(chat.id, 0)}
+        )
+        for chat in chats
+    ]
 
 
 @router.get("/chats/{chat_id}", response_model=AdminChatDetail)
@@ -172,14 +184,30 @@ async def admin_get_chat(
                 stored = await list_chat_messages(db, chat.id)
 
     usage = await last_chat_usage(db, chat.id)
+    docs = await list_chat_documents(db, chat.id)
+    public_docs = [document_to_public(doc) for doc in docs]
+    docs_by_seq: dict[int, list[DocumentPublic]] = {}
+    for doc_pub in public_docs:
+        if doc_pub.message_seq is not None:
+            docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
+    context_tokens = context_tokens_for_messages(stored, usage)
+    if not context_tokens and docs:
+        context_tokens = estimate_pre_turn_document_tokens(
+            docs,
+            get_runtime().model_context_window,
+        )
+    base_chat = AdminChatPublic.model_validate(chat).model_copy(
+        update={"document_count": len(public_docs)}
+    )
     return AdminChatDetail(
-        **AdminChatPublic.model_validate(chat).model_dump(),
-        messages=messages_to_public(stored),
+        **base_chat.model_dump(),
+        messages=messages_to_public(stored, docs_by_seq=docs_by_seq),
+        documents=public_docs,
         generating=generating,
         last_prompt_tokens=usage.prompt_tokens if usage else None,
         last_completion_tokens=usage.completion_tokens if usage else None,
         last_total_tokens=usage.total_tokens if usage else None,
-        context_tokens=context_tokens_for_messages(stored, usage),
+        context_tokens=context_tokens,
     )
 
 
@@ -192,10 +220,12 @@ async def admin_restore_chat(
     chat = await get_chat_by_id(db, chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    if chat.deleted_at is None:
-        return AdminChatPublic.model_validate(chat)
-    restored = await restore_user_chat(db, chat)
-    return AdminChatPublic.model_validate(restored)
+    if chat.deleted_at is not None:
+        chat = await restore_user_chat(db, chat)
+    doc_counts = await count_documents_by_chat_ids(db, [chat.id])
+    return AdminChatPublic.model_validate(chat).model_copy(
+        update={"document_count": doc_counts.get(chat.id, 0)}
+    )
 
 
 @router.get("/usage", response_model=AdminUsagePublic)
