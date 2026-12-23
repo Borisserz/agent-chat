@@ -1,0 +1,68 @@
+"""Tests for TXT/MD extraction, encoding detection, normalization, and truncation."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.services.documents import parse_document
+from app.services.documents.text import decode_text
+from app.services.documents.types import DocumentEncodingError, EmptyDocumentError, ParseLimits
+
+
+async def test_utf8_and_utf8_bom_and_cp1251() -> None:
+    text_ru = "Привет, мир!\r\nВторая строка   \r\n\r\n\r\n\r\nТретья строка."
+    doc = await parse_document(text_ru.encode("utf-8"), "hello.txt")
+    assert doc.format == "txt"
+    assert doc.markdown == "Привет, мир!\nВторая строка\n\nТретья строка."
+    assert doc.page_count == 1
+    assert doc.char_count == len(doc.markdown)
+
+    bom_doc = await parse_document(b"\xef\xbb\xbfHello BOM\nLine 2", "bom.txt")
+    assert bom_doc.markdown == "Hello BOM\nLine 2"
+
+    cp_text = "Тестовый документ на русском языке с достаточной длиной для определения кодировки Windows-1251."
+    cp_doc = await parse_document(cp_text.encode("cp1251"), "legacy.txt")
+    assert "Тестовый документ" in cp_doc.markdown
+
+
+async def test_utf16_bom() -> None:
+    raw = "UTF-16 Привет".encode("utf-16")
+    doc = await parse_document(raw, "wide.txt")
+    assert doc.markdown == "UTF-16 Привет"
+
+
+def test_decode_text_invalid_utf16_and_nul() -> None:
+    with pytest.raises(DocumentEncodingError):
+        decode_text(b"\xff\xfe\x00")
+    with pytest.raises(DocumentEncodingError):
+        decode_text(b"abc\x00def")
+
+
+async def test_markdown_passthrough_preserves_indentation_and_fences() -> None:
+    md = (
+        "# Heading\r\n\r\n"
+        "```python\r\n"
+        "def foo():\r\n"
+        "    return 1\r\n"
+        "```\r\n\r\n"
+        "    indented line   \r\n\r\n\r\n"
+        "| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n"
+    )
+    doc = await parse_document(md.encode("utf-8"), "doc.md")
+    assert doc.format == "md"
+    assert "    return 1" in doc.markdown
+    assert "    indented line   " in doc.markdown
+    assert "| A | B |" in doc.markdown
+
+
+async def test_whitespace_only_raises_empty() -> None:
+    with pytest.raises(EmptyDocumentError):
+        await parse_document(b"   \n\t\r\n  ", "blank.txt")
+
+
+async def test_truncation_emits_warning() -> None:
+    limits = ParseLimits(max_parsed_chars=25)
+    doc = await parse_document(("A" * 100).encode("utf-8"), "long.txt", limits=limits)
+    assert len(doc.markdown) == 25
+    assert doc.char_count == 25
+    assert any(w.code == "content_truncated" for w in doc.warnings)

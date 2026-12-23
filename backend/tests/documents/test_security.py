@@ -1,0 +1,190 @@
+"""Tests for document security validation, ZIP/XML guards, and image sniffing."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+from PIL import Image
+
+from app.services.documents.security import (
+    MAX_ZIP_ENTRIES,
+    detect_and_validate,
+    open_safe_zip,
+    safe_read_zip_member,
+    safe_xml_frombytes,
+    validate_image_bytes,
+)
+from app.services.documents.types import (
+    DocumentCorruptError,
+    DocumentTooLargeError,
+    EmptyDocumentError,
+    MacroBlockedError,
+    ParseLimits,
+    UnsupportedFormatError,
+    ZipBombError,
+)
+
+
+def _make_zip(entries: dict[str, bytes], *, compress: int = zipfile.ZIP_DEFLATED) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=compress) as zf:
+        for name, content in entries.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
+def _minimal_docx_bytes(*, extra: dict[str, bytes] | None = None, content_types: bytes | None = None) -> bytes:
+    entries = {
+        "[Content_Types].xml": content_types or (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            b'<Override PartName="/word/document.xml" '
+            b'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            b'</Types>'
+        ),
+        "word/document.xml": (
+            b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            b'<w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>'
+        ),
+    }
+    if extra:
+        entries.update(extra)
+    return _make_zip(entries)
+
+
+def _make_image(fmt: str, size: tuple[int, int] = (32, 24)) -> bytes:
+    buf = io.BytesIO()
+    mode = "RGB" if fmt == "JPEG" else "RGBA"
+    color = (10, 120, 200) if mode == "RGB" else (10, 120, 200, 255)
+    Image.new(mode, size, color).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_empty_and_too_large() -> None:
+    limits = ParseLimits(max_file_bytes=10)
+    with pytest.raises(EmptyDocumentError) as exc_info:
+        detect_and_validate(b"", "note.txt", limits)
+    assert exc_info.value.http_status == 422
+    assert exc_info.value.code == "empty_document"
+
+    with pytest.raises(DocumentTooLargeError) as exc_info:
+        detect_and_validate(b"x" * 11, "note.txt", limits)
+    assert exc_info.value.http_status == 413
+    assert exc_info.value.code == "file_too_large"
+
+
+def test_extension_mapping_and_unsupported() -> None:
+    limits = ParseLimits()
+    assert detect_and_validate(b"# Title\nhello", "readme.markdown", limits) == "md"
+    assert detect_and_validate(b"plain text", "notes.TXT", limits) == "txt"
+    assert detect_and_validate(b"%PDF-1.7\n...", "report.pdf", limits) == "pdf"
+    assert detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", "old.doc", limits) == "doc"
+    assert detect_and_validate(b"{\\rtf1\\ansi hello}", "rtf_as_doc.doc", limits) == "doc"
+    assert detect_and_validate(_minimal_docx_bytes(), "clean.docx", limits) == "docx"
+
+    for name in ("data.xlsx", "deck.pptx", "archive.zip", "noext"):
+        with pytest.raises(UnsupportedFormatError) as exc_info:
+            detect_and_validate(b"hello world", name, limits)
+        assert exc_info.value.http_status == 415
+
+
+def test_macro_blocking() -> None:
+    limits = ParseLimits()
+    with pytest.raises(MacroBlockedError) as exc_info:
+        detect_and_validate(b"PK\x03\x04anything", "bad.docm", limits)
+    assert exc_info.value.code == "macro_blocked"
+
+    vba_docx = _minimal_docx_bytes(extra={"word/vbaProject.bin": b"vba"})
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(vba_docx, "evil.docx", limits)
+
+    macro_ct = (
+        b'<Types><Override PartName="/word/document.xml" '
+        b'ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>'
+    )
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(_minimal_docx_bytes(content_types=macro_ct), "spoofed.docx", limits)
+
+
+def test_magic_byte_mismatches_and_binary_text() -> None:
+    limits = ParseLimits()
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(b"not a pdf", "fake.pdf", limits)
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(b"not a zip", "fake.docx", limits)
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(_make_zip({"other.txt": b"hi"}), "not_docx.docx", limits)
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(b"plain text", "fake.doc", limits)
+
+    for payload in (
+        b"%PDF-1.4\n",
+        b"PK\x03\x04abc",
+        b"\x89PNG\r\n\x1a\npng",
+        b"\xff\xd8\xff\xe0jpeg",
+        b"\x7fELFbin",
+        b"MZwin",
+        b"hello\x00world",
+        b"\x01\x02\x03\x04" * 20,
+    ):
+        with pytest.raises(UnsupportedFormatError):
+            detect_and_validate(payload, "disguised.txt", limits)
+
+    # Valid UTF-16 BOM is allowed past raw NUL check
+    assert detect_and_validate("Привет".encode("utf-16"), "utf16.txt", limits) == "txt"
+
+
+def test_zip_bomb_and_streaming_cap() -> None:
+    # Too many entries
+    many = {f"f{i}.txt": b"a" for i in range(MAX_ZIP_ENTRIES + 1)}
+    with pytest.raises(ZipBombError):
+        open_safe_zip(_make_zip(many))
+
+    # High compression ratio (>100x on >1MB entry)
+    bomb_bytes = _make_zip({"big.xml": b"0" * (2 * 1024 * 1024)}, compress=zipfile.ZIP_DEFLATED)
+    with pytest.raises(ZipBombError):
+        open_safe_zip(bomb_bytes)
+
+    # Streaming read cap blocks oversized member
+    small_zip = _make_zip({"part.xml": b"a" * 500})
+    with open_safe_zip(small_zip) as zf:
+        with pytest.raises(ZipBombError):
+            safe_read_zip_member(zf, "part.xml", max_bytes=100)
+
+
+def test_safe_xml_rejects_dtd_and_entity() -> None:
+    for payload in (
+        b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><r>&xxe;</r>',
+        b'<!entity a "b"><r/>',
+        '<!DOCTYPE html><r/>'.encode("utf-16"),
+    ):
+        with pytest.raises(ZipBombError):
+            safe_xml_frombytes(payload)
+
+    with pytest.raises(DocumentCorruptError):
+        safe_xml_frombytes(b"<unclosed>")
+
+    root = safe_xml_frombytes(b"<root><child>ok</child></root>")
+    assert root.findtext("child") == "ok"
+
+
+def test_validate_image_bytes() -> None:
+    png = _make_image("PNG", (40, 30))
+    assert validate_image_bytes(png, 100_000) == ("image/png", ".png", 40, 30)
+    assert validate_image_bytes(png, 10) is None
+
+    jpg = _make_image("JPEG", (20, 15))
+    assert validate_image_bytes(jpg, 100_000) == ("image/jpeg", ".jpg", 20, 15)
+
+    gif = _make_image("GIF", (16, 16))
+    assert validate_image_bytes(gif, 100_000) == ("image/gif", ".gif", 16, 16)
+
+    webp = _make_image("WEBP", (24, 18))
+    assert validate_image_bytes(webp, 100_000) == ("image/webp", ".webp", 24, 18)
+
+    # Disallowed formats: SVG, BMP, garbage
+    assert validate_image_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', 100_000) is None
+    assert validate_image_bytes(_make_image("BMP", (16, 16)), 100_000) is None
+    assert validate_image_bytes(b"\x89PNG\r\n\x1a\ncorrupt", 100_000) is None

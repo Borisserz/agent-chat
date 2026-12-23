@@ -1,0 +1,184 @@
+"""Tests for pure-lxml DOCX extraction including images, tables, OMML, links, and security."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import docx
+import pytest
+from PIL import Image
+
+from app.services.documents import parse_document
+from app.services.documents.types import EmptyDocumentError, ParseLimits, ZipBombError
+
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _png_bytes(size: tuple[int, int] = (48, 32), color: tuple[int, int, int] = (40, 120, 220)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _build_rich_docx(png: bytes) -> bytes:
+    d = docx.Document()
+    d.add_heading("Project Overview", level=1)
+    p = d.add_paragraph("Plain ")
+    b = p.add_run("bold")
+    b.bold = True
+    p.add_run(" and ")
+    i = p.add_run("italic")
+    i.italic = True
+    p.add_run(" text.")
+
+    # Embedded image
+    d.add_picture(io.BytesIO(png))
+
+    # Bordered table
+    tbl = d.add_table(rows=3, cols=2)
+    tbl.rows[0].cells[0].text = "Metric"
+    tbl.rows[0].cells[1].text = "Value"
+    tbl.rows[1].cells[0].text = "Users"
+    tbl.rows[1].cells[1].text = "42"
+    tbl.rows[2].cells[0].text = "Latency"
+    tbl.rows[2].cells[1].text = "15ms"
+
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def _wrap_docx(document_xml: bytes, *, rels_xml: bytes | None = None, styles_xml: bytes | None = None, media: dict[str, bytes] | None = None) -> bytes:
+    ct = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        b'<Default Extension="xml" ContentType="application/xml"/>'
+        b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        b'<Default Extension="png" ContentType="image/png"/>'
+        b'<Default Extension="svg" ContentType="image/svg+xml"/>'
+        b'<Override PartName="/word/document.xml" '
+        b'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        b'</Types>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", ct)
+        zf.writestr("word/document.xml", document_xml)
+        if rels_xml:
+            zf.writestr("word/_rels/document.xml.rels", rels_xml)
+        if styles_xml:
+            zf.writestr("word/styles.xml", styles_xml)
+        if media:
+            for name, content in media.items():
+                zf.writestr(name, content)
+    return buf.getvalue()
+
+
+async def test_docx_headings_inline_table_and_embedded_image() -> None:
+    png = _png_bytes((64, 48))
+    data = _build_rich_docx(png)
+    doc = await parse_document(data, "overview.docx")
+
+    assert doc.format == "docx"
+    assert "# Project Overview" in doc.markdown
+    assert "**bold**" in doc.markdown
+    assert "*italic*" in doc.markdown
+    assert "| Metric | Value |" in doc.markdown
+    assert "| Users | 42 |" in doc.markdown
+
+    # Embedded PNG extracted and referenced inline
+    assert len(doc.images) == 1
+    img = doc.images[0]
+    assert img.id == "img-1"
+    assert img.mime_type == "image/png"
+    assert img.width == 64
+    assert img.height == 48
+    assert img.data == png
+    assert "](doc-image://img-1)" in doc.markdown
+
+
+async def test_docx_links_omml_cyrillic_altcontent_del_vmerge_and_dedup_images() -> None:
+    png = _png_bytes((20, 20))
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+        'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+        '<w:body>'
+        '<w:p>'
+        '<w:hyperlink r:id="rSafe"><w:r><w:t>Docs</w:t></w:r></w:hyperlink>'
+        '<w:r><w:t> </w:t></w:r>'
+        '<w:hyperlink r:id="rEvil"><w:r><w:t>Click</w:t></w:r></w:hyperlink>'
+        '<w:del><w:r><w:t>DELETED</w:t></w:r></w:del>'
+        '</w:p>'
+        '<mc:AlternateContent>'
+        '<mc:Choice Requires="wps"><w:p><w:r><w:t>CHOICE_TEXT</w:t></w:r></w:p></mc:Choice>'
+        '<mc:Fallback><w:p><w:r><w:t>FALLBACK_TEXT</w:t></w:r></w:p></mc:Fallback>'
+        '</mc:AlternateContent>'
+        '<w:p><m:oMath><m:f><m:num><m:r><m:t>Сумма</m:t></m:r></m:num><m:den><m:r><m:t>n</m:t></m:r></m:den></m:f></m:oMath></w:p>'
+        '<w:p>'
+        '<w:r><w:drawing><wp:docPr id="1" name="Chart" descr="Sales chart"/><a:blip r:embed="rImg1"/></w:drawing></w:r>'
+        '<w:r><w:drawing><wp:docPr id="2" name="Chart Copy"/><a:blip r:embed="rImg1"/></w:drawing></w:r>'
+        '<w:r><w:drawing><wp:docPr id="3" name="Evil SVG"/><a:blip r:embed="rSvg"/></w:drawing></w:r>'
+        '</w:p>'
+        # vMerge continue on row 0 must not crash
+        '<w:tbl>'
+        '<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>'
+        '<w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>'
+        '<w:tr><w:tc><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc>'
+        '<w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>'
+        '</w:tbl>'
+        '</w:body></w:document>'
+    ).encode("utf-8")
+
+    rels_xml = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rSafe" Target="https://example.com" TargetMode="External"/>'
+        b'<Relationship Id="rEvil" Target="javascript:alert(1)" TargetMode="External"/>'
+        b'<Relationship Id="rImg1" Target="media/chart.png"/>'
+        b'<Relationship Id="rSvg" Target="media/evil.svg"/>'
+        b'</Relationships>'
+    )
+    raw = _wrap_docx(
+        doc_xml,
+        rels_xml=rels_xml,
+        media={
+            "word/media/chart.png": png,
+            "word/media/evil.svg": b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        },
+    )
+    doc = await parse_document(raw, "features.docx")
+
+    assert "[Docs](https://example.com)" in doc.markdown
+    assert "javascript:" not in doc.markdown
+    assert "DELETED" not in doc.markdown
+    assert "CHOICE_TEXT" in doc.markdown
+    assert "FALLBACK_TEXT" not in doc.markdown
+    assert r"$\frac{Сумма}{n}$" in doc.markdown
+    # SVG skipped, PNG deduplicated to 1 image record referenced twice
+    assert len(doc.images) == 1
+    assert "![Sales chart](doc-image://img-1)" in doc.markdown
+    assert "![Chart Copy](doc-image://img-1)" in doc.markdown
+    assert "A1" in doc.markdown and "B2" in doc.markdown
+
+
+async def test_docx_empty_and_xxe_and_truncation() -> None:
+    empty_xml = (
+        f'<w:document xmlns:w="{_W}"><w:body><w:p/></w:body></w:document>'
+    ).encode("utf-8")
+    with pytest.raises(EmptyDocumentError):
+        await parse_document(_wrap_docx(empty_xml), "empty.docx")
+
+    xxe_xml = b'<!DOCTYPE foo [<!ENTITY x "boom">]><w:document xmlns:w="' + _W.encode() + b'"/>'
+    with pytest.raises(ZipBombError):
+        await parse_document(_wrap_docx(xxe_xml), "xxe.docx")
+
+    long_xml = (
+        f'<w:document xmlns:w="{_W}"><w:body><w:p><w:r><w:t>{"Z" * 100}</w:t></w:r></w:p></w:body></w:document>'
+    ).encode("utf-8")
+    doc = await parse_document(_wrap_docx(long_xml), "long.docx", limits=ParseLimits(max_parsed_chars=20))
+    assert len(doc.markdown) == 20
+    assert any(w.code == "content_truncated" for w in doc.warnings)
