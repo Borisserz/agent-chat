@@ -12,7 +12,12 @@ from typing import Any
 
 from langchain_core.messages import AIMessageChunk
 
-from app.agent.graph import active_document_context, active_vision_parts, cancel_generation
+from app.agent.graph import (
+    active_document_context,
+    active_vision_parts,
+    cancel_generation,
+    extract_content_text,
+)
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
@@ -33,7 +38,6 @@ from app.services.documents.service import (
 )
 from app.services.documents.storage import get_document_storage
 from app.services.documents.tokens import estimate_document_tokens
-from app.services.vision_support import model_supports_vision
 from app.services.generation_store import (
     DONE,
     ERROR,
@@ -54,6 +58,7 @@ from app.services.messages import (
     upsert_streaming_bot_message,
 )
 from app.services.usage import record_token_usage, usage_from_message
+from app.services.vision_support import model_supports_vision
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +123,21 @@ class ChatGeneration:
     start_error: str | None = None
     start_error_status: int = 503
     task: asyncio.Task | None = None
+
+
+@dataclass
+class _TurnState:
+    previous_messages: list[Any] = field(default_factory=list)
+    chat_title: str = ""
+    doc_ctx_text: str = ""
+    vision_parts: tuple[dict[str, Any], ...] = ()
+    doc_prompt_tokens: int = 0
+    bound_seq: int | None = None
+    user_msg_inserted: bool = False
+    graph_task: asyncio.Task | None = None
+    cancelled: bool = False
+    completed: bool = False
+    usage_tuple: tuple[int, int, int] | None = None
 
 
 class GenerationHub:
@@ -195,6 +215,31 @@ class GenerationHub:
             return True
         return await request_generation_cancel(chat_id)
 
+    async def stop_all(self, timeout: float = 5.0) -> None:
+        """Gracefully cancel and drain all in-flight generations on shutdown."""
+        items = list(self._items.values())
+        tasks: list[asyncio.Task] = []
+        for generation in items:
+            generation.cancel_event.set()
+            try:
+                await request_generation_cancel(generation.chat_id)
+            except Exception:
+                logger.debug("Failed to flag cancel for chat %s during shutdown", generation.chat_id)
+            if generation.task is not None and not generation.task.done():
+                tasks.append(generation.task)
+        if not tasks:
+            return
+        done, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in done:
+            try:
+                task.result()
+            except (asyncio.CancelledError, Exception):
+                logger.debug("Generation task finished with error during shutdown", exc_info=True)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
     def subscribe(self, generation: ChatGeneration) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue()
         for item in generation.events:
@@ -234,314 +279,391 @@ class GenerationHub:
         for queue in list(generation.subscribers):
             await queue.put(item)
 
+    async def _fail_start(
+        self,
+        generation: ChatGeneration,
+        status_code: int,
+        detail: str,
+    ) -> None:
+        generation.start_error = detail
+        generation.start_error_status = status_code
+        generation.ready.set()
+        await finish_generation(
+            generation.chat_id,
+            status=ERROR,
+            error=detail,
+            worker_id=self.worker_id,
+        )
+
+    async def _prepare_turn(
+        self,
+        generation: ChatGeneration,
+        graph: Any,
+        config: dict[str, Any],
+        settings: Any,
+        state: _TurnState,
+    ) -> bool:
+        chat_id = generation.chat_id
+        base_settings = get_settings()
+        doc_budget = effective_document_context_budget(
+            base_settings.document_context_max_tokens,
+            settings.model_context_window,
+        )
+        candidate_docs: list[Any] = []
+        vision_err: str | None = None
+        # Phase 1: short read-only session to validate chat/docs and load vision inputs.
+        async with AsyncSessionLocal() as db:
+            live_chat = await get_user_chat(db, generation.user_id, chat_id)
+            if live_chat is None:
+                await db.rollback()
+                await self._fail_start(generation, 404, "Чат не найден")
+                return False
+
+            snapshot = await graph.aget_state(config)
+            state.previous_messages = list(snapshot.values.get("messages") or [])
+            if generation.document_ids:
+                try:
+                    candidate_docs = await validate_and_bind_documents(
+                        db,
+                        user_id=generation.user_id,
+                        chat_id=chat_id,
+                        document_ids=generation.document_ids,
+                        message_seq=None,
+                        commit=False,
+                    )
+                except DocumentServiceError as exc:
+                    await db.rollback()
+                    await self._fail_start(generation, exc.http_status, exc.message)
+                    return False
+            vision_err = _vision_requirement_error(candidate_docs, settings.model_name)
+
+            vision_parts, vision_tokens, vision_overflow_note = await build_vision_context_parts(
+                db,
+                chat_id,
+                get_document_storage(),
+                max_images=base_settings.vision_max_images_per_turn,
+                priority_document_ids=generation.document_ids,
+                max_tokens=doc_budget,
+            )
+            await db.rollback()
+
+        # External HTTP check runs outside any open DB transaction.
+        if vision_parts:
+            vision_supported = await asyncio.to_thread(model_supports_vision, settings)
+            if vision_supported is False:
+                if vision_err is not None:
+                    await self._fail_start(generation, 422, vision_err)
+                    return False
+                vision_parts = ()
+                vision_tokens = 0
+                vision_overflow_note = VISION_IMAGES_DROPPED_NOTE_RU
+
+        # Phase 2: short write session to commit user message, bind docs, and build text context.
+        async with AsyncSessionLocal() as db:
+            live_chat = await get_user_chat(db, generation.user_id, chat_id)
+            if live_chat is None:
+                await db.rollback()
+                await self._fail_start(generation, 404, "Чат не найден")
+                return False
+
+            await sync_messages_with_checkpoint(db, chat_id, state.previous_messages)
+            user_msg = await add_chat_message(
+                db, chat_id, "user", generation.message, commit=False
+            )
+            bound_docs: list[Any] = []
+            if generation.document_ids:
+                try:
+                    bound_docs = await validate_and_bind_documents(
+                        db,
+                        user_id=generation.user_id,
+                        chat_id=chat_id,
+                        document_ids=generation.document_ids,
+                        message_seq=user_msg.seq,
+                        commit=False,
+                    )
+                except DocumentServiceError as exc:
+                    await db.rollback()
+                    await self._fail_start(generation, exc.http_status, exc.message)
+                    return False
+
+            await db.commit()
+            await db.refresh(user_msg)
+            state.user_msg_inserted = True
+            if bound_docs:
+                state.bound_seq = user_msg.seq
+
+            title_source = generation.title_override or generation.message
+            await touch_user_chat(db, live_chat, title=derive_chat_title(title_source))
+            state.chat_title = live_chat.title
+
+            overflow_note_tokens = (
+                estimate_document_tokens(vision_overflow_note) if vision_overflow_note else 0
+            )
+            text_doc_budget = max(0, doc_budget - vision_tokens - overflow_note_tokens)
+            doc_ctx_text, text_doc_prompt_tokens = await build_document_context_block(
+                db,
+                chat_id,
+                text_doc_budget,
+                priority_document_ids=generation.document_ids,
+            )
+
+        if vision_overflow_note:
+            doc_ctx_text = (
+                f"{doc_ctx_text}\n\n{vision_overflow_note}"
+                if doc_ctx_text
+                else vision_overflow_note
+            )
+            state.doc_prompt_tokens = estimate_document_tokens(doc_ctx_text) + vision_tokens
+        else:
+            state.doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
+        state.doc_ctx_text = doc_ctx_text
+        state.vision_parts = vision_parts
+        return True
+
+    async def _stream_turn(
+        self,
+        generation: ChatGeneration,
+        graph: Any,
+        config: dict[str, Any],
+        settings: Any,
+        state: _TurnState,
+    ) -> None:
+        chat_id = generation.chat_id
+        queue: asyncio.Queue = asyncio.Queue()
+        state.graph_task = asyncio.create_task(
+            _run_graph_stream(
+                graph,
+                generation.message,
+                config,
+                queue,
+                generation.cancel_event,
+                state.doc_ctx_text,
+                state.vision_parts,
+            )
+        )
+        last_persist_at = 0.0
+        last_heartbeat_at = 0.0
+        while True:
+            now = time.monotonic()
+            if now - last_heartbeat_at >= 2:
+                if await generation_cancel_requested(chat_id):
+                    generation.cancel_event.set()
+                await heartbeat_generation(
+                    chat_id,
+                    reply=generation.reply,
+                    worker_id=self.worker_id,
+                )
+                last_heartbeat_at = now
+            if generation.cancel_event.is_set():
+                state.cancelled = True
+                break
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=0.2)
+            except TimeoutError:
+                continue
+            if item is None:
+                state.completed = True
+                break
+            if isinstance(item, Exception):
+                raise item
+            mode, data = item
+            if mode != "messages":
+                continue
+            chunk, _metadata = data
+            extracted = usage_from_message(chunk)
+            if extracted is not None:
+                state.usage_tuple = extracted
+            if isinstance(chunk, AIMessageChunk) and chunk.content:
+                content = extract_content_text(chunk.content)
+                if not content:
+                    continue
+                generation.reply += content
+                now = time.monotonic()
+                if (
+                    generation.reply.strip()
+                    and now - last_persist_at >= settings.stream_persist_interval_seconds
+                ):
+                    async with AsyncSessionLocal() as db:
+                        await upsert_streaming_bot_message(db, chat_id, generation.reply)
+                    last_persist_at = now
+                await self._publish(generation, sse({"type": "message", "content": content}))
+
+    async def _finalize_turn(
+        self,
+        generation: ChatGeneration,
+        graph: Any,
+        checkpointer: Any,
+        config: dict[str, Any],
+        state: _TurnState,
+    ) -> None:
+        chat_id = generation.chat_id
+        thread_id = str(chat_id)
+        if state.graph_task is not None:
+            try:
+                await asyncio.shield(state.graph_task)
+            except Exception:
+                if state.cancelled:
+                    logger.exception("Graph task failed after cancel for chat %s", thread_id)
+                else:
+                    raise
+
+        async with AsyncSessionLocal() as db:
+            if state.cancelled:
+                aligned = await align_cancelled_turn(
+                    graph,
+                    config,
+                    state.previous_messages,
+                    generation.message,
+                    generation.reply,
+                )
+                await replace_messages_from_checkpoint(db, chat_id, aligned)
+            else:
+                snapshot = await graph.aget_state(config)
+                final_messages = snapshot.values.get("messages") or []
+                await sync_messages_with_checkpoint(db, chat_id, final_messages)
+                if state.usage_tuple is None and final_messages:
+                    state.usage_tuple = usage_from_message(final_messages[-1])
+
+            recorded = await record_token_usage(
+                db,
+                user_id=generation.user_id,
+                chat_id=chat_id,
+                chat_title=state.chat_title,
+                prompt_text=generation.message,
+                completion_text=generation.reply,
+                usage=state.usage_tuple,
+                extra_prompt_tokens=state.doc_prompt_tokens,
+            )
+            usage_tuple = (
+                recorded.prompt_tokens,
+                recorded.completion_tokens,
+                recorded.total_tokens,
+            )
+
+        if state.completed and checkpointer is not None and hasattr(checkpointer, "aprune"):
+            try:
+                await checkpointer.aprune([thread_id], strategy="keep_latest")
+            except Exception:
+                logger.exception("Failed to prune checkpoints for chat %s", thread_id)
+
+        # Publish terminal SSE event BEFORE releasing the running lease so remote pollers never miss it.
+        await self._publish(generation, sse(done_event(usage_tuple)))
+        await finish_generation(
+            chat_id,
+            status=DONE,
+            reply=generation.reply,
+            usage=usage_tuple,
+            worker_id=self.worker_id,
+        )
+
+    async def _recover_failed_turn(
+        self,
+        generation: ChatGeneration,
+        graph: Any,
+        config: dict[str, Any],
+        state: _TurnState,
+    ) -> None:
+        chat_id = generation.chat_id
+        thread_id = str(chat_id)
+        generation.cancel_event.set()
+        generation.error = "Не удалось получить ответ модели"
+        if not generation.ready.is_set():
+            generation.start_error = generation.error
+            generation.start_error_status = 503
+            generation.ready.set()
+        if state.graph_task is not None:
+            try:
+                await asyncio.shield(state.graph_task)
+            except Exception:
+                logger.exception("Graph task failed for chat %s", thread_id)
+        try:
+            async with chat_advisory_lock(chat_id):
+                async with AsyncSessionLocal() as db:
+                    snapshot = await graph.aget_state(config)
+                    current_messages = list(snapshot.values.get("messages") or [])
+                    if len(current_messages) <= len(state.previous_messages):
+                        if state.bound_seq is not None and generation.document_ids:
+                            await unbind_documents_from_seq(
+                                db,
+                                chat_id=chat_id,
+                                document_ids=generation.document_ids,
+                                message_seq=state.bound_seq,
+                            )
+                        if state.user_msg_inserted:
+                            await replace_messages_from_checkpoint(db, chat_id, current_messages)
+                    else:
+                        await sync_messages_with_checkpoint(db, chat_id, current_messages)
+        except Exception:
+            logger.exception("Failed to resync messages for chat %s", thread_id)
+        await self._publish(generation, sse({"type": "error", "detail": generation.error}))
+        await finish_generation(
+            chat_id,
+            status=ERROR,
+            reply=generation.reply,
+            error=generation.error,
+            worker_id=self.worker_id,
+        )
+
+    async def _handle_cancellation(
+        self,
+        generation: ChatGeneration,
+        state: _TurnState,
+    ) -> None:
+        generation.cancel_event.set()
+        generation.error = generation.error or "Генерация прервана"
+        if not generation.ready.is_set():
+            generation.start_error = generation.error
+            generation.start_error_status = 503
+            generation.ready.set()
+        if state.graph_task is not None and not state.graph_task.done():
+            state.graph_task.cancel()
+            try:
+                await asyncio.shield(state.graph_task)
+            except (asyncio.CancelledError, Exception):
+                pass
+        try:
+            await asyncio.shield(
+                self._publish(generation, sse({"type": "error", "detail": generation.error}))
+            )
+        except BaseException:
+            logger.debug("Failed to publish cancel error for chat %s", generation.chat_id)
+        try:
+            await asyncio.shield(
+                finish_generation(
+                    generation.chat_id,
+                    status=ERROR,
+                    reply=generation.reply,
+                    error=generation.error,
+                    worker_id=self.worker_id,
+                )
+            )
+        except BaseException:
+            logger.debug("Failed to close cancelled lease for chat %s", generation.chat_id)
+
     async def _run(self, generation: ChatGeneration, graph: Any, checkpointer: Any) -> None:
         settings = get_runtime()
         chat_id = generation.chat_id
-        usage_tuple = None
         thread_id = str(chat_id)
         config = {"configurable": {"thread_id": thread_id}}
-        previous_messages: list[Any] = []
-        graph_task: asyncio.Task | None = None
-        cancelled = False
-        completed = False
-        bound_seq: int | None = None
-        user_msg_inserted = False
-        doc_prompt_tokens = 0
+        state = _TurnState()
         try:
             async with chat_advisory_lock(chat_id):
-                async with AsyncSessionLocal() as stream_db:
-                    live_chat = await get_user_chat(stream_db, generation.user_id, chat_id)
-                    if live_chat is None:
-                        generation.start_error = "Чат не найден"
-                        generation.start_error_status = 404
-                        generation.ready.set()
-                        await finish_generation(chat_id, status=ERROR, error=generation.start_error)
-                        return
-
-                    snapshot = await graph.aget_state(config)
-                    previous_messages = list(snapshot.values.get("messages") or [])
-                    await sync_messages_with_checkpoint(
-                        stream_db,
-                        chat_id,
-                        previous_messages,
-                    )
-                    user_msg = await add_chat_message(
-                        stream_db, chat_id, "user", generation.message, commit=False
-                    )
-                    bound_docs: list[Any] = []
-                    if generation.document_ids:
-                        try:
-                            bound_docs = await validate_and_bind_documents(
-                                stream_db,
-                                user_id=generation.user_id,
-                                chat_id=chat_id,
-                                document_ids=generation.document_ids,
-                                message_seq=user_msg.seq,
-                                commit=False,
-                            )
-                        except DocumentServiceError as exc:
-                            await stream_db.rollback()
-                            generation.start_error = exc.message
-                            generation.start_error_status = exc.http_status
-                            generation.ready.set()
-                            await finish_generation(chat_id, status=ERROR, error=exc.message)
-                            return
-
-                    base_settings = get_settings()
-                    doc_budget = effective_document_context_budget(
-                        base_settings.document_context_max_tokens,
-                        settings.model_context_window,
-                    )
-                    vision_parts, vision_tokens, vision_overflow_note = (
-                        await build_vision_context_parts(
-                            stream_db,
-                            chat_id,
-                            get_document_storage(),
-                            max_images=base_settings.vision_max_images_per_turn,
-                            priority_document_ids=generation.document_ids,
-                            max_tokens=doc_budget,
-                        )
-                    )
-                    if vision_parts:
-                        vision_supported = await asyncio.to_thread(model_supports_vision, settings)
-                        if vision_supported is False:
-                            vision_err = _vision_requirement_error(bound_docs, settings.model_name)
-                            if vision_err is not None:
-                                await stream_db.rollback()
-                                generation.start_error = vision_err
-                                generation.start_error_status = 422
-                                generation.ready.set()
-                                await finish_generation(chat_id, status=ERROR, error=vision_err)
-                                return
-                            vision_parts = ()
-                            vision_tokens = 0
-                            vision_overflow_note = VISION_IMAGES_DROPPED_NOTE_RU
-
-                    await stream_db.commit()
-                    await stream_db.refresh(user_msg)
-                    user_msg_inserted = True
-                    if bound_docs:
-                        bound_seq = user_msg.seq
-                    title_source = generation.title_override or generation.message
-                    await touch_user_chat(
-                        stream_db,
-                        live_chat,
-                        title=derive_chat_title(title_source),
-                    )
-                    overflow_note_tokens = (
-                        estimate_document_tokens(vision_overflow_note)
-                        if vision_overflow_note
-                        else 0
-                    )
-                    text_doc_budget = max(0, doc_budget - vision_tokens - overflow_note_tokens)
-                    doc_ctx_text, text_doc_prompt_tokens = await build_document_context_block(
-                        stream_db,
-                        chat_id,
-                        text_doc_budget,
-                        priority_document_ids=generation.document_ids,
-                    )
-                    if vision_overflow_note:
-                        doc_ctx_text = (
-                            f"{doc_ctx_text}\n\n{vision_overflow_note}"
-                            if doc_ctx_text
-                            else vision_overflow_note
-                        )
-                        doc_prompt_tokens = estimate_document_tokens(doc_ctx_text) + vision_tokens
-                    else:
-                        doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
-                    generation.ready.set()
-                    await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
-
-                    queue: asyncio.Queue = asyncio.Queue()
-                    graph_task = asyncio.create_task(
-                        _run_graph_stream(
-                            graph,
-                            generation.message,
-                            config,
-                            queue,
-                            generation.cancel_event,
-                            doc_ctx_text,
-                            vision_parts,
-                        )
-                    )
-                    last_persist_at = 0.0
-                    last_heartbeat_at = 0.0
-                    while True:
-                        now = time.monotonic()
-                        if now - last_heartbeat_at >= 2:
-                            if await generation_cancel_requested(chat_id):
-                                generation.cancel_event.set()
-                            await heartbeat_generation(chat_id, reply=generation.reply)
-                            last_heartbeat_at = now
-                        if generation.cancel_event.is_set():
-                            cancelled = True
-                            break
-                        try:
-                            item = await asyncio.wait_for(queue.get(), timeout=0.2)
-                        except TimeoutError:
-                            continue
-                        if item is None:
-                            completed = True
-                            break
-                        if isinstance(item, Exception):
-                            raise item
-                        mode, data = item
-                        if mode != "messages":
-                            continue
-                        chunk, _metadata = data
-                        extracted = usage_from_message(chunk)
-                        if extracted is not None:
-                            usage_tuple = extracted
-                        if isinstance(chunk, AIMessageChunk) and chunk.content:
-                            content = (
-                                chunk.content
-                                if isinstance(chunk.content, str)
-                                else str(chunk.content)
-                            )
-                            generation.reply += content
-                            now = time.monotonic()
-                            if (
-                                generation.reply.strip()
-                                and now - last_persist_at >= settings.stream_persist_interval_seconds
-                            ):
-                                await upsert_streaming_bot_message(
-                                    stream_db, chat_id, generation.reply
-                                )
-                                last_persist_at = now
-                            await self._publish(
-                                generation, sse({"type": "message", "content": content})
-                            )
-
-                    if cancelled:
-                        if graph_task is not None:
-                            try:
-                                await asyncio.shield(graph_task)
-                            except Exception:
-                                logger.exception("Graph task failed after cancel for chat %s", thread_id)
-                        aligned = await align_cancelled_turn(
-                            graph,
-                            config,
-                            previous_messages,
-                            generation.message,
-                            generation.reply,
-                        )
-                        await replace_messages_from_checkpoint(stream_db, chat_id, aligned)
-                        recorded = await record_token_usage(
-                            stream_db,
-                            user_id=generation.user_id,
-                            chat_id=chat_id,
-                            chat_title=live_chat.title,
-                            prompt_text=generation.message,
-                            completion_text=generation.reply,
-                            usage=usage_tuple,
-                            extra_prompt_tokens=doc_prompt_tokens,
-                        )
-                        usage_tuple = (
-                            recorded.prompt_tokens,
-                            recorded.completion_tokens,
-                            recorded.total_tokens,
-                        )
-                        await finish_generation(
-                            chat_id,
-                            status=DONE,
-                            reply=generation.reply,
-                            usage=usage_tuple,
-                        )
-                        await self._publish(generation, sse(done_event(usage_tuple)))
-                        return
-
-                    if graph_task is not None:
-                        await asyncio.shield(graph_task)
-
-                    snapshot = await graph.aget_state(config)
-                    final_messages = snapshot.values.get("messages") or []
-                    await sync_messages_with_checkpoint(
-                        stream_db,
-                        chat_id,
-                        final_messages,
-                    )
-                    if usage_tuple is None and final_messages:
-                        usage_tuple = usage_from_message(final_messages[-1])
-                    recorded = await record_token_usage(
-                        stream_db,
-                        user_id=generation.user_id,
-                        chat_id=chat_id,
-                        chat_title=live_chat.title,
-                        prompt_text=generation.message,
-                        completion_text=generation.reply,
-                        usage=usage_tuple,
-                        extra_prompt_tokens=doc_prompt_tokens,
-                    )
-                    usage_tuple = (
-                        recorded.prompt_tokens,
-                        recorded.completion_tokens,
-                        recorded.total_tokens,
-                    )
-                    if completed and checkpointer is not None and hasattr(checkpointer, "aprune"):
-                        try:
-                            await checkpointer.aprune([thread_id], strategy="keep_latest")
-                        except Exception:
-                            logger.exception("Failed to prune checkpoints for chat %s", thread_id)
-                    await finish_generation(
-                        chat_id,
-                        status=DONE,
-                        reply=generation.reply,
-                        usage=usage_tuple,
-                    )
-                    await self._publish(generation, sse(done_event(usage_tuple)))
+                if not await self._prepare_turn(generation, graph, config, settings, state):
+                    return
+                generation.ready.set()
+                await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
+                await self._stream_turn(generation, graph, config, settings, state)
+                await self._finalize_turn(generation, graph, checkpointer, config, state)
+        except asyncio.CancelledError:
+            await self._handle_cancellation(generation, state)
+            raise
         except Exception:
             logger.exception("Chat generation failed for chat %s", thread_id)
-            generation.cancel_event.set()
-            generation.error = "Не удалось получить ответ модели"
-            if not generation.ready.is_set():
-                generation.start_error = generation.error
-                generation.start_error_status = 503
-                generation.ready.set()
-            if graph_task is not None:
-                try:
-                    await asyncio.shield(graph_task)
-                except Exception:
-                    logger.exception("Graph task failed for chat %s", thread_id)
-            try:
-                async with chat_advisory_lock(chat_id):
-                    async with AsyncSessionLocal() as stream_db:
-                        snapshot = await graph.aget_state(config)
-                        current_messages = list(snapshot.values.get("messages") or [])
-                        if len(current_messages) <= len(previous_messages):
-                            if bound_seq is not None and generation.document_ids:
-                                await unbind_documents_from_seq(
-                                    stream_db,
-                                    chat_id=chat_id,
-                                    document_ids=generation.document_ids,
-                                    message_seq=bound_seq,
-                                )
-                            if user_msg_inserted:
-                                await replace_messages_from_checkpoint(
-                                    stream_db,
-                                    chat_id,
-                                    current_messages,
-                                )
-                        else:
-                            await sync_messages_with_checkpoint(
-                                stream_db,
-                                chat_id,
-                                current_messages,
-                            )
-            except Exception:
-                logger.exception("Failed to resync messages for chat %s", thread_id)
-            await finish_generation(
-                chat_id,
-                status=ERROR,
-                reply=generation.reply,
-                error=generation.error,
-            )
-            await self._publish(generation, sse({"type": "error", "detail": generation.error}))
+            await self._recover_failed_turn(generation, graph, config, state)
         finally:
             generation.finished.set()
-            async with self._guard:
-                current = self._items.get(chat_id)
-                if current is generation:
-                    self._items.pop(chat_id, None)
+            if self._items.get(chat_id) is generation:
+                self._items.pop(chat_id, None)
 
 
 async def _run_graph_stream(

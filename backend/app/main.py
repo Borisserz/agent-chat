@@ -47,6 +47,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await purge_task
                 except asyncio.CancelledError:
                     pass
+            generations = getattr(app.state, "generations", None)
+            if generations is not None:
+                await generations.stop_all(timeout=5.0)
             await engine.dispose()
 
 

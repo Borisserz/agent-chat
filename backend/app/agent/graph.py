@@ -29,8 +29,31 @@ class State(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
 
 
+def extract_content_text(content: Any) -> str:
+    """Extract concatenated plain text from string or multimodal block-list content."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                text = item.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return str(content)
+
+
 def build_graph(checkpointer: BaseCheckpointSaver):
     settings = get_runtime()
+    raw_timeout = settings.model_health_timeout_seconds
+    request_timeout = (
+        max(60.0, float(raw_timeout) * 15) if isinstance(raw_timeout, (int, float)) else 60.0
+    )
     model = ChatOpenAI(
         model=settings.model_name,
         api_key=settings.model_api_key or "not-needed",
@@ -38,6 +61,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         streaming=True,
         stream_usage=True,
         temperature=settings.model_temperature,
+        timeout=request_timeout,
     )
 
     async def agent(state: State) -> dict:
@@ -56,7 +80,10 @@ def build_graph(checkpointer: BaseCheckpointSaver):
             prompt_messages = [
                 *prompt_messages[:-1],
                 HumanMessage(
-                    content=[*vision_parts, {"type": "text", "text": str(last_human.content)}]
+                    content=[
+                        *vision_parts,
+                        {"type": "text", "text": extract_content_text(last_human.content)},
+                    ]
                 ),
             ]
         stream = model.astream(prompt_messages)
@@ -82,8 +109,10 @@ def build_graph(checkpointer: BaseCheckpointSaver):
                     chunk = next_chunk.result()
                 except StopAsyncIteration:
                     break
-                piece = chunk.content if isinstance(chunk.content, str) else str(chunk.content or "")
-                if not piece:
+                piece = extract_content_text(chunk.content)
+                has_usage = bool(getattr(chunk, "usage_metadata", None))
+                has_response_meta = bool(getattr(chunk, "response_metadata", None))
+                if not piece and not has_usage and not has_response_meta:
                     continue
                 assembled = chunk if assembled is None else assembled + chunk
         finally:
@@ -95,8 +124,8 @@ def build_graph(checkpointer: BaseCheckpointSaver):
                     pass
         if assembled is None:
             return {"messages": []}
-        text = assembled.content if isinstance(assembled.content, str) else str(assembled.content or "")
-        if cancelled and not str(text).strip():
+        text = extract_content_text(assembled.content)
+        if cancelled and not text.strip():
             return {"messages": []}
         return {"messages": [assembled]}
 
@@ -113,12 +142,12 @@ def checkpoint_messages_to_public(messages: list[Any]) -> list[dict[str, str]]:
     for index, message in enumerate(messages):
         if not isinstance(message, BaseMessage):
             continue
-        text = message.content if isinstance(message.content, str) else str(message.content)
+        text = extract_content_text(message.content)
         if message.type == "human":
             role = "user"
         elif message.type in {"ai", "AIMessageChunk"}:
             role = "bot"
-            if not str(text).strip():
+            if not text.strip():
                 continue
         else:
             continue
