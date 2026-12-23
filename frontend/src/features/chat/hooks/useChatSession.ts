@@ -5,6 +5,7 @@ import {
   useRef,
   useSyncExternalStore,
   type Dispatch,
+  type MutableRefObject,
   type SetStateAction,
 } from "react";
 import { chatApi, readChatStream } from "../../../api";
@@ -18,6 +19,7 @@ type Deps = {
   msgs: ChatMsg[];
   setMsgs: Dispatch<SetStateAction<ChatMsg[]>>;
   activeChatId: string | null;
+  activeChatIdRef?: MutableRefObject<string | null>;
   setActiveChatId: Dispatch<SetStateAction<string | null>>;
   persistChatTurn: (chatId: string, titleSource?: string) => void;
   refreshHistory: () => Promise<unknown>;
@@ -29,8 +31,11 @@ type Deps = {
 export function useChatSession(deps: Deps) {
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  const activeChatIdRef = useRef(deps.activeChatId);
-  activeChatIdRef.current = deps.activeChatId;
+  const internalActiveChatIdRef = useRef(deps.activeChatId);
+  if (!deps.activeChatIdRef) {
+    internalActiveChatIdRef.current = deps.activeChatId;
+  }
+  const activeChatIdRef = deps.activeChatIdRef ?? internalActiveChatIdRef;
 
   const storeRef = useRef<ReturnType<typeof createChatStreamStore> | null>(null);
   if (!storeRef.current) {
@@ -64,6 +69,7 @@ export function useChatSession(deps: Deps) {
 
   return {
     busyChatIds,
+    isChatBusy: store.isChatBusy,
     send: store.send,
     stop: store.stop,
     attach: store.attach,

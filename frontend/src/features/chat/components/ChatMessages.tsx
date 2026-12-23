@@ -11,6 +11,7 @@ type Props = {
   msgs: ChatMsg[];
   messagesRef: RefObject<HTMLDivElement | null>;
   focusMessageId?: string | null;
+  onFocusComplete?: () => void;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
@@ -163,6 +164,7 @@ export const ChatMessages = memo(function ChatMessages({
   msgs,
   messagesRef,
   focusMessageId = null,
+  onFocusComplete,
   onCopied,
   onReusePrompt,
   onRetry,
@@ -170,6 +172,10 @@ export const ChatMessages = memo(function ChatMessages({
 }: Props) {
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
+  const scrolledFocusIdRef = useRef<string | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const onFocusCompleteRef = useRef(onFocusComplete);
+  onFocusCompleteRef.current = onFocusComplete;
 
   const firstId = msgs[0]?.id ?? null;
   const threadReset = prevFirstIdRef.current !== firstId || msgs.length === 0;
@@ -192,11 +198,35 @@ export const ChatMessages = memo(function ChatMessages({
   }, [msgs, firstId]);
 
   useEffect(() => {
-    if (!focusMessageId) return;
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+    if (!focusMessageId) {
+      scrolledFocusIdRef.current = null;
+    }
+  }, [focusMessageId]);
+
+  useEffect(() => () => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!focusMessageId || scrolledFocusIdRef.current === focusMessageId) return;
     const root = messagesRef.current;
     const node = root?.querySelector(`[data-msg-id="${CSS.escape(focusMessageId)}"]`);
     if (node instanceof HTMLElement) {
+      scrolledFocusIdRef.current = focusMessageId;
       node.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (onFocusCompleteRef.current) {
+        focusTimerRef.current = window.setTimeout(() => {
+          focusTimerRef.current = null;
+          onFocusCompleteRef.current?.();
+        }, 600);
+      }
     }
   }, [focusMessageId, msgs, messagesRef]);
 

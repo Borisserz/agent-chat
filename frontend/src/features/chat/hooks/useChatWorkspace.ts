@@ -42,6 +42,7 @@ export function useChatWorkspace(userId: string | null) {
   });
   const ephemeralChatIdRef = useRef<string | null>(null);
   const ensureChatPromiseRef = useRef<Promise<string | null> | null>(null);
+  const isChatBusyRef = useRef<(chatId: string) => boolean>(() => false);
   const workspaceSwitchGenRef = useRef(0);
   const [creatingChat, setCreatingChat] = useState(false);
 
@@ -108,7 +109,7 @@ export function useChatWorkspace(userId: string | null) {
     const ephemeralId = ephemeralChatIdRef.current;
     ephemeralChatIdRef.current = null;
     ensureChatPromiseRef.current = null;
-    if (ephemeralId) {
+    if (ephemeralId && !isChatBusyRef.current(ephemeralId)) {
       void chatApi.remove(ephemeralId).catch(() => {});
     }
   }, []);
@@ -120,6 +121,7 @@ export function useChatWorkspace(userId: string | null) {
     ensureChatId: ensureActiveChatId,
     ephemeralChatIdRef,
     hasMessages: () => msgsRef.current.length > 0,
+    isChatBusy: (chatId) => isChatBusyRef.current(chatId),
     config,
     showToast,
     onDocumentRemoved: handleDocumentRemovedFromMsgs,
@@ -129,6 +131,7 @@ export function useChatWorkspace(userId: string | null) {
     msgs: history.msgs,
     setMsgs: history.setMsgs,
     activeChatId: history.activeChatId,
+    activeChatIdRef,
     setActiveChatId: history.setActiveChatId,
     persistChatTurn: history.persistChatTurn,
     refreshHistory: history.refreshHistory,
@@ -136,6 +139,7 @@ export function useChatWorkspace(userId: string | null) {
     config,
     showToast,
   });
+  isChatBusyRef.current = session.isChatBusy;
 
   const openHistoryItem = useCallback(
     (item: HistoryItem, target?: { messageId?: string | null }) => {
@@ -370,8 +374,10 @@ export function useChatWorkspace(userId: string | null) {
     [folders.createFolder, folders.deleteFolder, folders.renameFolder],
   );
 
+  const clearFocusMessage = useCallback(() => setFocusMessageId(null), []);
   const toggleSidebar = useCallback(() => setSidebarCollapsed((c) => !c), []);
   const send = useCallback(() => {
+    setFocusMessageId(null);
     const readyDocs = documents.readyPending.map((item) => item.doc);
     const docIds = readyDocs.map((doc) => doc.id);
     void session.send(draft, {
@@ -382,10 +388,11 @@ export function useChatWorkspace(userId: string | null) {
         documents.promoteEphemeralChat(chatId);
         if (docIds.length > 0) documents.markPendingSent(docIds);
       },
-      onSendFailed: (chatId) => {
+      onSendFailed: (chatId, info) => {
+        const hasRemainingMsgs = info ? info.remainingMessages > 0 : msgsRef.current.length > 0;
         if (
           ephemeralChatIdRef.current === chatId &&
-          msgsRef.current.length === 0 &&
+          !hasRemainingMsgs &&
           documents.allDocuments.length === 0 &&
           documents.pending.length === 0
         ) {
@@ -444,6 +451,7 @@ export function useChatWorkspace(userId: string | null) {
     effectiveMaxDocTokens,
     maxVisionImages,
     focusMessageId,
+    clearFocusMessage,
     overLimit,
     canSend,
     documents,

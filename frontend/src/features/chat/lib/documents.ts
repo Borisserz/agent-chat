@@ -252,9 +252,24 @@ type VisionWindowDoc = Pick<DocumentPublic, "id"> &
   Partial<
     Pick<
       DocumentPublic,
-      "kind" | "ext" | "status" | "message_seq" | "created_at" | "char_count" | "token_estimate"
+      | "kind"
+      | "ext"
+      | "status"
+      | "message_seq"
+      | "created_at"
+      | "char_count"
+      | "token_estimate"
+      | "image_count"
     >
   >;
+
+function getDocumentVisionSlotCount(doc: VisionWindowDoc): number {
+  if (doc.status === "parsing" || doc.status === "failed") return 0;
+  if (isImageDocument(doc)) return 1;
+  return typeof doc.image_count === "number" && Number.isFinite(doc.image_count) && doc.image_count > 0
+    ? Math.floor(doc.image_count)
+    : 0;
+}
 
 function computeImageTokenBudget(hasTextDocs: boolean, maxDocTokens?: number): number | undefined {
   if (maxDocTokens === undefined) return undefined;
@@ -264,30 +279,34 @@ function computeImageTokenBudget(hasTextDocs: boolean, maxDocTokens?: number): n
     : maxDocTokens;
 }
 
-export function getActiveVisionImageIds(
+function selectVisionWindow(
   docs: VisionWindowDoc[],
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
   maxDocTokens?: number,
-): Set<string> {
-  if (maxVisionImages <= 0) return new Set();
+): { activeIds: Set<string>; activeImageCount: number; totalImageCount: number } {
   const byId = new Map<string, { doc: VisionWindowDoc; index: number }>();
   docs.forEach((doc, index) => {
     byId.set(doc.id, { doc, index });
   });
   const unique = Array.from(byId.values());
+  const readyVisionEntries = unique
+    .map((entry) => ({ ...entry, slots: getDocumentVisionSlotCount(entry.doc) }))
+    .filter((entry) => entry.slots > 0);
+  const totalImageCount = readyVisionEntries.reduce((sum, entry) => sum + entry.slots, 0);
+
+  if (maxVisionImages <= 0 || readyVisionEntries.length === 0) {
+    return { activeIds: new Set(), activeImageCount: 0, totalImageCount };
+  }
+
   const hasTextDocs = unique.some(
     ({ doc }) => doc.status !== "parsing" && doc.status !== "failed" && !isImageDocument(doc),
   );
   const imageBudget = computeImageTokenBudget(hasTextDocs, maxDocTokens);
-  if (imageBudget !== undefined && imageBudget <= 0) return new Set();
+  if (imageBudget !== undefined && imageBudget <= 0) {
+    return { activeIds: new Set(), activeImageCount: 0, totalImageCount };
+  }
 
-  const readyImages = unique.filter(
-    ({ doc }) =>
-      doc.status !== "parsing" &&
-      doc.status !== "failed" &&
-      isImageDocument(doc),
-  );
-  readyImages.sort((a, b) => {
+  readyVisionEntries.sort((a, b) => {
     const aHasSeq = a.doc.message_seq !== null && a.doc.message_seq !== undefined;
     const bHasSeq = b.doc.message_seq !== null && b.doc.message_seq !== undefined;
     if (aHasSeq && bHasSeq && a.doc.message_seq !== b.doc.message_seq) {
@@ -307,13 +326,18 @@ export function getActiveVisionImageIds(
     return a.index - b.index;
   });
 
-  const selectedIds = new Set<string>();
+  const activeIds = new Set<string>();
+  let activeImageCount = 0;
   let usedTokens = 0;
-  for (let i = readyImages.length - 1; i >= 0; i -= 1) {
-    if (selectedIds.size >= maxVisionImages) break;
-    const entry = readyImages[i];
+  for (let i = readyVisionEntries.length - 1; i >= 0; i -= 1) {
+    const remainingSlots = maxVisionImages - activeImageCount;
+    if (remainingSlots <= 0) break;
+    const entry = readyVisionEntries[i];
+    const standaloneImage = isImageDocument(entry.doc);
+    // Standalone image docs carry image tokens in token_estimate; non-image docs carry text tokens.
     const cost =
-      entry.doc.token_estimate !== undefined || entry.doc.char_count !== undefined
+      standaloneImage &&
+      (entry.doc.token_estimate !== undefined || entry.doc.char_count !== undefined)
         ? Math.max(
             0,
             estimateDocTokens({
@@ -323,20 +347,33 @@ export function getActiveVisionImageIds(
           )
         : 0;
     if (
+      standaloneImage &&
       imageBudget !== undefined &&
-      selectedIds.size > 0 &&
+      activeImageCount > 0 &&
       usedTokens + cost > imageBudget
     ) {
       continue;
     }
-    selectedIds.add(entry.doc.id);
+    const takenSlots = Math.min(entry.slots, remainingSlots);
+    activeIds.add(entry.doc.id);
+    activeImageCount += takenSlots;
     usedTokens += cost;
   }
-  return selectedIds;
+  return { activeIds, activeImageCount, totalImageCount };
+}
+
+export function getActiveVisionImageIds(
+  docs: VisionWindowDoc[],
+  maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
+  maxDocTokens?: number,
+): Set<string> {
+  return selectVisionWindow(docs, maxVisionImages, maxDocTokens).activeIds;
 }
 
 export type DocumentContextSummary = {
   activeVisionIds: Set<string>;
+  activeVisionImageCount: number;
+  totalVisionImageCount: number;
   rawTotal: number;
   cappedTotal: number;
   fillPct: number;
@@ -347,7 +384,12 @@ export type DocumentContextSummary = {
 export function summarizeDocumentContext(
   docs: Array<
     Pick<DocumentPublic, "id" | "char_count" | "token_estimate"> &
-      Partial<Pick<DocumentPublic, "kind" | "ext" | "status" | "message_seq" | "created_at">>
+      Partial<
+        Pick<
+          DocumentPublic,
+          "kind" | "ext" | "status" | "message_seq" | "created_at" | "image_count"
+        >
+      >
   >,
   effectiveMaxTokens?: number,
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
@@ -357,7 +399,11 @@ export function summarizeDocumentContext(
     byId.set(doc.id, doc);
   }
   const unique = Array.from(byId.values());
-  const activeVisionIds = getActiveVisionImageIds(unique, maxVisionImages, effectiveMaxTokens);
+  const {
+    activeIds: activeVisionIds,
+    activeImageCount: activeVisionImageCount,
+    totalImageCount: totalVisionImageCount,
+  } = selectVisionWindow(unique, maxVisionImages, effectiveMaxTokens);
   let rawTotal = 0;
   for (const doc of unique) {
     if (doc.status === "parsing" || doc.status === "failed") continue;
@@ -375,6 +421,8 @@ export function summarizeDocumentContext(
         : Math.min(100, Math.max(1, Math.round((cappedTotal / safeLimit) * 100)));
   return {
     activeVisionIds,
+    activeVisionImageCount,
+    totalVisionImageCount,
     rawTotal,
     cappedTotal,
     fillPct,
@@ -386,7 +434,12 @@ export function summarizeDocumentContext(
 export function sumDocumentTokens(
   docs: Array<
     Pick<DocumentPublic, "id" | "char_count" | "token_estimate"> &
-      Partial<Pick<DocumentPublic, "kind" | "ext" | "status" | "message_seq" | "created_at">>
+      Partial<
+        Pick<
+          DocumentPublic,
+          "kind" | "ext" | "status" | "message_seq" | "created_at" | "image_count"
+        >
+      >
   >,
   maxDocTokens?: number,
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,

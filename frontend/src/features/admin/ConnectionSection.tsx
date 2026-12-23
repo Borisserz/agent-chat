@@ -1,6 +1,6 @@
 /** Admin provider connection and saved-model catalog with exclusive enable toggles. */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { formatNumber } from "../../core/format";
@@ -15,6 +15,7 @@ import type {
   AdminSavedModel,
   AdminSettings,
 } from "../../types/admin";
+import { MAX_MODEL_CONTEXT_WINDOW, parseContext, parseTemperature } from "./adminFormat";
 import { AdminEmptyState, DirtySaveBar } from "./AdminPrimitives";
 import { useAdminSettings } from "./useAdminSettings";
 
@@ -37,18 +38,6 @@ function validateUrl(raw: string): string | null {
   }
 }
 
-function parseContext(raw: string): number | null {
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) return null;
-  return value;
-}
-
-function parseTemperature(raw: string): number | null {
-  const value = Number(raw.replace(",", "."));
-  if (!Number.isFinite(value) || value < 0 || value > 2) return null;
-  return Math.round(value * 100) / 100;
-}
-
 export function ConnectionSection({ onError, onSaved }: Props) {
   const [path, setPath] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -62,10 +51,17 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   const [test, setTest] = useState<AdminModelTest | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const confirm = useConfirm();
+  const hasHydratedRef = useRef(false);
+  const isDirtyRef = useRef(false);
 
-  const hydrate = useCallback((next: AdminSettings) => {
-    setPath(next.model_path);
-    setApiKey("");
+  const hydrate = useCallback((next: AdminSettings, meta?: { fromSave?: boolean }) => {
+    const preserveConnectionDraft =
+      !meta?.fromSave && hasHydratedRef.current && isDirtyRef.current;
+    hasHydratedRef.current = true;
+    if (!preserveConnectionDraft) {
+      setPath(next.model_path);
+      setApiKey("");
+    }
     setDraftContext(String(next.model_context_window || 40000));
     setDraftTemperature(String(next.model_temperature ?? 0.7));
   }, []);
@@ -79,6 +75,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     saveSettings,
   } = useAdminSettings({
     errorFallback: "Не удалось загрузить подключение",
+    keepPreviousData: true,
     onError,
     onHydrate: hydrate,
     onSaved,
@@ -123,10 +120,11 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     settings &&
       (path.trim() !== settings.model_path || apiKey.trim().length > 0),
   );
+  isDirtyRef.current = isDirty;
 
   function resetDraft() {
     if (!settings) return;
-    hydrate(settings);
+    hydrate(settings, { fromSave: true });
     clearSavedNotice();
   }
 
@@ -232,9 +230,19 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     }
   }
 
-  async function saveContext(model: AdminSavedModel, raw: string) {
-    const contextWindow = parseContext(raw);
-    if (contextWindow === null || contextWindow === model.context_window) return;
+  async function saveContext(model: AdminSavedModel, input: HTMLInputElement) {
+    const contextWindow = parseContext(input.value);
+    if (contextWindow === null) {
+      input.value = String(model.context_window);
+      onError(
+        `Окно контекста должно быть целым числом от 1 до ${formatNumber(MAX_MODEL_CONTEXT_WINDOW)}`,
+      );
+      return;
+    }
+    if (contextWindow === model.context_window) {
+      input.value = String(model.context_window);
+      return;
+    }
     setBusy(`context:${model.id}`);
     onError(null);
     try {
@@ -245,15 +253,24 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         onSaved?.();
       }
     } catch (err) {
+      input.value = String(model.context_window);
       onError(getErrorMessage(err, "Не удалось сохранить окно контекста"));
     } finally {
       setBusy(null);
     }
   }
 
-  async function saveTemperature(model: AdminSavedModel, raw: string) {
-    const temperature = parseTemperature(raw);
-    if (temperature === null || temperature === model.temperature) return;
+  async function saveTemperature(model: AdminSavedModel, input: HTMLInputElement) {
+    const temperature = parseTemperature(input.value);
+    if (temperature === null) {
+      input.value = String(model.temperature);
+      onError("Температура должна быть числом от 0 до 2");
+      return;
+    }
+    if (temperature === model.temperature) {
+      input.value = String(model.temperature);
+      return;
+    }
     setBusy(`temperature:${model.id}`);
     onError(null);
     try {
@@ -264,6 +281,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         onSaved?.();
       }
     } catch (err) {
+      input.value = String(model.temperature);
       onError(getErrorMessage(err, "Не удалось сохранить температуру"));
     } finally {
       setBusy(null);
@@ -430,7 +448,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
                         inputMode="numeric"
                         aria-label={`Окно контекста ${item.name}`}
                         disabled={busy !== null}
-                        onBlur={(event) => void saveContext(item, event.target.value)}
+                        onBlur={(event) => void saveContext(item, event.target)}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") event.currentTarget.blur();
                         }}
@@ -444,7 +462,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
                         inputMode="decimal"
                         aria-label={`Температура ${item.name}`}
                         disabled={busy !== null}
-                        onBlur={(event) => void saveTemperature(item, event.target.value)}
+                        onBlur={(event) => void saveTemperature(item, event.target)}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") event.currentTarget.blur();
                         }}
