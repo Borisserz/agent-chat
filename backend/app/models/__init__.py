@@ -1,8 +1,8 @@
 from app.models.app_setting import AppSetting
+from app.models.chat import Chat
 from app.models.chat_generation import ChatGeneration, ChatGenerationEvent
 from app.models.document import Document
 from app.models.folder import Folder
-from app.models.chat import Chat
 from app.models.message import Message
 from app.models.rate_limit_hit import RateLimitHit
 from app.models.revoked_token import RevokedToken

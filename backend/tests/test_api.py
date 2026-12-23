@@ -485,7 +485,7 @@ def test_signout_all_with_revoked_token_keeps_other_session_valid(client: TestCl
 async def test_rate_limit_cleanup_scoped_to_key() -> None:
     from sqlalchemy import delete, func, select
 
-    from app.core.database import AsyncSessionLocal
+    from app.core.database import AsyncSessionLocal, engine
     from app.core.rate_limit import enforce_rate_limit
     from app.models.rate_limit_hit import RateLimitHit
 
@@ -493,18 +493,23 @@ async def test_rate_limit_cleanup_scoped_to_key() -> None:
     chat_key = f"chat:test-{uuid4().hex[:8]}"
     old_hit_at = datetime.now(timezone.utc) - timedelta(seconds=120)
 
-    async with AsyncSessionLocal() as db:
-        db.add(RateLimitHit(key=auth_key, hit_at=old_hit_at))
-        await db.commit()
-        try:
-            await enforce_rate_limit(db, chat_key, limit=10, window_seconds=60)
-            remaining = await db.scalar(
-                select(func.count(RateLimitHit.id)).where(RateLimitHit.key == auth_key)
-            )
-            assert remaining == 1
-        finally:
-            await db.execute(delete(RateLimitHit).where(RateLimitHit.key.in_([auth_key, chat_key])))
+    try:
+        async with AsyncSessionLocal() as db:
+            db.add(RateLimitHit(key=auth_key, hit_at=old_hit_at))
             await db.commit()
+            try:
+                await enforce_rate_limit(db, chat_key, limit=10, window_seconds=60)
+                remaining = await db.scalar(
+                    select(func.count(RateLimitHit.id)).where(RateLimitHit.key == auth_key)
+                )
+                assert remaining == 1
+            finally:
+                await db.execute(
+                    delete(RateLimitHit).where(RateLimitHit.key.in_([auth_key, chat_key]))
+                )
+                await db.commit()
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
