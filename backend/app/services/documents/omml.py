@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from lxml import etree
+
+from .utils import xml_local_name as _local
 
 _M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _NS = {"m": _M}
@@ -38,15 +38,13 @@ def _mq(name: str) -> str:
     return f"{{{_M}}}{name}"
 
 
-def _local(tag: Any) -> str:
-    if not isinstance(tag, str):
-        return ""
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
-
-
 def omml_fallback_text(node: etree._Element) -> str:
     """Extract concatenated m:t text as a safe fallback for unsupported OMML constructs."""
     return "".join(t.text or "" for t in node.iter(_mq("t")))
+
+
+def _escape_delim(ch: str) -> str:
+    return ch.replace("{", r"\{").replace("}", r"\}")
 
 
 def _child_latex(node: etree._Element, path: str) -> str:
@@ -79,7 +77,7 @@ def omml_to_latex(node: etree._Element) -> str:
         return f"\\sqrt[{deg_txt}]{{{e_txt}}}" if deg_txt else f"\\sqrt{{{e_txt}}}"
     if tag == "nary":
         chr_el = node.find("m:naryPr/m:chr", _NS)
-        op_char = chr_el.get(_mq("val"), "∑") if chr_el is not None else "∑"
+        op_char = chr_el.get(_mq("val"), "∫") if chr_el is not None else "∫"
         parts = [_NARY_CHARS.get(op_char, op_char)]
         if (sub := _child_latex(node, "m:sub").strip()):
             parts.append(f"_{{{sub}}}")
@@ -91,9 +89,18 @@ def omml_to_latex(node: etree._Element) -> str:
     if tag == "d":
         beg_el = node.find("m:dPr/m:begChr", _NS)
         end_el = node.find("m:dPr/m:endChr", _NS)
-        beg = beg_el.get(_mq("val"), "(") if beg_el is not None else "("
-        end = end_el.get(_mq("val"), ")") if end_el is not None else ")"
-        inner = ", ".join(omml_to_latex(e) for e in node.findall("m:e", _NS))
+        sep_el = node.find("m:dPr/m:sepChr", _NS)
+        beg = _escape_delim(beg_el.get(_mq("val"), "(") if beg_el is not None else "(")
+        end = _escape_delim(end_el.get(_mq("val"), ")") if end_el is not None else ")")
+        sep_raw = sep_el.get(_mq("val"), "|") if sep_el is not None else "|"
+        sep_escaped = _escape_delim(sep_raw)
+        if sep_escaped == "":
+            joiner = ""
+        elif sep_escaped == ",":
+            joiner = ", "
+        else:
+            joiner = f" {sep_escaped} "
+        inner = joiner.join(omml_to_latex(e) for e in node.findall("m:e", _NS))
         return f"{beg}{inner}{end}"
     if tag == "m":
         rows = [
@@ -110,7 +117,10 @@ def omml_to_latex(node: etree._Element) -> str:
         cmd = _ACC_COMMANDS.get(acc_char, r"\hat")
         return f"{cmd}{{{_child_latex(node, 'm:e')}}}"
     if tag == "bar":
-        return f"\\overline{{{_child_latex(node, 'm:e')}}}"
+        pos_el = node.find("m:barPr/m:pos", _NS)
+        pos = pos_el.get(_mq("val"), "top") if pos_el is not None else "top"
+        cmd = r"\underline" if pos == "bot" else r"\overline"
+        return f"{cmd}{{{_child_latex(node, 'm:e')}}}"
     if tag == "box":
         return _child_latex(node, "m:e")
     if tag.endswith("Pr"):

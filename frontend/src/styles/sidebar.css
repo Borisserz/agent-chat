@@ -212,7 +212,7 @@
   width: auto;
   height: 100%;
   border: none;
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: none;
   background: transparent;
   padding: 0;
@@ -374,7 +374,7 @@
   min-width: 0;
   width: auto;
   border: none;
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: none;
   padding: 0.28rem 0.2rem;
   font-size: 0.8rem;
@@ -384,7 +384,7 @@
 
 .hist-create input:focus,
 .hist-create input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: none;
 }
 
@@ -402,7 +402,7 @@
   padding: 0.28rem 0.45rem;
   font-size: 0.8rem;
   color: var(--ink);
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 
@@ -554,6 +554,7 @@
 .hist-group-head:focus-within .hist-group-tools {
   opacity: 1;
   pointer-events: auto;
+  background: linear-gradient(90deg, transparent, var(--surface-2) 32%);
 }
 
 .hist-group-head:hover .hist-group-count,

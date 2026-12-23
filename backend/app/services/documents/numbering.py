@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from lxml import etree
 
 from .security import safe_xml_frombytes
+from .utils import safe_int as _safe_int
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _NS = {"w": _W}
 
 _SIMPLE = re.compile(r"\d+[.)]")
+_MAX_START = 100_000
 _RU = "абвгдежзиклмнопрстуфхцчшщэюя"
 _ROMAN = (
     (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
@@ -27,15 +29,6 @@ def _q(name: str) -> str:
 def _val(el: etree._Element | None, child: str) -> str | None:
     found = el.find(f"w:{child}", _NS) if el is not None else None
     return found.get(_q("val")) if found is not None else None
-
-
-def _safe_int(raw: str | None, default: int | None = None) -> int | None:
-    if raw is None:
-        return default
-    try:
-        return int(raw.strip())
-    except (ValueError, TypeError):
-        return default
 
 
 def list_bullet(marker: str | None) -> str:
@@ -61,10 +54,14 @@ class _Num:
     levels: dict[int, _Level] = field(default_factory=dict)
 
 
+def _clamp_start(value: int) -> int:
+    return max(0, min(value, _MAX_START))
+
+
 def _parse_level(lvl: etree._Element, base: _Level | None = None) -> _Level:
     level = _Level(**vars(base)) if base else _Level()
     if (start := _safe_int(_val(lvl, "start"))) is not None:
-        level.start = start
+        level.start = _clamp_start(start)
     if (v := _val(lvl, "numFmt")) is not None:
         level.fmt = v
     if (v := _val(lvl, "lvlText")) is not None:
@@ -78,10 +75,14 @@ def _parse_level(lvl: etree._Element, base: _Level | None = None) -> _Level:
 
 def _letters(n: int, alphabet: str) -> str:
     n = max(n, 1)
+    if n > 10_000:
+        return str(n)
     return alphabet[(n - 1) % len(alphabet)] * ((n - 1) // len(alphabet) + 1)
 
 
 def _roman(n: int) -> str:
+    if not (1 <= n <= 3999):
+        return str(n)
     out = ""
     for value, sym in _ROMAN:
         while n >= value:
@@ -110,7 +111,9 @@ def _format(n: int, fmt: str) -> str:
 
 
 class Numbering:
-    def __init__(self, numbering_xml: bytes | None, styles_xml: bytes | None) -> None:
+    def __init__(
+        self, numbering_xml: bytes | None, styles_xml: bytes | etree._Element | None
+    ) -> None:
         self.abstract: dict[str, dict[int, _Level]] = {}
         self.links: dict[str, str] = {}
         self.nums: dict[str, _Num] = {}
@@ -144,13 +147,21 @@ class Numbering:
                     if ilvl is None or not (0 <= ilvl < 9):
                         continue
                     if (start_ov := _safe_int(_val(override, "startOverride"))) is not None:
-                        entry.starts[ilvl] = start_ov
+                        entry.starts[ilvl] = _clamp_start(start_ov)
                     if (lvl := override.find("w:lvl", _NS)) is not None:
-                        entry.levels[ilvl] = _parse_level(lvl)
+                        base_level = entry.levels.get(ilvl) or self.abstract.get(
+                            entry.abstract, {}
+                        ).get(ilvl)
+                        entry.levels[ilvl] = _parse_level(lvl, base=base_level)
                 self.nums[num_id] = entry
 
-        if styles_xml:
-            for style in safe_xml_frombytes(styles_xml).findall("w:style", _NS):
+        if styles_xml is not None:
+            styles_root = (
+                safe_xml_frombytes(styles_xml)
+                if isinstance(styles_xml, (bytes, bytearray))
+                else styles_xml
+            )
+            for style in styles_root.findall("w:style", _NS):
                 style_type = style.get(_q("type"))
                 if style_type not in ("paragraph", "numbering"):
                     continue

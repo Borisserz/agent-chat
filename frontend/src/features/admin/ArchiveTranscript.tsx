@@ -29,10 +29,13 @@ type Props = {
   onRetry: () => void;
 };
 
-function mapDocStatus(status: DocumentPublic["status"]): "uploading" | "ready" | "error" {
-  if (status === "ready") return "ready";
-  if (status === "failed") return "error";
-  return "uploading";
+function archivedDocChipProps(status: DocumentPublic["status"]): {
+  status: "ready" | "error";
+  error?: string;
+} {
+  if (status === "ready") return { status: "ready" };
+  if (status === "failed") return { status: "error", error: "Ошибка обработки" };
+  return { status: "error", error: "Не обработан" };
 }
 
 export function ArchiveTranscript({
@@ -147,17 +150,21 @@ export function ArchiveTranscript({
                   </span>
                 </div>
                 <div className="admin-transcript-files-list">
-                  {chatDocuments.map((doc) => (
-                    <AttachmentChip
-                      key={doc.id}
-                      filename={doc.original_filename}
-                      extOrName={doc.ext || doc.original_filename}
-                      status={mapDocStatus(doc.status)}
-                      doc={doc}
-                      variant="message"
-                      onPreview={setPreviewDoc}
-                    />
-                  ))}
+                  {chatDocuments.map((doc) => {
+                    const chip = archivedDocChipProps(doc.status);
+                    return (
+                      <AttachmentChip
+                        key={doc.id}
+                        filename={doc.original_filename}
+                        extOrName={doc.ext || doc.original_filename}
+                        status={chip.status}
+                        error={chip.error}
+                        doc={doc}
+                        variant="message"
+                        onPreview={doc.status === "ready" ? setPreviewDoc : undefined}
+                      />
+                    );
+                  })}
                 </div>
               </section>
             ) : null}
@@ -183,17 +190,21 @@ export function ArchiveTranscript({
                   <>
                     {message.attachments && message.attachments.length > 0 ? (
                       <div className="admin-transcript-attachments">
-                        {message.attachments.map((doc) => (
-                          <AttachmentChip
-                            key={doc.id}
-                            filename={doc.original_filename}
-                            extOrName={doc.ext || doc.original_filename}
-                            status={mapDocStatus(doc.status)}
-                            doc={doc}
-                            variant="message"
-                            onPreview={setPreviewDoc}
-                          />
-                        ))}
+                        {message.attachments.map((doc) => {
+                          const chip = archivedDocChipProps(doc.status);
+                          return (
+                            <AttachmentChip
+                              key={doc.id}
+                              filename={doc.original_filename}
+                              extOrName={doc.ext || doc.original_filename}
+                              status={chip.status}
+                              error={chip.error}
+                              doc={doc}
+                              variant="message"
+                              onPreview={doc.status === "ready" ? setPreviewDoc : undefined}
+                            />
+                          );
+                        })}
                       </div>
                     ) : null}
                     {message.text.trim() ? (

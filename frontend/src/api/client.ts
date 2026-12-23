@@ -35,8 +35,15 @@ export function jsonInit(
   };
 }
 
+const HTTP_ERROR_FALLBACKS_RU: Record<number, string> = {
+  413: "Файл слишком большой для загрузки.",
+  429: "Слишком много запросов. Повторите чуть позже.",
+  502: "Сервер временно недоступен. Повторите позже.",
+  504: "Сервер не успел ответить. Повторите позже.",
+};
+
 function toApiError(res: Response, payload: unknown): ApiError {
-  const fallback = res.statusText || `HTTP ${res.status}`;
+  const fallback = HTTP_ERROR_FALLBACKS_RU[res.status] ?? (res.statusText || `HTTP ${res.status}`);
   const rawDetail =
     payload && typeof payload === "object" && "detail" in payload
       ? (payload as { detail?: unknown }).detail

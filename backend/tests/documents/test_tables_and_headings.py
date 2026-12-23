@@ -187,3 +187,70 @@ def test_numbering_malformed_ooxml_bounds_and_xml_security() -> None:
 
     with pytest.raises(ZipBombError):
         Numbering(b'<!DOCTYPE x [<!ENTITY a "b">]><w:numbering/>', None)
+
+
+def test_numbering_clamps_bounds_and_inherits_lvl_override() -> None:
+    from app.services.documents.numbering import _letters, _roman
+
+    assert _letters(10_001, "abcdefghijklmnopqrstuvwxyz") == "10001"
+    assert _roman(0) == "0"
+    assert _roman(4000) == "4000"
+
+    numbering_xml = b"""
+    <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:start w:val="999999999"/><w:numFmt w:val="lowerRoman"/><w:lvlText w:val="%1)"/></w:lvl>
+      </w:abstractNum>
+      <w:num w:numId="1">
+        <w:abstractNumId w:val="0"/>
+        <w:lvlOverride w:ilvl="0">
+          <w:lvl w:ilvl="0"><w:start w:val="2"/></w:lvl>
+        </w:lvlOverride>
+      </w:num>
+      <w:num w:numId="2">
+        <w:abstractNumId w:val="0"/>
+        <w:lvlOverride w:ilvl="0"><w:startOverride w:val="999999999"/></w:lvlOverride>
+      </w:num>
+    </w:numbering>
+    """
+    num = Numbering(numbering_xml, None)
+    p1 = safe_xml_frombytes(
+        b'<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b'<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>'
+        b'<w:r><w:t>Inherited</w:t></w:r></w:p>'
+    )
+    # Inherits numFmt=lowerRoman and lvlText="%1)" from abstractNum while overriding start=2
+    assert num.marker_with_level(p1) == ("ii)", 0)
+
+    p2 = safe_xml_frombytes(
+        b'<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b'<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>'
+        b'<w:r><w:t>Clamped</w:t></w:r></w:p>'
+    )
+    assert num.marker_with_level(p2) == ("100000)", 0)
+
+
+def test_tables_numeric_headers_signature_and_bold_numeric_headings() -> None:
+    # Numeric year headers must NOT emit empty "|  |  |" header
+    years = [
+        [TableCell(("2022",), origin=(0, 0)), TableCell(("2023",), origin=(0, 1))],
+        [TableCell(("100",), origin=(1, 0)), TableCell(("120",), origin=(1, 1))],
+    ]
+    out = render_table(years)
+    assert out[0].startswith("| 2022 | 2023 |")
+
+    # Code dunder (__init__) must NOT be flattened as a signature table
+    from app.services.documents.tables import _is_signature
+
+    code_tbl = [
+        [TableCell(("Name",), origin=(0, 0)), TableCell(("Description",), origin=(0, 1))],
+        [TableCell(("__init__",), origin=(1, 0)), TableCell(("ctor",), origin=(1, 1))],
+    ]
+    assert not _is_signature(code_tbl)
+    code_out = render_table(code_tbl)
+    assert code_out[0].startswith("| Name | Description |")
+
+    # Short bold numeric labels must not be promoted to headings
+    assert heading_level("2024 год", bold=True, in_list=False) is None
+    assert heading_level("100 руб", bold=True, in_list=False) is None
+    assert heading_level("2024 Financial Summary", bold=True, in_list=False) == 3

@@ -69,6 +69,8 @@ async def add_chat_message(
     chat_id: uuid.UUID,
     role: str,
     text: str,
+    *,
+    commit: bool = True,
 ) -> Message:
     next_seq = await db.scalar(
         select(func.coalesce(func.max(Message.seq), -1)).where(Message.chat_id == chat_id)
@@ -81,8 +83,11 @@ async def add_chat_message(
         created_at=datetime.now(timezone.utc),
     )
     db.add(message)
-    await db.commit()
-    await db.refresh(message)
+    if commit:
+        await db.commit()
+        await db.refresh(message)
+    else:
+        await db.flush()
     return message
 
 

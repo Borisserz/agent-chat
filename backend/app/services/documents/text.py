@@ -17,7 +17,7 @@ from .types import (
     truncate_markdown,
 )
 
-_UTF32_LE_BOM = b"\xff\xfe\x00\x00"
+_UTF32_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 _UTF8_BOM = b"\xef\xbb\xbf"
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
@@ -62,7 +62,7 @@ def decode_text_with_encoding(raw: bytes) -> tuple[str, str]:
         raise EmptyDocumentError("Text document is empty.")
 
     encoding: str
-    if raw.startswith(_UTF32_LE_BOM):
+    if raw.startswith(_UTF32_BOMS):
         try:
             text = raw.decode("utf-32")
             encoding = "utf-32"
@@ -124,7 +124,8 @@ def _normalize_md(text: str) -> str:
     fence_len = 0
     blank_run = 0
 
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
         if fence_char is not None:
             out.append(line)
             stripped = line.lstrip(" ")
@@ -152,15 +153,21 @@ def _normalize_md(text: str) -> str:
                 out.append(line)
                 continue
 
-        trimmed = line.rstrip(" \t")
-        if trimmed == "":
+        stripped_right = line.rstrip(" \t")
+        if stripped_right == "":
             blank_run += 1
             out.append("")
         else:
             if blank_run >= 3:
                 del out[-(blank_run - 1) :]
             blank_run = 0
-            out.append(trimmed)
+            has_hard_break = (
+                line.endswith("  ")
+                and not stripped_right.lstrip().startswith("#")
+                and idx + 1 < len(lines)
+                and lines[idx + 1].strip() != ""
+            )
+            out.append(f"{stripped_right}  " if has_hard_break else stripped_right)
 
     if blank_run >= 3:
         del out[-(blank_run - 1) :]

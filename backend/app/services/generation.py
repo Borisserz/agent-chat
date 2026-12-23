@@ -27,6 +27,7 @@ from app.services.documents.service import (
     validate_and_bind_documents,
 )
 from app.services.documents.storage import get_document_storage
+from app.services.documents.tokens import estimate_document_tokens
 from app.services.generation_store import (
     DONE,
     ERROR,
@@ -69,6 +70,15 @@ def done_event(usage: tuple[int, int, int] | None) -> dict[str, Any]:
     return payload
 
 
+class GenerationStartError(RuntimeError):
+    """Structured error raised when a chat generation cannot be started."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(detail)
+
+
 @dataclass
 class ChatGeneration:
     chat_id: uuid.UUID
@@ -84,6 +94,7 @@ class ChatGeneration:
     reply: str = ""
     error: str | None = None
     start_error: str | None = None
+    start_error_status: int = 503
     task: asyncio.Task | None = None
 
 
@@ -120,7 +131,7 @@ class GenerationHub:
         async with self._guard:
             current = self.get(chat_id)
             if current is not None:
-                raise RuntimeError("generation already running")
+                raise GenerationStartError(409, "В этом чате уже пишется ответ")
             async with AsyncSessionLocal() as db:
                 claimed = await claim_generation(
                     db,
@@ -129,7 +140,7 @@ class GenerationHub:
                     worker_id=self.worker_id,
                 )
             if not claimed:
-                raise RuntimeError("generation already running")
+                raise GenerationStartError(409, "В этом чате уже пишется ответ")
             generation = ChatGeneration(
                 chat_id=chat_id,
                 user_id=user_id,
@@ -146,7 +157,7 @@ class GenerationHub:
         if generation.start_error:
             async with self._guard:
                 self._items.pop(chat_id, None)
-            raise RuntimeError(generation.start_error)
+            raise GenerationStartError(generation.start_error_status, generation.start_error)
         return generation
 
     async def stop(self, chat_id: uuid.UUID) -> bool:
@@ -212,14 +223,15 @@ class GenerationHub:
         cancelled = False
         completed = False
         bound_seq: int | None = None
+        user_msg_inserted = False
         doc_prompt_tokens = 0
-        token = cancel_generation.set(generation.cancel_event)
         try:
             async with chat_advisory_lock(chat_id):
                 async with AsyncSessionLocal() as stream_db:
                     live_chat = await get_user_chat(stream_db, generation.user_id, chat_id)
                     if live_chat is None:
                         generation.start_error = "Чат не найден"
+                        generation.start_error_status = 404
                         generation.ready.set()
                         await finish_generation(chat_id, status=ERROR, error=generation.start_error)
                         return
@@ -231,6 +243,9 @@ class GenerationHub:
                         chat_id,
                         previous_messages,
                     )
+                    user_msg = await add_chat_message(
+                        stream_db, chat_id, "user", generation.message, commit=False
+                    )
                     if generation.document_ids:
                         try:
                             await validate_and_bind_documents(
@@ -238,23 +253,20 @@ class GenerationHub:
                                 user_id=generation.user_id,
                                 chat_id=chat_id,
                                 document_ids=generation.document_ids,
-                                message_seq=None,
+                                message_seq=user_msg.seq,
+                                commit=False,
                             )
+                            bound_seq = user_msg.seq
                         except DocumentServiceError as exc:
+                            await stream_db.rollback()
                             generation.start_error = exc.message
+                            generation.start_error_status = exc.http_status
                             generation.ready.set()
                             await finish_generation(chat_id, status=ERROR, error=exc.message)
                             return
-                    user_msg = await add_chat_message(stream_db, chat_id, "user", generation.message)
-                    if generation.document_ids:
-                        await validate_and_bind_documents(
-                            stream_db,
-                            user_id=generation.user_id,
-                            chat_id=chat_id,
-                            document_ids=generation.document_ids,
-                            message_seq=user_msg.seq,
-                        )
-                        bound_seq = user_msg.seq
+                    await stream_db.commit()
+                    await stream_db.refresh(user_msg)
+                    user_msg_inserted = True
                     title_source = generation.title_override or generation.message
                     await touch_user_chat(
                         stream_db,
@@ -276,7 +288,12 @@ class GenerationHub:
                             max_tokens=doc_budget,
                         )
                     )
-                    text_doc_budget = max(0, doc_budget - vision_tokens)
+                    overflow_note_tokens = (
+                        estimate_document_tokens(vision_overflow_note)
+                        if vision_overflow_note
+                        else 0
+                    )
+                    text_doc_budget = max(0, doc_budget - vision_tokens - overflow_note_tokens)
                     doc_ctx_text, text_doc_prompt_tokens = await build_document_context_block(
                         stream_db,
                         chat_id,
@@ -289,7 +306,9 @@ class GenerationHub:
                             if doc_ctx_text
                             else vision_overflow_note
                         )
-                    doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
+                        doc_prompt_tokens = estimate_document_tokens(doc_ctx_text) + vision_tokens
+                    else:
+                        doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
                     generation.ready.set()
                     await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
 
@@ -436,6 +455,7 @@ class GenerationHub:
             generation.error = "Не удалось получить ответ модели"
             if not generation.ready.is_set():
                 generation.start_error = generation.error
+                generation.start_error_status = 503
                 generation.ready.set()
             if graph_task is not None:
                 try:
@@ -447,22 +467,26 @@ class GenerationHub:
                     async with AsyncSessionLocal() as stream_db:
                         snapshot = await graph.aget_state(config)
                         current_messages = list(snapshot.values.get("messages") or [])
-                        if (
-                            bound_seq is not None
-                            and generation.document_ids
-                            and len(current_messages) <= len(previous_messages)
-                        ):
-                            await unbind_documents_from_seq(
+                        if len(current_messages) <= len(previous_messages):
+                            if bound_seq is not None and generation.document_ids:
+                                await unbind_documents_from_seq(
+                                    stream_db,
+                                    chat_id=chat_id,
+                                    document_ids=generation.document_ids,
+                                    message_seq=bound_seq,
+                                )
+                            if user_msg_inserted:
+                                await replace_messages_from_checkpoint(
+                                    stream_db,
+                                    chat_id,
+                                    current_messages,
+                                )
+                        else:
+                            await sync_messages_with_checkpoint(
                                 stream_db,
-                                chat_id=chat_id,
-                                document_ids=generation.document_ids,
-                                message_seq=bound_seq,
+                                chat_id,
+                                current_messages,
                             )
-                        await sync_messages_with_checkpoint(
-                            stream_db,
-                            chat_id,
-                            current_messages,
-                        )
             except Exception:
                 logger.exception("Failed to resync messages for chat %s", thread_id)
             await finish_generation(
@@ -473,7 +497,6 @@ class GenerationHub:
             )
             await self._publish(generation, sse({"type": "error", "detail": generation.error}))
         finally:
-            cancel_generation.reset(token)
             generation.finished.set()
             async with self._guard:
                 current = self._items.get(chat_id)

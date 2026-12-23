@@ -1,6 +1,7 @@
 /** Centralized HTML sanitizer (DOMPurify in browser). */
 
 import DOMPurify from "dompurify";
+import { FEATURES } from "./config";
 
 const ALLOWED_TAGS = [
   "a",
@@ -39,6 +40,8 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = [
+  "aria-hidden",
+  "aria-label",
   "class",
   "colspan",
   "href",
@@ -53,16 +56,41 @@ const DOC_ALLOWED_TAGS = [...ALLOWED_TAGS, "figure", "figcaption", "img"];
 const DOC_ALLOWED_ATTR = [...ALLOWED_ATTR, "src", "alt", "loading"];
 
 const FORBID_TAGS = ["script", "iframe", "object", "embed", "form", "style", "link", "meta", "base"];
+const DOC_IMAGE_PATH_RE = /^\/api\/documents\/([0-9a-f-]{36})\/images\/[A-Za-z0-9._-]+$/i;
 
-export function isSafeDocumentImageSrc(src: string | null | undefined): src is string {
-  if (typeof src !== "string") return false;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function extractDocumentImagePath(
+  src: string | null | undefined,
+  documentId?: string,
+): string | null {
+  if (typeof src !== "string") return null;
   const trimmed = src.trim();
-  if (!trimmed.startsWith("/api/documents/")) return false;
-  if (trimmed.includes("\\") || trimmed.includes("..") || /[\u0000-\u001F\s]/.test(trimmed)) {
-    return false;
+  const base = FEATURES.apiBaseUrl;
+  let relative = trimmed;
+  if (base && trimmed.startsWith(`${base}/api/documents/`)) {
+    relative = trimmed.slice(base.length);
   }
-  const rest = trimmed.slice("/api/documents/".length);
-  return rest.length > 0 && !rest.startsWith("/");
+  if (!relative.startsWith("/api/documents/")) return null;
+  if (relative.includes("\\") || relative.includes("..") || /[\u0000-\u001F\s]/.test(relative)) {
+    return null;
+  }
+  const match = relative.match(DOC_IMAGE_PATH_RE);
+  if (!match) return null;
+  if (documentId !== undefined) {
+    const expected = documentId.trim().toLowerCase();
+    if (!expected || match[1].toLowerCase() !== expected) return null;
+  }
+  return relative;
+}
+
+export function isSafeDocumentImageSrc(
+  src: string | null | undefined,
+  documentId?: string,
+): src is string {
+  return extractDocumentImagePath(src, documentId) !== null;
 }
 
 export function escapeHtml(value: string): string {
@@ -85,25 +113,34 @@ export function sanitizeHtml(dirty: string): string {
   });
 }
 
-/** Strict sanitizer for document preview ONLY: permits same-origin /api/documents/ images. */
-export function sanitizeDocumentHtml(dirty: string): string {
+function buildDocumentUriRegexp(): RegExp {
+  const basePrefix = FEATURES.apiBaseUrl
+    ? `|${escapeRegExp(FEATURES.apiBaseUrl)}\\/api\\/documents\\/`
+    : "";
+  return new RegExp(`^(?:(?:https?|mailto|tel):|\\/api\\/documents\\/${basePrefix})`, "i");
+}
+
+/** Strict sanitizer for document preview ONLY: permits safe /api/documents/{uuid}/images/{name} images. */
+export function sanitizeDocumentHtml(dirty: string, documentId?: string): string {
   if (!dirty) return "";
   const container = DOMPurify.sanitize(dirty, {
     ALLOWED_TAGS: DOC_ALLOWED_TAGS,
     ALLOWED_ATTR: DOC_ALLOWED_ATTR,
     FORBID_TAGS,
     ALLOW_DATA_ATTR: false,
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|\/api\/documents\/)/i,
+    ALLOWED_URI_REGEXP: buildDocumentUriRegexp(),
     RETURN_DOM: true,
   });
   if (!container) return "";
   const images = container.querySelectorAll("img");
   for (const img of images) {
     const src = img.getAttribute("src");
-    if (!isSafeDocumentImageSrc(src)) {
+    const rel = extractDocumentImagePath(src, documentId);
+    if (!rel) {
       img.remove();
     } else {
-      img.setAttribute("src", src.trim());
+      const resolvedSrc = FEATURES.apiBaseUrl ? `${FEATURES.apiBaseUrl}${rel}` : rel;
+      img.setAttribute("src", resolvedSrc);
       img.setAttribute("loading", "lazy");
     }
   }

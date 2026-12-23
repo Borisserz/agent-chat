@@ -19,7 +19,7 @@ from app.services.documents.service import (
     derive_title_from_filename,
     validate_and_bind_documents,
 )
-from app.services.generation import ChatGeneration, GenerationHub
+from app.services.generation import ChatGeneration, GenerationHub, GenerationStartError
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -140,6 +140,8 @@ async def chat(
             document_ids=document_ids,
             title_override=title_override,
         )
+    except GenerationStartError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     except RuntimeError as exc:
         detail = str(exc)
         status_code = 404 if detail == "Чат не найден" else 503

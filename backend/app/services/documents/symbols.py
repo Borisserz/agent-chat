@@ -89,7 +89,7 @@ _SYMBOL_MAP: dict[int, str] = {
     0xCF: "∉",
     0xD5: "∏",
     0xD6: "√",
-    0xD7: "×",
+    0xD7: "⋅",
     0xDB: "⇔",
     0xDC: "⇐",
     0xDE: "⇒",
@@ -97,7 +97,7 @@ _SYMBOL_MAP: dict[int, str] = {
     0xE5: "∑",
     0xEC: "{",
     0xED: "{",
-    0xEE: "}",
+    0xEE: "{",
     0xEF: "|",
     0xF2: "∫",
 }

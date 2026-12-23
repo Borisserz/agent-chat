@@ -85,13 +85,21 @@ def _full_width(row: list[TableCell]) -> bool:
     return len(row) > 1 and len({cell.origin for cell in row}) == 1
 
 
+_SIG_LINE = re.compile(r"(?<!\w)_{4,}(?!\w)")
+
+
 def _is_signature(grid: list[list[TableCell]]) -> bool:
     if len(grid) > 4:
         return False
-    if any("___" in cell.text for cell in _origins(grid)):
+    origins = _origins(grid)
+    if any(_SIG_LINE.search(cell.text) for cell in origins):
         return True
-    labels = [cell.text for cell in grid[0] if not cell.empty and not cell.h_cont]
-    return len(labels) >= 2 and all(t.endswith(":") for t in labels)
+    labels = [cell.text.strip() for cell in grid[0] if not cell.empty and not cell.h_cont]
+    return (
+        len(labels) >= 2
+        and all(t.endswith(":") for t in labels)
+        and all(any(ch.isalpha() for ch in t) and not _is_numeric(t.rstrip(":")) for t in labels)
+    )
 
 
 _INLINE_BREAK = re.compile(r"\s*<br\s*/?>\s*|\s*\n\s*", re.IGNORECASE)
@@ -196,12 +204,15 @@ def _header_depth(grid: list[list[TableCell]]) -> int:
     return min(depth, MAX_HEADER_ROWS, rows - 1) if rows > 1 else 0
 
 
-def _md_cell(text: str) -> str:
+def md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", "<br>")
 
 
+_md_cell = md_cell
+
+
 def _render_grid(grid: list[list[TableCell]]) -> str:
-    depth = _header_depth(grid) if len(grid) > 1 else 1
+    depth = (_header_depth(grid) or 1) if len(grid) > 1 else 1
     cols = len(grid[0])
     header: list[str] = []
     for c in range(cols):

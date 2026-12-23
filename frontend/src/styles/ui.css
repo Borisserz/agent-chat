@@ -171,7 +171,7 @@
 
 .ui-input:focus,
 .ui-input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--border-strong);
   box-shadow: var(--focus-ring);
 }
@@ -245,30 +245,29 @@
   color: var(--danger);
 }
 
-/* ——— DialogShell ——— */
-.ui-dialog {
+/* ——— Shared modal overlay, sheet & transparent icon buttons ——— */
+.ui-dialog,
+.confirm-modal,
+.admin-panel {
   position: fixed;
   inset: 0;
-  z-index: var(--z-dialog);
   display: grid;
   place-items: center;
-  padding: 1.25rem;
   background: var(--modal-scrim);
   backdrop-filter: blur(8px) saturate(0.95);
   -webkit-backdrop-filter: blur(8px) saturate(0.95);
-  animation: modal-fade-in var(--dur-base) var(--ease-out) both;
 }
 
-.ui-dialog[data-state="closing"] {
+.ui-dialog[data-state="closing"],
+.confirm-modal[data-state="closing"],
+.admin-panel[data-state="closing"] {
   pointer-events: none;
   animation: modal-fade-out var(--dur-exit) var(--ease-exit) both;
 }
 
-.ui-dialog-sheet {
-  width: min(520px, 100%);
-  max-height: min(88vh, 780px);
-  display: flex;
-  flex-direction: column;
+.ui-dialog-sheet,
+.confirm-sheet,
+.admin-panel-sheet {
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--sheet);
@@ -277,8 +276,41 @@
   animation: modal-sheet-in var(--dur-base) var(--ease-out) both;
 }
 
-.ui-dialog[data-state="closing"] .ui-dialog-sheet {
+.ui-dialog[data-state="closing"] .ui-dialog-sheet,
+.confirm-modal[data-state="closing"] .confirm-sheet,
+.admin-panel[data-state="closing"] .admin-panel-sheet {
   animation: modal-sheet-out var(--dur-exit) var(--ease-exit) both;
+}
+
+.ui-dialog-close,
+.admin-panel-x,
+.docs-drawer-icon-btn,
+.admin-error-dismiss,
+.admin-search-clear {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+/* ——— DialogShell ——— */
+.ui-dialog {
+  z-index: var(--z-dialog);
+  padding: 1.25rem;
+  animation: modal-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+.ui-dialog-sheet {
+  width: min(520px, 100%);
+  max-height: min(88vh, 780px);
+  display: flex;
+  flex-direction: column;
 }
 
 .ui-dialog-sheet.is-sm {
@@ -344,20 +376,11 @@
 }
 
 .ui-dialog-close {
-  display: grid;
-  place-items: center;
   width: 2rem;
   height: 2rem;
   border: 1px solid var(--rule);
   border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-  color: var(--muted);
   flex-shrink: 0;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
 }
 
 .ui-dialog-close:hover {

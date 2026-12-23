@@ -1,5 +1,6 @@
 /** Pure validation, formatting, deduplication, and token-estimation helpers for chat documents. */
 
+import { ApiError } from "../../../core/errors";
 import { formatBytes } from "../../../core/format";
 import {
   DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS,
@@ -31,6 +32,41 @@ export const DEFAULT_UPLOAD_ALLOWED_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS;
 export const DEFAULT_UPLOAD_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_VISION_MAX_IMAGES_PER_TURN = 4;
 export const DEFAULT_DOCUMENT_CONTEXT_MAX_TOKENS = 24_000;
+
+const MACRO_BLOCKED_EXTENSIONS = new Set([".docm", ".xlsm", ".xlsb"]);
+
+export const NON_RETRYABLE_UPLOAD_ERROR_CODES = new Set([
+  "file_too_large",
+  "unsupported_format",
+  "macro_blocked",
+  "excel_too_large",
+  "too_many_pages",
+  "scanned_pdf",
+  "encrypted_pdf",
+  "archive_limit",
+  "empty_document",
+  "invalid_encoding",
+  "chat_file_limit",
+]);
+
+export function isRetryableUploadError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    if (err.errorCode && NON_RETRYABLE_UPLOAD_ERROR_CODES.has(err.errorCode)) {
+      return false;
+    }
+    if (err.status === 413) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function effectiveDocumentContextBudget(
+  configuredMax: number,
+  modelContextWindow: number,
+): number {
+  return Math.min(Math.max(0, configuredMax), Math.max(0, Math.floor(modelContextWindow * 0.6)));
+}
 
 const IMAGE_MIME_TO_EXT: Record<string, string> = {
   "image/png": ".png",
@@ -127,7 +163,11 @@ export function isImageFile(
   return Boolean(mimeExt && allowedImageExtensions.includes(mimeExt));
 }
 
-export function normalizeClipboardImageFile(file: File, now: Date = new Date()): File {
+export function normalizeClipboardImageFile(
+  file: File,
+  now: Date = new Date(),
+  suffix?: number | string,
+): File {
   const trimmed = file.name.trim();
   if (trimmed && !GENERIC_CLIPBOARD_NAME_RE.test(trimmed)) {
     return file;
@@ -141,7 +181,8 @@ export function normalizeClipboardImageFile(file: File, now: Date = new Date()):
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
   const ss = String(now.getSeconds()).padStart(2, "0");
-  const name = `image-${hh}-${mm}-${ss}${ext}`;
+  const suffixPart = suffix !== undefined && String(suffix).trim() !== "" ? `-${suffix}` : "";
+  const name = `image-${hh}-${mm}-${ss}${suffixPart}${ext}`;
   return new File([file], name, {
     type: file.type || "image/png",
     lastModified: file.lastModified,
@@ -161,6 +202,9 @@ export function validateUploadFile(
     return `Лимит файлов в чате (${limits.maxFilesPerChat})`;
   }
   const rawExt = getFileExtension(file.name);
+  if (rawExt && MACRO_BLOCKED_EXTENSIONS.has(rawExt)) {
+    return "Документы с макросами (.docm, .xlsm, .xlsb или VBA) запрещены из соображений безопасности.";
+  }
   const ext = rawExt === ".markdown" ? ".md" : rawExt;
   const isAllowedDoc = Boolean(ext && limits.allowedExtensions.includes(ext));
   const isAllowedImg = Boolean(ext && limits.allowedImageExtensions.includes(ext));
@@ -197,18 +241,39 @@ export function estimateDocTokens(
 }
 
 type VisionWindowDoc = Pick<DocumentPublic, "id"> &
-  Partial<Pick<DocumentPublic, "kind" | "ext" | "status" | "message_seq" | "created_at">>;
+  Partial<
+    Pick<
+      DocumentPublic,
+      "kind" | "ext" | "status" | "message_seq" | "created_at" | "char_count" | "token_estimate"
+    >
+  >;
+
+function computeImageTokenBudget(hasTextDocs: boolean, maxDocTokens?: number): number | undefined {
+  if (maxDocTokens === undefined) return undefined;
+  if (maxDocTokens <= 0) return 0;
+  return hasTextDocs
+    ? Math.max(0, maxDocTokens - Math.min(1000, Math.floor(maxDocTokens / 3)))
+    : maxDocTokens;
+}
 
 export function getActiveVisionImageIds(
   docs: VisionWindowDoc[],
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
+  maxDocTokens?: number,
 ): Set<string> {
   if (maxVisionImages <= 0) return new Set();
   const byId = new Map<string, { doc: VisionWindowDoc; index: number }>();
   docs.forEach((doc, index) => {
     byId.set(doc.id, { doc, index });
   });
-  const readyImages = Array.from(byId.values()).filter(
+  const unique = Array.from(byId.values());
+  const hasTextDocs = unique.some(
+    ({ doc }) => doc.status !== "parsing" && doc.status !== "failed" && !isImageDocument(doc),
+  );
+  const imageBudget = computeImageTokenBudget(hasTextDocs, maxDocTokens);
+  if (imageBudget !== undefined && imageBudget <= 0) return new Set();
+
+  const readyImages = unique.filter(
     ({ doc }) =>
       doc.status !== "parsing" &&
       doc.status !== "failed" &&
@@ -228,10 +293,86 @@ export function getActiveVisionImageIds(
     if (aTime && bTime && aTime !== bTime) {
       return aTime < bTime ? -1 : 1;
     }
+    if (a.doc.id !== b.doc.id) {
+      return a.doc.id < b.doc.id ? -1 : 1;
+    }
     return a.index - b.index;
   });
-  const windowSlice = readyImages.slice(-maxVisionImages);
-  return new Set(windowSlice.map((entry) => entry.doc.id));
+
+  const selectedIds = new Set<string>();
+  let usedTokens = 0;
+  for (let i = readyImages.length - 1; i >= 0; i -= 1) {
+    if (selectedIds.size >= maxVisionImages) break;
+    const entry = readyImages[i];
+    const cost =
+      entry.doc.token_estimate !== undefined || entry.doc.char_count !== undefined
+        ? Math.max(
+            0,
+            estimateDocTokens({
+              char_count: entry.doc.char_count ?? 0,
+              token_estimate: entry.doc.token_estimate ?? 0,
+            }),
+          )
+        : 0;
+    if (
+      imageBudget !== undefined &&
+      selectedIds.size > 0 &&
+      usedTokens + cost > imageBudget
+    ) {
+      continue;
+    }
+    selectedIds.add(entry.doc.id);
+    usedTokens += cost;
+  }
+  return selectedIds;
+}
+
+export type DocumentContextSummary = {
+  activeVisionIds: Set<string>;
+  rawTotal: number;
+  cappedTotal: number;
+  fillPct: number;
+  meterTone: "calm" | "mid" | "high";
+  isTruncated: boolean;
+};
+
+export function summarizeDocumentContext(
+  docs: Array<
+    Pick<DocumentPublic, "id" | "char_count" | "token_estimate"> &
+      Partial<Pick<DocumentPublic, "kind" | "ext" | "status" | "message_seq" | "created_at">>
+  >,
+  effectiveMaxTokens?: number,
+  maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
+): DocumentContextSummary {
+  const byId = new Map<string, (typeof docs)[number]>();
+  for (const doc of docs) {
+    byId.set(doc.id, doc);
+  }
+  const unique = Array.from(byId.values());
+  const activeVisionIds = getActiveVisionImageIds(unique, maxVisionImages, effectiveMaxTokens);
+  let rawTotal = 0;
+  for (const doc of unique) {
+    if (doc.status === "parsing" || doc.status === "failed") continue;
+    if (isImageDocument(doc) && !activeVisionIds.has(doc.id)) continue;
+    rawTotal += estimateDocTokens(doc);
+  }
+  const hasLimit = effectiveMaxTokens !== undefined;
+  const safeLimit = hasLimit ? Math.max(0, effectiveMaxTokens) : 0;
+  const cappedTotal = hasLimit ? Math.min(rawTotal, safeLimit) : rawTotal;
+  const fillPct =
+    cappedTotal === 0
+      ? 0
+      : safeLimit <= 0
+        ? 100
+        : Math.min(100, Math.max(1, Math.round((cappedTotal / safeLimit) * 100)));
+  return {
+    activeVisionIds,
+    rawTotal,
+    cappedTotal,
+    fillPct,
+    meterTone: fillPct >= 90 ? "high" : fillPct >= 70 ? "mid" : "calm",
+    isTruncated: hasLimit && rawTotal > safeLimit,
+  };
 }
 
 export function sumDocumentTokens(
@@ -242,24 +383,7 @@ export function sumDocumentTokens(
   maxDocTokens?: number,
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
 ): number {
-  const byId = new Map<string, (typeof docs)[number]>();
-  for (const doc of docs) {
-    byId.set(doc.id, doc);
-  }
-  const unique = Array.from(byId.values());
-  const activeImageIds = getActiveVisionImageIds(unique, maxVisionImages);
-  let total = 0;
-  for (const doc of unique) {
-    if (doc.status === "parsing" || doc.status === "failed") continue;
-    if (isImageDocument(doc)) {
-      if (!activeImageIds.has(doc.id)) continue;
-    }
-    total += estimateDocTokens(doc);
-  }
-  if (maxDocTokens !== undefined && maxDocTokens > 0) {
-    return Math.min(total, maxDocTokens);
-  }
-  return total;
+  return summarizeDocumentContext(docs, maxDocTokens, maxVisionImages).cappedTotal;
 }
 
 export function mergeUniqueDocuments(...lists: DocumentPublic[][]): DocumentPublic[] {
@@ -270,4 +394,71 @@ export function mergeUniqueDocuments(...lists: DocumentPublic[][]): DocumentPubl
     }
   }
   return Array.from(byId.values());
+}
+
+export type PendingAttachment = {
+  localId: string;
+  file: File;
+  status: "uploading" | "ready" | "error";
+  doc?: DocumentPublic;
+  error?: string;
+  retryable?: boolean;
+  localPreviewUrl?: string;
+};
+
+export function countActiveAttachments(
+  chatDocuments: DocumentPublic[],
+  pending: PendingAttachment[],
+): number {
+  const readyDocs = pending
+    .filter((item) => item.status === "ready" && item.doc)
+    .map((item) => item.doc!);
+  const uploadingCount = pending.filter((item) => item.status === "uploading").length;
+  return mergeUniqueDocuments(chatDocuments, readyDocs).length + uploadingCount;
+}
+
+export function partitionValidUploadFiles(
+  files: File[],
+  currentCount: number,
+  limits: UploadLimits,
+): { accepted: File[]; errors: string[] } {
+  let count = currentCount;
+  const accepted: File[] = [];
+  const errors: string[] = [];
+  for (const file of files) {
+    const validationError = validateUploadFile(file, count, limits);
+    if (validationError) {
+      errors.push(validationError);
+      continue;
+    }
+    accepted.push(file);
+    count += 1;
+  }
+  return { accepted, errors };
+}
+
+export function patchPendingSlot(
+  pending: PendingAttachment[],
+  localId: string,
+  patch: Partial<PendingAttachment>,
+): PendingAttachment[] {
+  return pending.map((item) => (item.localId === localId ? { ...item, ...patch } : item));
+}
+
+export function removePendingSlot(
+  pending: PendingAttachment[],
+  localId: string,
+): PendingAttachment[] {
+  return pending.filter((item) => item.localId !== localId);
+}
+
+export function restorePendingSlot(
+  pending: PendingAttachment[],
+  item: PendingAttachment,
+  index: number,
+): PendingAttachment[] {
+  if (pending.some((p) => p.localId === item.localId)) return pending;
+  const copy = [...pending];
+  copy.splice(Math.min(Math.max(index, 0), copy.length), 0, item);
+  return copy;
 }

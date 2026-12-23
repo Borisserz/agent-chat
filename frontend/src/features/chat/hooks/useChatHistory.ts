@@ -1,8 +1,8 @@
 /** Sidebar chat history, active chat state, and chat CRUD mutations with error toasts. */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { chatApi } from "../../../api";
-import { getErrorMessage } from "../../../core/errors";
+import { getErrorMessage, isAbortError } from "../../../core/errors";
 import type { ChatMsg, DocumentPublic, HistoryItem } from "../../../types/chat";
 import {
   deriveChatTitle,
@@ -21,15 +21,36 @@ type Deps = {
 
 export function useChatHistory({ userId, showToast }: Deps) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [chatTitle, setChatTitle] = useState<string | null>(null);
   const openSeqRef = useRef(0);
+  const openAbortRef = useRef<AbortController | null>(null);
   const refreshSeqRef = useRef(0);
   const historyRef = useRef(history);
   historyRef.current = history;
-  const activeChatIdRef = useRef(activeChatId);
-  activeChatIdRef.current = activeChatId;
+  const activeChatIdRef = useRef<string | null>(activeChatId);
+
+  const setActiveChatId = useCallback<Dispatch<SetStateAction<string | null>>>(
+    (next) => {
+      if (typeof next === "function") {
+        setActiveChatIdState((prev) => {
+          const resolved = next(prev);
+          activeChatIdRef.current = resolved;
+          return resolved;
+        });
+      } else {
+        activeChatIdRef.current = next;
+        setActiveChatIdState(next);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => () => {
+    openAbortRef.current?.abort();
+    openAbortRef.current = null;
+  }, []);
 
   const refreshHistory = useCallback(async () => {
     const seq = refreshSeqRef.current + 1;
@@ -55,8 +76,14 @@ export function useChatHistory({ userId, showToast }: Deps) {
     } | null> => {
       const seq = openSeqRef.current + 1;
       openSeqRef.current = seq;
+      openAbortRef.current?.abort();
+      openAbortRef.current = null;
+      activeChatIdRef.current = item.id;
+      const controller = new AbortController();
+      openAbortRef.current = controller;
       try {
         if (liveMsgs && liveMsgs.length > 0) {
+          openAbortRef.current = null;
           setActiveChatId(item.id);
           setChatTitle(item.title);
           setMsgs(liveMsgs);
@@ -70,8 +97,11 @@ export function useChatHistory({ userId, showToast }: Deps) {
             needsDocumentsFetch: true,
           };
         }
-        const detail = await chatApi.get(item.id);
-        if (openSeqRef.current !== seq) return null;
+        const detail = await chatApi.get(item.id, controller.signal);
+        if (openAbortRef.current === controller) {
+          openAbortRef.current = null;
+        }
+        if (controller.signal.aborted || openSeqRef.current !== seq) return null;
         const loaded = withGeneratingState(toChatMsgs(detail.messages), Boolean(detail.generating));
         setActiveChatId(detail.id);
         setChatTitle(detail.title);
@@ -86,7 +116,12 @@ export function useChatHistory({ userId, showToast }: Deps) {
           needsDocumentsFetch: detail.documents === undefined,
         };
       } catch (err) {
-        if (openSeqRef.current !== seq) return null;
+        if (openAbortRef.current === controller) {
+          openAbortRef.current = null;
+        }
+        if (isAbortError(err) || controller.signal.aborted || openSeqRef.current !== seq) {
+          return null;
+        }
         if (activeChatIdRef.current === null || activeChatIdRef.current === item.id) {
           setActiveChatId(null);
           setChatTitle(null);
@@ -97,16 +132,18 @@ export function useChatHistory({ userId, showToast }: Deps) {
         return null;
       }
     },
-    [showToast, userId],
+    [setActiveChatId, showToast, userId],
   );
 
   const startNewChat = useCallback(() => {
     openSeqRef.current += 1;
+    openAbortRef.current?.abort();
+    openAbortRef.current = null;
     clearOpenChat(userId);
     setActiveChatId(null);
     setChatTitle(null);
     setMsgs([]);
-  }, [userId]);
+  }, [setActiveChatId, userId]);
 
   const persistChatTurn = useCallback(
     (chatId: string, titleSource?: string) => {
@@ -171,14 +208,15 @@ export function useChatHistory({ userId, showToast }: Deps) {
   );
 
   const deleteChat = useCallback(
-    (chatId: string, onDeleted?: () => void) => {
+    (chatId: string, onDeleted?: (deletedChatId: string, wasActive: boolean) => void) => {
       void chatApi
         .remove(chatId)
         .then(() => {
           refreshSeqRef.current += 1;
-          onDeleted?.();
+          const wasActive = activeChatIdRef.current === chatId;
+          onDeleted?.(chatId, wasActive);
           setHistory((prev) => prev.filter((item) => item.id !== chatId));
-          if (activeChatIdRef.current === chatId) {
+          if (wasActive) {
             startNewChat();
           }
         })
@@ -200,6 +238,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
     history,
     setHistory,
     activeChatId,
+    activeChatIdRef,
     setActiveChatId,
     msgs,
     setMsgs,

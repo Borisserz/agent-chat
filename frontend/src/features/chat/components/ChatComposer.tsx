@@ -1,6 +1,6 @@
 /** Chat composer: unlocked textarea, shortcuts (Enter/Esc/ArrowUp), ContextRing, and morphing Send/Stop button. */
 
-import { memo, useRef, type RefObject } from "react";
+import { memo, useCallback, useRef, type RefObject } from "react";
 import { IconPaperclip, IconSend, IconStop } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
 import type { PendingAttachment } from "../hooks/useChatDocuments";
@@ -33,6 +33,51 @@ type Props = {
   onStop?: () => void;
 };
 
+function isSingleFilenameOrUrl(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed)) return false;
+  if (/^https?:\/\/\S+$/i.test(trimmed) || /^file:\/\/\S+$/i.test(trimmed)) return true;
+  return /\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i.test(trimmed) && trimmed.length <= 255;
+}
+
+type ComposerAttachmentItemProps = {
+  item: PendingAttachment;
+  onPreviewDocument: (doc: DocumentPublic) => void;
+  onRetryAttachment: (localId: string) => void;
+  onRemoveAttachment: (localId: string) => void;
+};
+
+const ComposerAttachmentItem = memo(function ComposerAttachmentItem({
+  item,
+  onPreviewDocument,
+  onRetryAttachment,
+  onRemoveAttachment,
+}: ComposerAttachmentItemProps) {
+  const handleRetry = useCallback(
+    () => onRetryAttachment(item.localId),
+    [item.localId, onRetryAttachment],
+  );
+  const handleRemove = useCallback(
+    () => onRemoveAttachment(item.localId),
+    [item.localId, onRemoveAttachment],
+  );
+
+  return (
+    <AttachmentChip
+      filename={item.doc?.original_filename ?? item.file.name}
+      extOrName={item.doc?.ext ?? item.file.name}
+      status={item.status}
+      doc={item.doc}
+      previewUrl={item.localPreviewUrl}
+      error={item.error}
+      variant="composer"
+      onPreview={onPreviewDocument}
+      onRetry={item.retryable !== false ? handleRetry : undefined}
+      onRemove={handleRemove}
+    />
+  );
+});
+
 export const ChatComposer = memo(function ChatComposer({
   busy,
   canSend,
@@ -56,6 +101,7 @@ export const ChatComposer = memo(function ChatComposer({
   onStop,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const pasteSeqRef = useRef(0);
   useFlipVertical(wrapRef, showEmptyStage, 220);
 
   const length = chat.trim().length;
@@ -71,18 +117,12 @@ export const ChatComposer = memo(function ChatComposer({
         {pendingAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label="Прикреплённые файлы">
             {pendingAttachments.map((item) => (
-              <AttachmentChip
+              <ComposerAttachmentItem
                 key={item.localId}
-                filename={item.doc?.original_filename ?? item.file.name}
-                extOrName={item.doc?.ext ?? item.file.name}
-                status={item.status}
-                doc={item.doc}
-                previewUrl={item.localPreviewUrl}
-                error={item.error}
-                variant="composer"
-                onPreview={onPreviewDocument}
-                onRetry={() => onRetryAttachment(item.localId)}
-                onRemove={() => onRemoveAttachment(item.localId)}
+                item={item}
+                onPreviewDocument={onPreviewDocument}
+                onRetryAttachment={onRetryAttachment}
+                onRemoveAttachment={onRemoveAttachment}
               />
             ))}
           </div>
@@ -136,26 +176,31 @@ export const ChatComposer = memo(function ChatComposer({
             onChange={(e) => onChatChange(e.target.value)}
             onPaste={(e) => {
               if (busy) return;
-              const plainText = e.clipboardData?.getData("text/plain") ?? "";
-              if (plainText.trim() !== "") return;
+              const now = new Date();
               const files: File[] = [];
               const items = e.clipboardData?.items;
               if (items && items.length > 0) {
                 for (const item of Array.from(items)) {
                   if (item.kind === "file" && item.type.startsWith("image/")) {
                     const file = item.getAsFile();
-                    if (file) files.push(normalizeClipboardImageFile(file));
+                    if (file) {
+                      pasteSeqRef.current += 1;
+                      files.push(normalizeClipboardImageFile(file, now, pasteSeqRef.current));
+                    }
                   }
                 }
               }
               if (files.length === 0 && e.clipboardData?.files?.length) {
                 for (const file of Array.from(e.clipboardData.files)) {
                   if (file.type.startsWith("image/")) {
-                    files.push(normalizeClipboardImageFile(file));
+                    pasteSeqRef.current += 1;
+                    files.push(normalizeClipboardImageFile(file, now, pasteSeqRef.current));
                   }
                 }
               }
               if (files.length === 0) return;
+              const plainText = e.clipboardData?.getData("text/plain") ?? "";
+              if (plainText.trim() !== "" && !isSingleFilenameOrUrl(plainText)) return;
               e.preventDefault();
               onAttachFiles(files);
             }}

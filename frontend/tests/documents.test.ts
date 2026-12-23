@@ -90,7 +90,7 @@ describe("core/format & documents validation", () => {
     );
     assert.match(
       validateUploadFile({ name: "macro.docm", size: 200 }, 0, limits) ?? "",
-      /Формат не поддерживается/,
+      /макросами/,
     );
     assert.match(
       validateUploadFile({ name: "empty.pdf", size: 0 }, 0, limits) ?? "",
@@ -285,10 +285,25 @@ describe("apiUpload & documentApi", () => {
 });
 
 describe("document preview image sanitization", () => {
-  it("allows only clean same-origin /api/documents/ image paths", () => {
-    assert.equal(isSafeDocumentImageSrc("/api/documents/abc-123/images/img-1"), true);
-    assert.equal(isSafeDocumentImageSrc("  /api/documents/abc/images/1.png  "), true);
+  it("allows only clean same-origin /api/documents/{uuid}/images/{name} paths", () => {
+    const docId = "11111111-1111-4111-8111-111111111111";
+    const otherId = "22222222-2222-4222-8222-222222222222";
 
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/img-1.png`), true);
+    assert.equal(isSafeDocumentImageSrc(`  /api/documents/${docId.toUpperCase()}/images/1.png  `), true);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/fig_1.webp`, docId), true);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/fig_1.webp`, docId.toUpperCase()), true);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${otherId}/images/fig_1.webp`, docId), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/fig_1.webp`, ""), false);
+
+    assert.equal(isSafeDocumentImageSrc("/api/documents/abc-123/images/img-1"), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/download`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/preview?size=full`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/fig.png?x=1`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/fig.png#top`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/%2e%2e/secret`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/a..b.png`), false);
+    assert.equal(isSafeDocumentImageSrc(`/api/documents/${docId}/images/sub/file.png`), false);
     assert.equal(isSafeDocumentImageSrc("https://evil.com/x.png"), false);
     assert.equal(isSafeDocumentImageSrc("http://evil.com/x.png"), false);
     assert.equal(isSafeDocumentImageSrc("//evil.com/x.png"), false);
@@ -299,9 +314,12 @@ describe("document preview image sanitization", () => {
     assert.equal(isSafeDocumentImageSrc("/api/documents/a\\b"), false);
   });
 
-  it("renders safe document images only when allowDocumentImages is true", () => {
+  it("renders safe document images only when allowDocumentImages is true and pins documentId", () => {
+    const docId = "11111111-1111-4111-8111-111111111111";
+    const otherId = "22222222-2222-4222-8222-222222222222";
     const md = [
-      "![Схема](/api/documents/doc-1/images/fig-1)",
+      `![Схема](/api/documents/${docId}/images/fig-1.png)`,
+      `![Чужое](/api/documents/${otherId}/images/fig-2.png)`,
       "![Внешнее](https://evil.com/x.png)",
       "![JS](javascript:alert(1))",
     ].join("\n\n");
@@ -310,9 +328,14 @@ describe("document preview image sanitization", () => {
     const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
     assert.equal(chatHtml.includes("<img"), false);
 
-    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true });
+    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true, documentId: docId });
     const docHtml = docBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
-    assert.equal(docHtml.includes('<img class="md-doc-img" src="/api/documents/doc-1/images/fig-1"'), true);
+    assert.equal(
+      docHtml.includes(`<img class="md-doc-img" src="/api/documents/${docId}/images/fig-1.png"`),
+      true,
+    );
+    assert.equal(docHtml.includes("<p class=\"src-p\"><figure"), false);
+    assert.equal(docHtml.includes(otherId), false);
     assert.equal(docHtml.includes("https://evil.com/x.png"), false);
     assert.equal(docHtml.includes("javascript:"), false);
   });
@@ -339,10 +362,15 @@ describe("document preview image sanitization", () => {
     assert.equal(docHtml.includes("&lt;script&gt;"), true);
   });
 
-  it("never allows inline style attributes in DOC_ALLOWED_ATTR", () => {
+  it("never allows inline style attributes and preserves aria-label/aria-hidden in sanitize.ts", () => {
     const source = readFileSync(resolve(FRONTEND_ROOT, "src/core/sanitize.ts"), "utf8");
+    const allowedAttrMatch = source.match(/const ALLOWED_ATTR\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(allowedAttrMatch, "ALLOWED_ATTR must exist in core/sanitize.ts");
+    assert.equal(/"aria-label"/.test(allowedAttrMatch[1]), true);
+    assert.equal(/"aria-hidden"/.test(allowedAttrMatch[1]), true);
     const docAttrMatch = source.match(/const DOC_ALLOWED_ATTR\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(docAttrMatch, "DOC_ALLOWED_ATTR must exist in core/sanitize.ts");
+    assert.equal(/"style"/.test(allowedAttrMatch[1]), false, "ALLOWED_ATTR must not allow style");
     assert.equal(/"style"/.test(docAttrMatch[1]), false, "DOC_ALLOWED_ATTR must not allow style");
   });
 });
@@ -372,11 +400,11 @@ describe("document preview modes and frontmatter", () => {
     assert.equal(validateUploadFile({ name: "LEGACY.XLS", size: 2048 }, 0, limits), null);
     assert.match(
       validateUploadFile({ name: "macro.xlsm", size: 2048 }, 0, limits) ?? "",
-      /Формат не поддерживается/,
+      /макросами/,
     );
     assert.match(
       validateUploadFile({ name: "binary.xlsb", size: 2048 }, 0, limits) ?? "",
-      /Формат не поддерживается/,
+      /макросами/,
     );
 
     assert.equal(isSpreadsheetDocument({ ext: ".xlsx" }), true);
@@ -445,6 +473,8 @@ describe("shared DocumentPreviewDialog & nested modal guardrails", () => {
     );
     assert.match(modalSource, /openModalStack\[openModalStack\.length - 1\]\s*!==\s*modalId/);
     assert.match(modalSource, /shouldTrap:\s*isTopModal/);
+    assert.match(modalSource, /if\s*\(event\.repeat\)\s*return;/);
+    assert.match(modalSource, /event\.stopPropagation\(\);/);
 
     const transcriptSource = readFileSync(
       resolve(FRONTEND_ROOT, "src/features/admin/ArchiveTranscript.tsx"),
@@ -474,7 +504,7 @@ describe("shared DocumentPreviewDialog & nested modal guardrails", () => {
     const zToast = Number(tokensCss.match(/--z-toast:\s*(\d+)/)?.[1]);
     assert.ok(zDialog < zAdmin && zAdmin < zPreview && zPreview < zConfirm && zConfirm < zToast);
 
-    const docsCss = readFileSync(resolve(FRONTEND_ROOT, "src/styles/documents.css"), "utf8");
-    assert.match(docsCss, /\.doc-preview-dialog\s*\{\s*z-index:\s*var\(--z-preview\);/);
+    const previewCss = readFileSync(resolve(FRONTEND_ROOT, "src/styles/document-preview.css"), "utf8");
+    assert.match(previewCss, /\.doc-preview-dialog\s*\{\s*z-index:\s*var\(--z-preview\);/);
   });
 });

@@ -153,11 +153,31 @@ def test_process_image_rejects_invalid_cases() -> None:
     with pytest.raises(DocumentCorruptError):
         process_uploaded_image(b"not a real png file", "fake.png", max_bytes=1024 * 1024)
 
-    # Valid JPEG bytes renamed to .png -> mismatch rejected
+    # Valid JPEG bytes renamed to .png -> mismatch rejected with UnsupportedFormatError
     jpeg = _make_jpeg_with_exif_orientation((32, 32), orientation=1)
-    with pytest.raises(DocumentCorruptError):
+    with pytest.raises(UnsupportedFormatError):
         process_uploaded_image(jpeg, "mismatch.png", max_bytes=1024 * 1024)
 
-    # Pixel bomb (>8192 side) rejected
-    with pytest.raises(DocumentCorruptError):
+    # Pixel bomb (>8192 side) rejected with DocumentTooLargeError
+    with pytest.raises(DocumentTooLargeError):
         process_uploaded_image(_make_pixel_bomb_png(), "bomb.png", max_bytes=1024 * 1024)
+
+
+def test_process_animated_webp_warning_and_encode_error_wrapping() -> None:
+    from unittest.mock import patch
+
+    frame1 = Image.new("RGB", (40, 30), (255, 0, 0))
+    frame2 = Image.new("RGB", (40, 30), (0, 255, 0))
+    buf = io.BytesIO()
+    frame1.save(buf, format="WEBP", save_all=True, append_images=[frame2], duration=100, loop=0)
+    processed = process_uploaded_image(buf.getvalue(), "anim.webp", max_bytes=1024 * 1024)
+    assert any(w.code == "animated_webp_first_frame" for w in processed.warnings)
+
+    tiny_png = _make_png((16, 16))
+    with patch("app.services.documents.image._encode_thumb_webp", side_effect=OSError("disk")):
+        with pytest.raises(DocumentCorruptError):
+            process_uploaded_image(tiny_png, "err.png", max_bytes=1024 * 1024)
+
+    with patch("app.services.documents.image._encode_clean_image", side_effect=DocumentTooLargeError("too big")):
+        with pytest.raises(DocumentTooLargeError):
+            process_uploaded_image(tiny_png, "big_out.png", max_bytes=1024 * 1024)

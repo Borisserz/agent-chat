@@ -74,7 +74,13 @@ export function ChatWorkspace({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.code === "Backslash" &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !document.querySelector('[aria-modal="true"]')
+      ) {
         event.preventDefault();
         workspace.toggleSidebar();
       }
@@ -82,6 +88,21 @@ export function ChatWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [workspace.toggleSidebar]);
+
+  useEffect(() => {
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setDragActive(false);
+    };
+    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("drop", resetDrag);
+    window.addEventListener("blur", resetDrag);
+    return () => {
+      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("drop", resetDrag);
+      window.removeEventListener("blur", resetDrag);
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -206,12 +227,15 @@ export function ChatWorkspace({
   const hasFiles = (event: DragEvent<HTMLElement>) =>
     Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
-  const handleDragEnter = useCallback((event: DragEvent<HTMLElement>) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setDragActive(true);
-  }, []);
+  const handleDragEnter = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      if (workspace.composerBusy || !hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setDragActive(true);
+    },
+    [workspace.composerBusy],
+  );
 
   const handleDragOver = useCallback((event: DragEvent<HTMLElement>) => {
     if (!hasFiles(event)) return;
@@ -439,8 +463,9 @@ export function ChatWorkspace({
       <ChatDocumentsDrawer
         open={workspace.docsDrawerOpen}
         documents={documents.allDocuments}
-        maxContextTokens={documents.limits.maxContextTokens}
-        maxVisionImages={config.vision_max_images_per_turn ?? 4}
+        maxContextTokens={workspace.effectiveMaxDocTokens}
+        maxVisionImages={workspace.maxVisionImages}
+        disabled={workspace.composerBusy}
         onClose={() => workspace.setDocsDrawerOpen(false)}
         onPreview={workspace.setPreviewDoc}
         onDelete={workspace.requestDeleteDocument}

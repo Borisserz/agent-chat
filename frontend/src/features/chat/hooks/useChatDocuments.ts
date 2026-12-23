@@ -1,44 +1,34 @@
 /** Manages chat document uploads, ephemeral chat lifecycle, previews, warnings, and removals. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { chatApi, documentApi } from "../../../api";
-import { getErrorMessage, isAbortError } from "../../../core/errors";
+import { ApiError, getErrorMessage, isAbortError } from "../../../core/errors";
 import type { ShowToast } from "../../../shared/providers/ToastProvider";
 import type { DocumentPublic } from "../../../types/chat";
 import type { PublicConfig } from "../../../types/system";
 import { uid } from "../lib/chatMappers";
 import {
-  isImageFile,
+  countActiveAttachments,
+  isRetryableUploadError,
   mergeUniqueDocuments,
+  partitionValidUploadFiles,
+  patchPendingSlot,
+  removePendingSlot,
   resolveUploadLimits,
+  restorePendingSlot,
   validateUploadFile,
+  type PendingAttachment,
 } from "../lib/documents";
+import { useAttachmentPreviews } from "./useAttachmentPreviews";
 
-export type PendingAttachment = {
-  localId: string;
-  file: File;
-  status: "uploading" | "ready" | "error";
-  doc?: DocumentPublic;
-  error?: string;
-  localPreviewUrl?: string;
-};
-
-function createLocalPreviewUrl(file: File): string | undefined {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
-    return undefined;
-  }
-  return URL.createObjectURL(file);
-}
-
-function revokeObjectUrl(url: string | undefined): void {
-  if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-    URL.revokeObjectURL(url);
-  }
-}
+export type { PendingAttachment };
 
 type Deps = {
   activeChatId: string | null;
+  activeChatIdRef?: MutableRefObject<string | null>;
   setActiveChatId: (chatId: string | null) => void;
+  ensureChatId?: () => Promise<string | null>;
+  ephemeralChatIdRef?: MutableRefObject<string | null>;
   hasMessages: () => boolean;
   config: PublicConfig;
   showToast: ShowToast;
@@ -47,7 +37,10 @@ type Deps = {
 
 export function useChatDocuments({
   activeChatId,
+  activeChatIdRef: externalActiveChatIdRef,
   setActiveChatId,
+  ensureChatId: externalEnsureChatId,
+  ephemeralChatIdRef: externalEphemeralChatIdRef,
   hasMessages,
   config,
   showToast,
@@ -55,15 +48,20 @@ export function useChatDocuments({
 }: Deps) {
   const [chatDocuments, setChatDocuments] = useState<DocumentPublic[]>([]);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
+  const { createPreview, revokePreview, revokeAll } = useAttachmentPreviews();
 
-  const activeChatIdRef = useRef<string | null>(activeChatId);
-  activeChatIdRef.current = activeChatId;
-  const ephemeralChatIdRef = useRef<string | null>(null);
+  const internalActiveChatIdRef = useRef<string | null>(activeChatId);
+  if (!externalActiveChatIdRef) internalActiveChatIdRef.current = activeChatId;
+  const activeChatIdRef = externalActiveChatIdRef ?? internalActiveChatIdRef;
+
+  const internalEphemeralChatIdRef = useRef<string | null>(null);
+  const ephemeralChatIdRef = externalEphemeralChatIdRef ?? internalEphemeralChatIdRef;
   const ensureChatPromiseRef = useRef<Promise<string | null> | null>(null);
   const switchGenRef = useRef(0);
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
-  const previewUrlsRef = useRef<Map<string, string>>(new Map());
+  const listAbortRef = useRef<AbortController | null>(null);
   const loadSeqRef = useRef(0);
+
   const chatDocumentsRef = useRef(chatDocuments);
   chatDocumentsRef.current = chatDocuments;
   const pendingRef = useRef(pending);
@@ -72,6 +70,12 @@ export function useChatDocuments({
   const limits = useMemo(() => resolveUploadLimits(config), [config]);
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
+
+  const updatePending = useCallback((updater: (prev: PendingAttachment[]) => PendingAttachment[]) => {
+    const next = updater(pendingRef.current);
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
 
   const cleanupEphemeralChat = useCallback((resetActive: boolean) => {
     const ephemeralId = ephemeralChatIdRef.current;
@@ -83,78 +87,74 @@ export function useChatDocuments({
       setActiveChatId(null);
     }
     void chatApi.remove(ephemeralId).catch(() => {});
-  }, [setActiveChatId]);
+  }, [activeChatIdRef, ephemeralChatIdRef, setActiveChatId]);
 
   const abortAllUploads = useCallback(() => {
-    for (const ctrl of uploadControllersRef.current.values()) {
-      ctrl.abort();
-    }
+    for (const ctrl of uploadControllersRef.current.values()) ctrl.abort();
     uploadControllersRef.current.clear();
   }, []);
 
-  const revokePreviewForSlot = useCallback((localId: string) => {
-    const url = previewUrlsRef.current.get(localId);
-    if (url) {
-      previewUrlsRef.current.delete(localId);
-      revokeObjectUrl(url);
-    }
-  }, []);
-
-  const revokeAllPreviewUrls = useCallback(() => {
-    for (const url of previewUrlsRef.current.values()) {
-      revokeObjectUrl(url);
-    }
-    previewUrlsRef.current.clear();
+  const abortListRequest = useCallback(() => {
+    listAbortRef.current?.abort();
+    listAbortRef.current = null;
   }, []);
 
   useEffect(() => () => {
     switchGenRef.current += 1;
     abortAllUploads();
-    revokeAllPreviewUrls();
-    const ephemeralId = ephemeralChatIdRef.current;
-    ephemeralChatIdRef.current = null;
-    ensureChatPromiseRef.current = null;
-    if (ephemeralId) {
-      void chatApi.remove(ephemeralId).catch(() => {});
+    abortListRequest();
+    revokeAll();
+    if (!externalEphemeralChatIdRef) {
+      const ephemeralId = ephemeralChatIdRef.current;
+      ephemeralChatIdRef.current = null;
+      ensureChatPromiseRef.current = null;
+      if (ephemeralId) void chatApi.remove(ephemeralId).catch(() => {});
     }
-  }, [abortAllUploads, revokeAllPreviewUrls]);
+  }, [abortAllUploads, abortListRequest, ephemeralChatIdRef, externalEphemeralChatIdRef, revokeAll]);
 
   const refreshDocuments = useCallback(async (chatId: string) => {
+    abortListRequest();
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
+    const controller = new AbortController();
+    listAbortRef.current = controller;
     try {
-      const docs = await documentApi.list(chatId);
-      if (loadSeqRef.current === seq && activeChatIdRef.current === chatId) {
+      const docs = await documentApi.list(chatId, controller.signal);
+      if (listAbortRef.current === controller) listAbortRef.current = null;
+      if (!controller.signal.aborted && loadSeqRef.current === seq && activeChatIdRef.current === chatId) {
         setChatDocuments(docs);
       }
       return docs;
     } catch {
+      if (listAbortRef.current === controller) listAbortRef.current = null;
       return null;
     }
-  }, []);
+  }, [abortListRequest, activeChatIdRef]);
 
-  const replaceChatDocuments = useCallback((_chatId: string, docs: DocumentPublic[]) => {
+  const replaceChatDocuments = useCallback((chatId: string, docs: DocumentPublic[]) => {
+    if (activeChatIdRef.current !== chatId) return;
+    abortListRequest();
     loadSeqRef.current += 1;
     setChatDocuments(docs);
-  }, []);
+  }, [abortListRequest, activeChatIdRef]);
 
   const clearForChatSwitch = useCallback(() => {
     switchGenRef.current += 1;
     loadSeqRef.current += 1;
+    abortListRequest();
     abortAllUploads();
-    revokeAllPreviewUrls();
+    revokeAll();
     cleanupEphemeralChat(false);
-    setPending([]);
+    updatePending(() => []);
     setChatDocuments([]);
-  }, [abortAllUploads, cleanupEphemeralChat, revokeAllPreviewUrls]);
+  }, [abortAllUploads, abortListRequest, cleanupEphemeralChat, revokeAll, updatePending]);
 
   const promoteEphemeralChat = useCallback((chatId: string) => {
-    if (ephemeralChatIdRef.current === chatId) {
-      ephemeralChatIdRef.current = null;
-    }
-  }, []);
+    if (ephemeralChatIdRef.current === chatId) ephemeralChatIdRef.current = null;
+  }, [ephemeralChatIdRef]);
 
   const ensureChatId = useCallback(async (): Promise<string | null> => {
+    if (externalEnsureChatId) return externalEnsureChatId();
     if (activeChatIdRef.current) return activeChatIdRef.current;
     if (ensureChatPromiseRef.current) return ensureChatPromiseRef.current;
 
@@ -166,7 +166,6 @@ export function useChatDocuments({
           void chatApi.remove(created.id).catch(() => {});
           return null;
         }
-        // Only adopt the newly created chat if the user hasn't opened another one meanwhile.
         if (activeChatIdRef.current === null) {
           ephemeralChatIdRef.current = created.id;
           activeChatIdRef.current = created.id;
@@ -177,33 +176,41 @@ export function useChatDocuments({
         return activeChatIdRef.current;
       })
       .finally(() => {
-        if (ensureChatPromiseRef.current === promise) {
-          ensureChatPromiseRef.current = null;
-        }
+        if (ensureChatPromiseRef.current === promise) ensureChatPromiseRef.current = null;
       });
 
     ensureChatPromiseRef.current = promise;
     return promise;
-  }, [setActiveChatId]);
+  }, [activeChatIdRef, ephemeralChatIdRef, externalEnsureChatId, setActiveChatId]);
 
   const uploadIntoSlot = useCallback(
     async (localId: string, file: File, targetChatId: string) => {
+      uploadControllersRef.current.get(localId)?.abort();
       const controller = new AbortController();
       uploadControllersRef.current.set(localId, controller);
       try {
         const doc = await documentApi.upload(targetChatId, file, controller.signal);
-        uploadControllersRef.current.delete(localId);
+        const isCurrent = uploadControllersRef.current.get(localId) === controller;
+        if (isCurrent) uploadControllersRef.current.delete(localId);
+
         if (controller.signal.aborted || activeChatIdRef.current !== targetChatId) {
-          revokePreviewForSlot(localId);
+          void documentApi.remove(doc.id).catch(() => {});
+          if (isCurrent) {
+            revokePreview(localId);
+            updatePending((prev) => removePendingSlot(prev, localId));
+          }
           return;
         }
-        revokePreviewForSlot(localId);
-        setPending((prev) =>
-          prev.map((item) =>
-            item.localId === localId
-              ? { ...item, status: "ready", doc, error: undefined, localPreviewUrl: undefined }
-              : item,
-          ),
+
+        revokePreview(localId);
+        updatePending((prev) =>
+          patchPendingSlot(prev, localId, {
+            status: "ready",
+            doc,
+            error: undefined,
+            retryable: undefined,
+            localPreviewUrl: undefined,
+          }),
         );
         setChatDocuments((prev) => mergeUniqueDocuments(prev, [doc]));
         if (doc.warnings.length > 0) {
@@ -211,25 +218,34 @@ export function useChatDocuments({
           showToast(`${doc.original_filename}: ${doc.warnings[0].message}${extra}`, "warn", 4400);
         }
       } catch (err) {
-        uploadControllersRef.current.delete(localId);
+        const isCurrent = uploadControllersRef.current.get(localId) === controller;
+        if (isCurrent) uploadControllersRef.current.delete(localId);
         if (isAbortError(err) || controller.signal.aborted) {
-          revokePreviewForSlot(localId);
+          if (isCurrent) revokePreview(localId);
           return;
         }
         if (activeChatIdRef.current !== targetChatId) {
-          revokePreviewForSlot(localId);
+          if (isCurrent) {
+            revokePreview(localId);
+            updatePending((prev) => removePendingSlot(prev, localId));
+          }
           return;
         }
+        if (err instanceof ApiError && (err.status === 409 || err.errorCode === "chat_file_limit")) {
+          void refreshDocuments(targetChatId);
+        }
         const message = getErrorMessage(err, "Не удалось загрузить файл");
-        setPending((prev) =>
-          prev.map((item) =>
-            item.localId === localId ? { ...item, status: "error", error: message } : item,
-          ),
+        updatePending((prev) =>
+          patchPendingSlot(prev, localId, {
+            status: "error",
+            error: message,
+            retryable: isRetryableUploadError(err),
+          }),
         );
         showToast(message, "warn", 4400);
       }
     },
-    [revokePreviewForSlot, showToast],
+    [activeChatIdRef, refreshDocuments, revokePreview, showToast, updatePending],
   );
 
   const attachFiles = useCallback(
@@ -238,23 +254,9 @@ export function useChatDocuments({
       if (files.length === 0) return;
 
       const currentLimits = limitsRef.current;
-      const existingReadyDocs = pendingRef.current
-        .filter((item) => item.status === "ready" && item.doc)
-        .map((item) => item.doc!);
-      const uploadingCount = pendingRef.current.filter((item) => item.status === "uploading").length;
-      let count = mergeUniqueDocuments(chatDocumentsRef.current, existingReadyDocs).length + uploadingCount;
-
-      const accepted: File[] = [];
-      for (const file of files) {
-        const validationError = validateUploadFile(file, count, currentLimits);
-        if (validationError) {
-          showToast(validationError, "warn", 4000);
-          continue;
-        }
-        accepted.push(file);
-        count += 1;
-      }
-
+      const count = countActiveAttachments(chatDocumentsRef.current, pendingRef.current);
+      const { accepted, errors } = partitionValidUploadFiles(files, count, currentLimits);
+      for (const message of errors) showToast(message, "warn", 4000);
       if (accepted.length === 0) return;
 
       const gen = switchGenRef.current;
@@ -270,60 +272,76 @@ export function useChatDocuments({
 
       const slots: PendingAttachment[] = accepted.map((file) => {
         const localId = uid("doc");
-        const localPreviewUrl = isImageFile(file, currentLimits.allowedImageExtensions)
-          ? createLocalPreviewUrl(file)
-          : undefined;
-        if (localPreviewUrl) {
-          previewUrlsRef.current.set(localId, localPreviewUrl);
-        }
         return {
           localId,
           file,
           status: "uploading",
-          localPreviewUrl,
+          localPreviewUrl: createPreview(localId, file, currentLimits.allowedImageExtensions),
         };
       });
-      setPending((prev) => [...prev, ...slots]);
-
-      await Promise.all(
-        slots.map((slot) => uploadIntoSlot(slot.localId, slot.file, targetChatId)),
-      );
+      updatePending((prev) => [...prev, ...slots]);
+      await Promise.all(slots.map((slot) => uploadIntoSlot(slot.localId, slot.file, targetChatId)));
     },
-    [ensureChatId, showToast, uploadIntoSlot],
+    [createPreview, ensureChatId, showToast, updatePending, uploadIntoSlot],
   );
 
   const retryAttachment = useCallback(
     async (localId: string) => {
       const item = pendingRef.current.find((p) => p.localId === localId);
-      if (!item || item.status !== "error") return;
+      if (!item || item.status !== "error" || item.retryable === false) return;
+
+      const count = countActiveAttachments(chatDocumentsRef.current, pendingRef.current);
+      const validationError = validateUploadFile(item.file, count, limitsRef.current);
+      if (validationError) {
+        updatePending((prev) =>
+          patchPendingSlot(prev, localId, { status: "error", error: validationError, retryable: false }),
+        );
+        showToast(validationError, "warn", 4000);
+        return;
+      }
+
+      // Synchronously mark as uploading before awaiting chat creation to block double-clicks.
+      updatePending((prev) =>
+        patchPendingSlot(prev, localId, { status: "uploading", error: undefined, retryable: undefined }),
+      );
+
       const gen = switchGenRef.current;
       let targetChatId: string | null;
       try {
         targetChatId = await ensureChatId();
       } catch (err) {
         if (switchGenRef.current !== gen) return;
-        showToast(getErrorMessage(err, "Не удалось подготовить чат"), "warn", 3600);
+        const message = getErrorMessage(err, "Не удалось подготовить чат");
+        updatePending((prev) =>
+          patchPendingSlot(prev, localId, { status: "error", error: message, retryable: true }),
+        );
+        showToast(message, "warn", 3600);
         return;
       }
-      if (!targetChatId || switchGenRef.current !== gen) return;
-      setPending((prev) =>
-        prev.map((p) =>
-          p.localId === localId ? { ...p, status: "uploading", error: undefined } : p,
-        ),
-      );
+      if (!targetChatId || switchGenRef.current !== gen) {
+        if (switchGenRef.current === gen) {
+          updatePending((prev) =>
+            patchPendingSlot(prev, localId, {
+              status: "error",
+              error: "Не удалось подготовить чат",
+              retryable: true,
+            }),
+          );
+        }
+        return;
+      }
       await uploadIntoSlot(localId, item.file, targetChatId);
     },
-    [ensureChatId, showToast, uploadIntoSlot],
+    [ensureChatId, showToast, updatePending, uploadIntoSlot],
   );
 
   const maybeCleanupEmptyEphemeral = useCallback(
     (nextPending: PendingAttachment[], nextDocs: DocumentPublic[]) => {
-      const hasAnyRemaining = nextPending.length > 0 || nextDocs.length > 0;
-      if (!hasAnyRemaining && !hasMessages() && ephemeralChatIdRef.current) {
+      if (nextPending.length === 0 && nextDocs.length === 0 && !hasMessages() && ephemeralChatIdRef.current) {
         cleanupEphemeralChat(true);
       }
     },
-    [cleanupEphemeralChat, hasMessages],
+    [cleanupEphemeralChat, ephemeralChatIdRef, hasMessages],
   );
 
   const removePending = useCallback(
@@ -338,38 +356,29 @@ export function useChatDocuments({
         controller.abort();
         uploadControllersRef.current.delete(localId);
       }
-      revokePreviewForSlot(localId);
+      revokePreview(localId);
+      updatePending((prev) => removePendingSlot(prev, localId));
 
-      setPending((prev) => prev.filter((p) => p.localId !== localId));
-
-      if (item.doc) {
-        const docId = item.doc.id;
-        try {
-          await documentApi.remove(docId);
-          if (switchGenRef.current !== gen) return;
-          setChatDocuments((prev) => prev.filter((d) => d.id !== docId));
-          onDocumentRemoved?.(docId);
-          const nextPending = pendingRef.current.filter((p) => p.localId !== localId);
-          const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
-          maybeCleanupEmptyEphemeral(nextPending, nextDocs);
-        } catch (err) {
-          if (switchGenRef.current !== gen) return;
-          setPending((prev) => {
-            if (prev.some((p) => p.localId === localId)) return prev;
-            const copy = [...prev];
-            copy.splice(Math.min(Math.max(removedIdx, 0), copy.length), 0, item);
-            return copy;
-          });
-          showToast(getErrorMessage(err, "Не удалось удалить документ"), "warn", 3400);
-          return;
-        }
+      if (!item.doc) {
+        maybeCleanupEmptyEphemeral(pendingRef.current, chatDocumentsRef.current);
         return;
       }
 
-      const nextPending = pendingRef.current.filter((p) => p.localId !== localId);
-      maybeCleanupEmptyEphemeral(nextPending, chatDocumentsRef.current);
+      const docId = item.doc.id;
+      try {
+        await documentApi.remove(docId);
+        if (switchGenRef.current !== gen) return;
+        const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
+        setChatDocuments(nextDocs);
+        onDocumentRemoved?.(docId);
+        maybeCleanupEmptyEphemeral(pendingRef.current, nextDocs);
+      } catch (err) {
+        if (switchGenRef.current !== gen) return;
+        updatePending((prev) => restorePendingSlot(prev, item, removedIdx));
+        showToast(getErrorMessage(err, "Не удалось удалить документ"), "warn", 3400);
+      }
     },
-    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreviewForSlot, showToast],
+    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreview, showToast, updatePending],
   );
 
   const removeDocument = useCallback(
@@ -379,12 +388,12 @@ export function useChatDocuments({
         await documentApi.remove(docId);
         if (switchGenRef.current !== gen) return false;
         for (const p of pendingRef.current) {
-          if (p.doc?.id === docId) revokePreviewForSlot(p.localId);
+          if (p.doc?.id === docId) revokePreview(p.localId);
         }
         const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
         const nextPending = pendingRef.current.filter((p) => p.doc?.id !== docId);
-        setChatDocuments((prev) => prev.filter((d) => d.id !== docId));
-        setPending((prev) => prev.filter((p) => p.doc?.id !== docId));
+        setChatDocuments(nextDocs);
+        updatePending(() => nextPending);
         onDocumentRemoved?.(docId);
         showToast("Файл удалён", "ok", 2200);
         maybeCleanupEmptyEphemeral(nextPending, nextDocs);
@@ -395,7 +404,7 @@ export function useChatDocuments({
         return false;
       }
     },
-    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreviewForSlot, showToast],
+    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreview, showToast, updatePending],
   );
 
   const markPendingSent = useCallback((docIds: string[]) => {
@@ -405,24 +414,19 @@ export function useChatDocuments({
       .filter((p) => p.doc && sentSet.has(p.doc.id))
       .map((p) => p.doc!);
     for (const p of pendingRef.current) {
-      if (p.doc && sentSet.has(p.doc.id)) revokePreviewForSlot(p.localId);
+      if (p.doc && sentSet.has(p.doc.id)) revokePreview(p.localId);
     }
     if (sentDocs.length > 0) {
       setChatDocuments((prev) => mergeUniqueDocuments(prev, sentDocs));
     }
-    setPending((prev) => prev.filter((p) => !p.doc || !sentSet.has(p.doc.id)));
-  }, [revokePreviewForSlot]);
+    updatePending((prev) => prev.filter((p) => !p.doc || !sentSet.has(p.doc.id)));
+  }, [revokePreview, updatePending]);
 
   const readyPending = useMemo(
     () => pending.filter((p): p is PendingAttachment & { doc: DocumentPublic } => p.status === "ready" && Boolean(p.doc)),
     [pending],
   );
-
-  const hasUploading = useMemo(
-    () => pending.some((p) => p.status === "uploading"),
-    [pending],
-  );
-
+  const hasUploading = useMemo(() => pending.some((p) => p.status === "uploading"), [pending]);
   const allDocuments = useMemo(
     () => mergeUniqueDocuments(chatDocuments, readyPending.map((p) => p.doc)),
     [chatDocuments, readyPending],

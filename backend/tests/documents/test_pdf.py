@@ -454,3 +454,101 @@ def test_pdf_pua_symbols_hyphen_indent_heading_cap_and_biblio() -> None:
     assert [b.kind for b in b_blocks] == ["list", "list"]
     assert b_blocks[0].text.startswith("[4] ")
     assert b_blocks[1].text.startswith("[5] ")
+
+
+async def test_pdf_p0_p1_fixes() -> None:
+    from unittest.mock import MagicMock
+    from app.services.documents.pdf import (
+        _ImageStore,
+        _TriagePage,
+        _clean_pdf_text,
+        _collect_page_images,
+        _extract_tables,
+        parse_pdf_sync,
+    )
+
+    # NUL byte stripped
+    assert "\x00" not in _clean_pdf_text("ab\x00cd")
+
+    # Triage unexpected exception wrapped as DocumentCorruptError
+    with patch("app.services.documents.pdf._triage_pdf_document", side_effect=RuntimeError("boom")):
+        with pytest.raises(DocumentCorruptError):
+            parse_pdf_sync(_make_blank_pdf(1), limits=ParseLimits())
+
+    # Oversized image skipped BEFORE _extract_bitmap_pil
+    fake_obj = MagicMock()
+    fake_obj.type = 3  # FPDF_PAGEOBJ_IMAGE
+    fake_obj.get_px_size.return_value = (9000, 9000)
+    fake_page = MagicMock()
+    fake_page.get_size.return_value = (600.0, 800.0)
+    fake_page.get_objects.return_value = [fake_obj]
+    store = _ImageStore()
+    with patch("app.services.documents.pdf._extract_bitmap_pil") as mock_extract:
+        _collect_page_images(fake_page, _TriagePage(1, "digital", 100, 0.1), ParseLimits(), store)
+        mock_extract.assert_not_called()
+
+    # _ImageStore buffer cap enforces max_images * 3
+    fake_small = MagicMock()
+    fake_small.type = 3
+    fake_small.get_px_size.return_value = (80, 80)
+    fake_small.get_bounds.return_value = (10, 10, 90, 90)
+    fake_page_many = MagicMock()
+    fake_page_many.get_size.return_value = (600.0, 800.0)
+    fake_page_many.get_objects.return_value = [fake_small] * 10
+    capped_store = _ImageStore()
+    counter = {"n": 0}
+
+    def distinct_img(_obj):
+        counter["n"] += 1
+        return Image.new("RGB", (80, 80), (counter["n"] * 20 % 255, 10, 10))
+
+    with patch("app.services.documents.pdf._extract_bitmap_pil", side_effect=distinct_img):
+        _collect_page_images(
+            fake_page_many,
+            _TriagePage(1, "digital", 100, 0.1),
+            ParseLimits(max_images=2),
+            capped_store,
+        )
+    assert len(capped_store.blobs) == 6  # max_images * 3
+
+    # Vector CAD page (>5000 lines+rects) skips find_tables()
+    cad_page = MagicMock()
+    cad_page.lines = [{}] * 3000
+    cad_page.rects = [{}] * 2001
+    blocks, bboxes = _extract_tables(cad_page)
+    assert blocks == [] and bboxes == []
+    cad_page.find_tables.assert_not_called()
+
+    # 90-degree rotated text preserved while 45-degree watermark stripped
+    buf_rot = io.BytesIO()
+    c = canvas.Canvas(buf_rot, pagesize=(500, 600))
+    c.setFont("Helvetica", 12)
+    c.drawString(50, 500, "Horizontal body text with enough length.")
+    c.saveState()
+    c.translate(30, 200)
+    c.rotate(90)
+    c.setFont("Helvetica", 11)
+    c.drawString(0, 0, "VERTICAL_LABEL")
+    c.restoreState()
+    c.saveState()
+    c.translate(200, 300)
+    c.rotate(45)
+    c.setFont("Helvetica-Bold", 72)
+    c.drawString(0, 0, "DIAG_WM")
+    c.restoreState()
+    c.save()
+    rot_doc = await parse_document(buf_rot.getvalue(), "rotated.pdf")
+    assert "VERTICAL_LABEL" in rot_doc.markdown or "LEBAL_LACITREV" in rot_doc.markdown
+    assert "DIAG_WM" not in rot_doc.markdown
+
+    # 2-column detection survives full-width running footer
+    buf_2col = io.BytesIO()
+    c2 = canvas.Canvas(buf_2col, pagesize=(600, 500))
+    c2.setFont("Helvetica", 10)
+    for idx in range(4):
+        c2.drawString(40, 420 - idx * 20, f"LEFT_{idx + 1} column content")
+        c2.drawString(340, 420 - idx * 20, f"RIGHT_{idx + 1} column content")
+    c2.drawString(120, 20, "Full width running footer spanning across the middle of the page")
+    c2.save()
+    doc_2col = await parse_document(buf_2col.getvalue(), "two_col_footer.pdf")
+    assert doc_2col.markdown.index("LEFT_4") < doc_2col.markdown.index("RIGHT_1")

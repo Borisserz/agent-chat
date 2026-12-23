@@ -34,6 +34,15 @@ async def test_utf16_and_utf32_bom() -> None:
     doc32 = await parse_document(b"\xff\xfe\x00\x00" + raw32, "wide32.txt")
     assert doc32.markdown == "UTF-32 Привет"
 
+    raw32be = "UTF-32BE Привет".encode("utf-32-be")
+    doc32be = await parse_document(b"\x00\x00\xfe\xff" + raw32be, "wide32be.txt")
+    assert doc32be.markdown == "UTF-32BE Привет"
+
+
+async def test_markdown_preserves_hard_line_break() -> None:
+    doc = await parse_document(b"Line one  \nLine two\n", "breaks.md")
+    assert doc.markdown == "Line one  \nLine two"
+
 
 def test_decode_text_invalid_utf16_and_nul() -> None:
     with pytest.raises(DocumentEncodingError):

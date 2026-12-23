@@ -1,6 +1,7 @@
 /** Slide-over drawer listing all persistent documents active in the current chat context. */
 
 import { useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { documentApi } from "../../../api";
 import { useModalDialog } from "../../../shared/hooks/useModalDialog";
 import { usePresence } from "../../../shared/hooks/usePresence";
@@ -13,10 +14,9 @@ import {
 import type { DocumentPublic } from "../../../types/chat";
 import {
   DEFAULT_VISION_MAX_IMAGES_PER_TURN,
-  estimateDocTokens,
   formatDocFormatLabel,
-  getActiveVisionImageIds,
   isImageDocument,
+  summarizeDocumentContext,
 } from "../lib/documents";
 
 type Props = {
@@ -24,6 +24,7 @@ type Props = {
   documents: DocumentPublic[];
   maxContextTokens: number;
   maxVisionImages?: number;
+  disabled?: boolean;
   onClose: () => void;
   onPreview: (doc: DocumentPublic) => void;
   onDelete: (doc: DocumentPublic) => Promise<boolean>;
@@ -35,12 +36,13 @@ export function ChatDocumentsDrawer({
   documents,
   maxContextTokens,
   maxVisionImages = DEFAULT_VISION_MAX_IMAGES_PER_TURN,
+  disabled = false,
   onClose,
   onPreview,
   onDelete,
   onAddFiles,
 }: Props) {
-  const { mounted, state } = usePresence(open, 160);
+  const { mounted, state } = usePresence(open, 120);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const { titleId, dialogRef } = useModalDialog({
     open,
@@ -48,33 +50,14 @@ export function ChatDocumentsDrawer({
     initialFocusRef: closeBtnRef,
   });
 
-  const { activeVisionIds, fillPct, meterTone, isTruncated } = useMemo(() => {
-    const byId = new Map<string, DocumentPublic>();
-    for (const doc of documents) byId.set(doc.id, doc);
-    const unique = Array.from(byId.values());
-    const visionIds = getActiveVisionImageIds(unique, maxVisionImages);
-    let rawTotal = 0;
-    for (const doc of unique) {
-      if (doc.status === "parsing" || doc.status === "failed") continue;
-      if (isImageDocument(doc) && !visionIds.has(doc.id)) continue;
-      rawTotal += estimateDocTokens(doc);
-    }
-    const cappedTotal = maxContextTokens > 0 ? Math.min(rawTotal, maxContextTokens) : rawTotal;
-    const pct =
-      cappedTotal === 0
-        ? 0
-        : Math.min(100, Math.max(1, Math.round((cappedTotal / Math.max(1, maxContextTokens)) * 100)));
-    return {
-      activeVisionIds: visionIds,
-      fillPct: pct,
-      meterTone: pct >= 90 ? "high" : pct >= 70 ? "mid" : "calm",
-      isTruncated: rawTotal > maxContextTokens,
-    };
-  }, [documents, maxContextTokens, maxVisionImages]);
+  const { activeVisionIds, fillPct, meterTone, isTruncated } = useMemo(
+    () => summarizeDocumentContext(documents, maxContextTokens, maxVisionImages),
+    [documents, maxContextTokens, maxVisionImages],
+  );
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
-  return (
+  const drawer = (
     <div className="docs-drawer-root" data-state={state}>
       <div
         className="docs-drawer-scrim"
@@ -220,6 +203,7 @@ export function ChatDocumentsDrawer({
           <button
             type="button"
             className="ui-btn ui-btn--secondary ui-btn--md ui-btn-full"
+            disabled={disabled}
             onClick={() => {
               onClose();
               onAddFiles();
@@ -232,4 +216,6 @@ export function ChatDocumentsDrawer({
       </aside>
     </div>
   );
+
+  return createPortal(drawer, document.body);
 }

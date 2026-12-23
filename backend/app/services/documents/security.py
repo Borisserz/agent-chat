@@ -33,6 +33,11 @@ _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP_MAGIC = b"PK\x03\x04"
 _PDF_MAGIC = b"%PDF-"
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_UTF32_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
+_UTF32_BE_LT = b"\x00\x00\x00\x3c"
+_UTF32_LE_LT = b"\x3c\x00\x00\x00"
+_EBCDIC_XML_MAGIC = b"\x4c\x6f\xa7\x94"
+_EBCDIC_WS = b" \t\r\n\x40\x25\x0d\x15\x05"
 
 _BINARY_MAGICS: tuple[bytes, ...] = (
     _PDF_MAGIC,
@@ -101,9 +106,10 @@ def open_safe_zip(data: bytes) -> zipfile.ZipFile:
 
 
 def safe_read_zip_member(
-    zf: zipfile.ZipFile, name: str, max_bytes: int = _DEFAULT_MEMBER_MAX_BYTES
+    zf: zipfile.ZipFile, name: str | zipfile.ZipInfo, max_bytes: int = _DEFAULT_MEMBER_MAX_BYTES
 ) -> bytes:
     """Read a ZIP member using a streaming byte cap to defeat spoofed headers."""
+    label = name.filename if isinstance(name, zipfile.ZipInfo) else name
     try:
         with zf.open(name, "r") as member:
             chunks: list[bytes] = []
@@ -115,20 +121,41 @@ def safe_read_zip_member(
                 total += len(chunk)
                 if total > max_bytes:
                     raise ZipBombError(
-                        f"Archive member '{name}' exceeds size limit ({max_bytes} bytes)."
+                        f"Archive member '{label}' exceeds size limit ({max_bytes} bytes)."
                     )
                 chunks.append(chunk)
             return b"".join(chunks)
     except RuntimeError as exc:
         if "password" in str(exc).lower() or "encrypted" in str(exc).lower():
             raise DocumentEncryptedError("Archive member is password-protected.") from exc
-        raise DocumentCorruptError(f"Failed to read archive member '{name}': {exc}") from exc
+        raise DocumentCorruptError(f"Failed to read archive member '{label}': {exc}") from exc
     except (zipfile.BadZipFile, zlib.error, EOFError, OSError) as exc:
-        raise DocumentCorruptError(f"Corrupted archive member '{name}': {exc}") from exc
+        raise DocumentCorruptError(f"Corrupted archive member '{label}': {exc}") from exc
+
+
+def _looks_like_xml(name: str, raw: bytes) -> bool:
+    """Return True if a ZIP member has an XML/rels extension or starts with an XML signature."""
+    low = name.lower()
+    if low.endswith((".xml", ".rels")):
+        return True
+    if raw[:4] == _EBCDIC_XML_MAGIC or raw.lstrip(_EBCDIC_WS).startswith(_EBCDIC_XML_MAGIC):
+        return True
+    stripped = raw.lstrip()
+    if stripped.startswith((b"<", b"\xef\xbb\xbf", _UTF32_BE_LT, _UTF32_LE_LT)):
+        if stripped.startswith(b"\xef\xbb\xbf"):
+            return stripped[3:].lstrip().startswith(b"<")
+        return True
+    if raw.startswith(_UTF32_BOMS):
+        return raw[4:].replace(b"\x00", b"").lstrip().startswith(b"<")
+    if raw.startswith(_UTF16_BOMS):
+        return raw[2:].replace(b"\x00", b"").lstrip().startswith(b"<")
+    return False
 
 
 def _check_xml_no_dtd(raw: bytes) -> None:
-    """Reject DTD and ENTITY declarations before any XML parser touches the bytes."""
+    """Reject DTD, ENTITY, and EBCDIC XML declarations before any XML parser touches the bytes."""
+    if raw[:4] == _EBCDIC_XML_MAGIC or raw.lstrip(_EBCDIC_WS).startswith(_EBCDIC_XML_MAGIC):
+        raise ZipBombError("EBCDIC XML encoding is not allowed.")
     lowered = raw.lower()
     if b"<!doctype" in lowered or b"<!entity" in lowered:
         raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
@@ -136,7 +163,14 @@ def _check_xml_no_dtd(raw: bytes) -> None:
         compact = raw.replace(b"\x00", b"").lower()
         if b"<!doctype" in compact or b"<!entity" in compact:
             raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
-    if raw.startswith(_UTF16_BOMS):
+    if raw.startswith(_UTF32_BOMS):
+        try:
+            decoded_lower = raw.decode("utf-32").lower()
+        except UnicodeDecodeError as exc:
+            raise DocumentCorruptError(f"Invalid UTF-32 XML encoding: {exc}") from exc
+        if "<!doctype" in decoded_lower or "<!entity" in decoded_lower:
+            raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
+    elif raw.startswith(_UTF16_BOMS):
         try:
             decoded_lower = raw.decode("utf-16").lower()
         except UnicodeDecodeError as exc:
@@ -168,7 +202,7 @@ def _is_binary_text_payload(data: bytes) -> bool:
             return True
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return True
-    if data.startswith(_UTF16_BOMS):
+    if data.startswith(_UTF32_BOMS) or data.startswith(_UTF16_BOMS):
         return False
 
     sample = data[:8192]
@@ -181,22 +215,30 @@ def _is_binary_text_payload(data: bytes) -> bool:
     return False
 
 
+def _content_types_has_macro(raw: bytes) -> bool:
+    compact = raw.replace(b"\x00", b"").lower()
+    return b"macroenabled" in compact or b"vbaproject" in compact
+
+
 def _validate_docx(data: bytes) -> None:
+    if data.startswith(_OLE2_MAGIC):
+        raise DocumentEncryptedError("DOCX file is password-protected or encrypted.")
     if not data.startswith(_ZIP_MAGIC):
         raise UnsupportedFormatError("File content does not match DOCX (ZIP) format.")
     with open_safe_zip(data) as zf:
-        names = set(zf.namelist())
-        lower_names = {n.lower() for n in names}
+        infos = zf.infolist()
+        lower_names = {info.filename.lower() for info in infos}
         if "word/vbaproject.bin" in lower_names:
             raise MacroBlockedError("DOCX files containing VBA macros are not allowed.")
         if "[content_types].xml" not in lower_names or "word/document.xml" not in lower_names:
             raise UnsupportedFormatError(
                 "ZIP archive is missing required DOCX entries ([Content_Types].xml, word/document.xml)."
             )
-        ct_name = next(n for n in names if n.lower() == "[content_types].xml")
-        content_types = safe_read_zip_member(zf, ct_name, max_bytes=2 * 1024 * 1024)
-        if b"macroenabled" in content_types.replace(b"\x00", b"").lower():
-            raise MacroBlockedError("Macro-enabled Word documents are not allowed.")
+        for info in infos:
+            if info.filename.lower() == "[content_types].xml":
+                content_types = safe_read_zip_member(zf, info, max_bytes=2 * 1024 * 1024)
+                if _content_types_has_macro(content_types):
+                    raise MacroBlockedError("Macro-enabled Word documents are not allowed.")
 
 
 def _validate_xlsx(data: bytes) -> None:
@@ -205,32 +247,29 @@ def _validate_xlsx(data: bytes) -> None:
     if not data.startswith(_ZIP_MAGIC):
         raise UnsupportedFormatError("File content does not match XLSX (ZIP) format.")
     with open_safe_zip(data) as zf:
-        names = zf.namelist()
-        lower_to_name = {n.lower(): n for n in names}
-        if "xl/vbaproject.bin" in lower_to_name:
+        infos = zf.infolist()
+        lower_names = {info.filename.lower() for info in infos}
+        if "xl/vbaproject.bin" in lower_names:
             raise MacroBlockedError("XLSX files containing VBA macros are not allowed.")
-        if "[content_types].xml" not in lower_to_name or "xl/workbook.xml" not in lower_to_name:
+        if "[content_types].xml" not in lower_names or "xl/workbook.xml" not in lower_names:
             raise UnsupportedFormatError(
                 "ZIP archive is missing required XLSX entries ([Content_Types].xml, xl/workbook.xml)."
             )
-        content_types = safe_read_zip_member(
-            zf, lower_to_name["[content_types].xml"], max_bytes=2 * 1024 * 1024
-        )
-        if b"macroenabled" in content_types.replace(b"\x00", b"").lower():
-            raise MacroBlockedError("Macro-enabled Excel workbooks are not allowed.")
         remaining = MAX_ZIP_UNCOMPRESSED_BYTES
-        for name in names:
-            low = name.lower()
-            if not (low.endswith(".xml") or low.endswith(".rels")):
-                continue
-            member_cap = min(_DEFAULT_MEMBER_MAX_BYTES, remaining)
+        for info in infos:
+            low = info.filename.lower()
+            per_member_limit = 2 * 1024 * 1024 if low == "[content_types].xml" else _DEFAULT_MEMBER_MAX_BYTES
+            member_cap = min(per_member_limit, remaining)
             if member_cap <= 0:
                 raise ZipBombError(
                     f"Archive uncompressed size exceeds limit ({MAX_ZIP_UNCOMPRESSED_BYTES} bytes)."
                 )
-            raw = safe_read_zip_member(zf, name, max_bytes=member_cap)
+            raw = safe_read_zip_member(zf, info, max_bytes=member_cap)
             remaining -= len(raw)
-            _check_xml_no_dtd(raw)
+            if low == "[content_types].xml" and _content_types_has_macro(raw):
+                raise MacroBlockedError("Macro-enabled Excel workbooks are not allowed.")
+            if _looks_like_xml(info.filename, raw):
+                _check_xml_no_dtd(raw)
 
 
 def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> DocumentFormat:

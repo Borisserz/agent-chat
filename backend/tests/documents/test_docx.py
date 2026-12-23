@@ -340,3 +340,125 @@ async def test_docx_sym_italic_sub_multiline_bold_and_tight_layout_list() -> Non
     assert "1. Alpha\n2. Beta" in doc.markdown
     for line in doc.markdown.splitlines():
         assert line.count("**") % 2 == 0, f"Unbalanced ** in line: {line!r}"
+
+
+def test_omml_and_symbols_p1_fixes() -> None:
+    from app.services.documents.omml import render_omml
+    from app.services.documents.security import safe_xml_frombytes
+    from app.services.documents.symbols import decode_symbol_code
+
+    ns = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    nary = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:nary><m:naryPr/><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath>'.encode()
+    )
+    assert render_omml(nary) == r"\int x"
+
+    delim = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:d><m:dPr>'
+        '<m:begChr m:val="{"/><m:endChr m:val="}"/>'
+        '</m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>y</m:t></m:r></m:e></m:d></m:oMath>'.encode()
+    )
+    assert render_omml(delim) == r"\{x | y\}"
+
+    bot_bar = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e><m:r><m:t>z</m:t></m:r></m:e></m:bar></m:oMath>'.encode()
+    )
+    assert render_omml(bot_bar) == r"\underline{z}"
+
+    assert decode_symbol_code("F0D7", "Symbol") == "⋅"
+    assert decode_symbol_code("F0EE", "Symbol") == "{"
+
+
+async def test_docx_p1_altcontent_txbx_case_url_footnotes_and_styles_once() -> None:
+    from unittest.mock import patch
+    from app.services.documents.docx import parse_docx_sync
+
+    png = _png_bytes((24, 24))
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+        '<w:body>'
+        # Run containing mc:AlternateContent with Choice drawing + Fallback duplicate drawing
+        '<w:p><w:r><mc:AlternateContent>'
+        '<mc:Choice Requires="wps"><w:drawing><wp:docPr id="1" name="AltImg"/><a:blip r:embed="rImg"/></w:drawing></mc:Choice>'
+        '<mc:Fallback><w:drawing><wp:docPr id="2" name="FallbackImg"/><a:blip r:embed="rImg"/></w:drawing></mc:Fallback>'
+        '</mc:AlternateContent></w:r></w:p>'
+        # Table cell containing txbxContent
+        '<w:tbl><w:tr><w:tc><w:p><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>TBL_TXBX</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p></w:tc>'
+        '<w:tc><w:p><w:r><w:t>Cell2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+        # Hyperlink escaping ] and ( )
+        '<w:p><w:hyperlink r:id="rLink"><w:r><w:t>See [1]</w:t></w:r></w:hyperlink></w:p>'
+        # Heading preserving inline image
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+        '<w:r><w:t>Title </w:t></w:r>'
+        '<w:r><w:drawing><wp:docPr id="3" name="Logo"/><a:blip r:embed="rImg"/></w:drawing></w:r>'
+        '</w:p>'
+        '</w:body></w:document>'
+    ).encode("utf-8")
+    rels_xml = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rImg" Target="media/My%20Pic.PNG"/>'
+        b'<Relationship Id="rLink" Target="https://example.com/a(b)" TargetMode="External"/>'
+        b'</Relationships>'
+    )
+    styles_xml = (
+        f'<w:styles xmlns:w="{_W}">'
+        '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/></w:style>'
+        '</w:styles>'
+    ).encode("utf-8")
+    footnotes_xml = (
+        f'<w:footnotes xmlns:w="{_W}">'
+        '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>SEP</w:t></w:r></w:p></w:footnote>'
+        '<w:footnote w:id="1"><w:p><w:r><w:t>Footnote body</w:t></w:r></w:p></w:footnote>'
+        '</w:footnotes>'
+    ).encode("utf-8")
+    endnotes_xml = (
+        f'<w:endnotes xmlns:w="{_W}">'
+        '<w:endnote w:id="2"><w:p><w:r><w:t>Endnote body</w:t></w:r></w:p></w:endnote>'
+        '</w:endnotes>'
+    ).encode("utf-8")
+
+    buf = io.BytesIO()
+    ct = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        b'<Default Extension="xml" ContentType="application/xml"/>'
+        b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        b'<Default Extension="png" ContentType="image/png"/>'
+        b'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        b'</Types>'
+    )
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", ct)
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/_rels/document.xml.rels", rels_xml)
+        zf.writestr("word/styles.xml", styles_xml)
+        zf.writestr("word/footnotes.xml", footnotes_xml)
+        zf.writestr("word/endnotes.xml", endnotes_xml)
+        zf.writestr("word/media/my pic.png", png)
+
+    from app.services.documents.security import safe_xml_frombytes as real_safe_xml
+    parse_calls = 0
+
+    def counting_safe_xml(raw: bytes):
+        nonlocal parse_calls
+        if raw == styles_xml:
+            parse_calls += 1
+        return real_safe_xml(raw)
+
+    with patch("app.services.documents.docx.safe_xml_frombytes", side_effect=counting_safe_xml):
+        doc = parse_docx_sync(buf.getvalue(), limits=ParseLimits())
+
+    assert parse_calls == 1
+    assert len(doc.images) == 1
+    assert "![AltImg](doc-image://img-1)" in doc.markdown
+    assert "FallbackImg" not in doc.markdown
+    assert "TBL_TXBX" in doc.markdown
+    assert r"[See [1\]](https://example.com/a%28b%29)" in doc.markdown
+    assert "# Title ![Logo](doc-image://img-1)" in doc.markdown
+    assert "[^1]: Footnote body" in doc.markdown
+    assert "[^2]: Endnote body" in doc.markdown
+    assert "SEP" not in doc.markdown

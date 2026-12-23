@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import uuid
 from datetime import datetime
 from typing import Any
@@ -16,15 +15,11 @@ from app.models.message import Message
 from app.models.token_usage import TokenUsage
 from app.models.user import User
 from app.schemas.admin import AdminUsagePublic, AdminUsageUser
+from app.services.documents.tokens import estimate_document_tokens
 
 
 def estimate_tokens(text: str) -> int:
-    compact = text.strip()
-    if not compact:
-        return 0
-    cyrillic = sum(1 for char in compact if "\u0400" <= char <= "\u04FF")
-    other = len(compact) - cyrillic
-    return max(1, math.ceil(other / 4 + cyrillic / 2.6))
+    return estimate_document_tokens(text)
 
 
 def usage_from_message(message: Any) -> tuple[int, int, int] | None:

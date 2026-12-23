@@ -16,8 +16,25 @@ import {
   stepSmoothScroll,
 } from "../src/features/chat/lib/chatScroll.ts";
 import { estimateChatContext } from "../src/features/chat/lib/contextEstimate.ts";
+import {
+  countActiveAttachments,
+  effectiveDocumentContextBudget,
+  getActiveVisionImageIds,
+  isRetryableUploadError,
+  normalizeClipboardImageFile,
+  partitionValidUploadFiles,
+  patchPendingSlot,
+  removePendingSlot,
+  resolveUploadLimits,
+  restorePendingSlot,
+  summarizeDocumentContext,
+  validateUploadFile,
+  type PendingAttachment,
+} from "../src/features/chat/lib/documents.ts";
+import { ApiError } from "../src/core/errors.ts";
 import { createStreamPacer } from "../src/features/chat/lib/streamPacer.ts";
 import { clampMenuPoint } from "../src/features/chat/sidebar/menuPosition.ts";
+import type { DocumentPublic } from "../src/types/chat.ts";
 
 describe("chat/lib/chatMappers", () => {
   it("maps messages and adds generating state cleanly", () => {
@@ -338,5 +355,150 @@ describe("chat/lib/streamPacer", () => {
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
+  });
+});
+
+describe("chat/lib/documents wave-1 helpers", () => {
+  const baseDoc = (overrides: Partial<DocumentPublic>): DocumentPublic => ({
+    id: "d1",
+    chat_id: "c1",
+    message_seq: null,
+    original_filename: "file.pdf",
+    ext: ".pdf",
+    mime_type: "application/pdf",
+    size_bytes: 100,
+    status: "ready",
+    kind: "document",
+    char_count: 0,
+    token_estimate: 500,
+    page_count: 1,
+    image_count: 0,
+    warnings: [],
+    created_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  });
+
+  it("clamps effectiveDocumentContextBudget to 60% of model context window", () => {
+    assert.equal(effectiveDocumentContextBudget(24_000, 100_000), 24_000);
+    assert.equal(effectiveDocumentContextBudget(24_000, 30_000), 18_000);
+    assert.equal(effectiveDocumentContextBudget(24_000, 0), 0);
+  });
+
+  it("aligns vision image selection with backend image_budget when text docs exist", () => {
+    const doc = baseDoc({ id: "t1", kind: "document", token_estimate: 400 });
+    const imgOld = baseDoc({
+      id: "i1",
+      kind: "image",
+      ext: ".png",
+      mime_type: "image/png",
+      token_estimate: 1500,
+      message_seq: 0,
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const imgNew = baseDoc({
+      id: "i2",
+      kind: "image",
+      ext: ".png",
+      mime_type: "image/png",
+      token_estimate: 1500,
+      message_seq: 1,
+      created_at: "2026-01-02T00:00:00Z",
+    });
+    // maxDocTokens=3000 with text doc => image_budget = 3000 - min(1000, 1000) = 2000 -> only newest fits
+    const active = getActiveVisionImageIds([doc, imgOld, imgNew], 4, 3000);
+    assert.deepEqual([...active], ["i2"]);
+
+    const summary = summarizeDocumentContext([doc, imgOld, imgNew], 3000, 4);
+    assert.equal(summary.rawTotal, 1900);
+    assert.equal(summary.cappedTotal, 1900);
+    assert.equal(summary.isTruncated, false);
+    assert.equal(summary.fillPct, 63);
+    assert.equal(summary.meterTone, "calm");
+  });
+
+  it("classifies permanent document error codes as non-retryable and blocks macro formats explicitly", () => {
+    const permanentCodes = [
+      "file_too_large",
+      "unsupported_format",
+      "macro_blocked",
+      "excel_too_large",
+      "too_many_pages",
+      "scanned_pdf",
+      "encrypted_pdf",
+      "archive_limit",
+      "empty_document",
+      "invalid_encoding",
+      "chat_file_limit",
+    ];
+    for (const code of permanentCodes) {
+      assert.equal(isRetryableUploadError(new ApiError(400, "err", null, code)), false, code);
+    }
+    assert.equal(isRetryableUploadError(new ApiError(413, "too big")), false);
+    assert.equal(isRetryableUploadError(new ApiError(502, "gateway")), true);
+    assert.equal(isRetryableUploadError(new ApiError(500, "tmp", null, "conversion_timeout")), true);
+
+    const limits = resolveUploadLimits({});
+    assert.match(
+      validateUploadFile({ name: "budget.xlsm", size: 1024 }, 0, limits) ?? "",
+      /макросами/,
+    );
+    assert.match(
+      validateUploadFile({ name: "report.docm", size: 1024 }, 0, limits) ?? "",
+      /макросами/,
+    );
+  });
+
+  it("supports unique suffix in normalizeClipboardImageFile to prevent multi-paste collisions", () => {
+    const fixedNow = new Date(2026, 11, 23, 9, 5, 7);
+    const a = normalizeClipboardImageFile(
+      new File([new Uint8Array([1])], "image.png", { type: "image/png" }),
+      fixedNow,
+      1,
+    );
+    const b = normalizeClipboardImageFile(
+      new File([new Uint8Array([2])], "image.png", { type: "image/png" }),
+      fixedNow,
+      2,
+    );
+    assert.equal(a.name, "image-09-05-07-1.png");
+    assert.equal(b.name, "image-09-05-07-2.png");
+    assert.notEqual(a.name, b.name);
+  });
+
+  it("manages pending attachment counts, validation partitioning, and slot transitions", () => {
+    const readyDoc = baseDoc({ id: "ready-1" });
+    const makeFile = (name: string, size = 128) =>
+      new File([new Uint8Array(size)], name, { type: "text/plain" });
+    const p1: PendingAttachment = {
+      localId: "l1",
+      file: makeFile("a.txt"),
+      status: "ready",
+      doc: readyDoc,
+    };
+    const p2: PendingAttachment = {
+      localId: "l2",
+      file: makeFile("b.txt"),
+      status: "uploading",
+    };
+    assert.equal(countActiveAttachments([readyDoc], [p1, p2]), 2);
+
+    const limits = resolveUploadLimits({ upload_max_files_per_chat: 3 });
+    const { accepted, errors } = partitionValidUploadFiles(
+      [makeFile("c.txt"), makeFile("d.txt")],
+      2,
+      limits,
+    );
+    assert.equal(accepted.length, 1);
+    assert.equal(errors.length, 1);
+
+    const patched = patchPendingSlot([p1, p2], "l2", { status: "error", error: "fail" });
+    assert.equal(patched[1].status, "error");
+    const removed = removePendingSlot(patched, "l2");
+    assert.equal(removed.length, 1);
+    const restored = restorePendingSlot(removed, patched[1], 1);
+    assert.equal(restored.length, 2);
+    assert.equal(restored[1].localId, "l2");
+    // No duplicate restore
+    assert.equal(restorePendingSlot(restored, patched[1], 0).length, 2);
   });
 });

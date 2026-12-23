@@ -140,4 +140,26 @@ describe("api/client", () => {
       (err: unknown) => err instanceof ApiError && err.status === 404 && err.detail === "Чат не найден",
     );
   });
+
+  it("maps HTML/empty proxy 413, 429, 502, and 504 errors to Russian fallbacks", async () => {
+    const cases: Array<[number, string, RegExp]> = [
+      [413, "Request Entity Too Large", /слишком большой/i],
+      [429, "Too Many Requests", /слишком много запросов/i],
+      [502, "Bad Gateway", /временно недоступен/i],
+      [504, "Gateway Timeout", /не успел ответить/i],
+    ];
+    for (const [status, statusText, pattern] of cases) {
+      globalThis.fetch = (async () =>
+        new Response("<html>error</html>", {
+          status,
+          statusText,
+          headers: { "Content-Type": "text/html" },
+        })) as typeof fetch;
+
+      await assert.rejects(
+        () => apiJson("/api/chats"),
+        (err: unknown) => err instanceof ApiError && err.status === status && pattern.test(err.detail),
+      );
+    }
+  });
 });

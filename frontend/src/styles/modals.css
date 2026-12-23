@@ -234,37 +234,15 @@
 
 /* ——— In-App Confirm Dialog (WCAG AA danger solid) ——— */
 .confirm-modal {
-  position: fixed;
-  inset: 0;
   z-index: var(--z-confirm);
-  display: grid;
-  place-items: center;
   padding: 1.25rem;
-  background: var(--modal-scrim);
-  backdrop-filter: blur(8px) saturate(0.95);
-  -webkit-backdrop-filter: blur(8px) saturate(0.95);
   animation: modal-fade-in var(--dur-fast) var(--ease-out) both;
-}
-
-.confirm-modal[data-state="closing"] {
-  pointer-events: none;
-  animation: modal-fade-out var(--dur-exit) var(--ease-exit) both;
 }
 
 .confirm-sheet {
   width: min(440px, calc(100vw - 2rem));
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-strong);
-  background: var(--sheet);
-  box-shadow: var(--inset-highlight, none), var(--shadow-lift);
-  overflow: hidden;
-  animation: modal-sheet-in var(--dur-base) var(--ease-out) both;
-}
-
-.confirm-modal[data-state="closing"] .confirm-sheet {
-  animation: modal-sheet-out var(--dur-exit) var(--ease-exit) both;
 }
 
 .confirm-head {
@@ -330,7 +308,7 @@
 }
 
 .confirm-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 

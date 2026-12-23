@@ -11,6 +11,8 @@ type Props = {
   onClose: () => void;
   onOpen?: () => void;
   onKeyDown?: (event: KeyboardEvent) => void;
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  closeButtonRef?: RefObject<HTMLButtonElement | null>;
   title: string;
   eyebrow?: string;
   subtitle?: string;
@@ -28,6 +30,8 @@ export function DialogShell({
   onClose,
   onOpen,
   onKeyDown,
+  initialFocusRef,
+  closeButtonRef,
   title,
   eyebrow,
   subtitle,
@@ -43,6 +47,7 @@ export function DialogShell({
   const bodyClass = bodyClassName ? `ui-dialog-body ${bodyClassName}` : "ui-dialog-body";
   const closeButton = (
     <button
+      ref={closeButtonRef}
       type="button"
       className="ui-dialog-close"
       onClick={onClose}
@@ -59,6 +64,7 @@ export function DialogShell({
       onClose={onClose}
       onOpen={onOpen}
       onKeyDown={onKeyDown}
+      initialFocusRef={initialFocusRef}
       className={overlayClass}
     >
       {({ titleId }) => (
@@ -66,7 +72,7 @@ export function DialogShell({
           <header className="ui-dialog-head">
             <div className="ui-dialog-head-copy">
               {eyebrow ? <p className="ui-dialog-eyebrow">{eyebrow}</p> : null}
-              <h2 id={titleId} className="ui-dialog-title">
+              <h2 id={titleId} className="ui-dialog-title" title={title}>
                 {title}
               </h2>
               {subtitle ? <p className="ui-dialog-subtitle">{subtitle}</p> : null}

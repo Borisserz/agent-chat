@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.graph import build_graph
 from app.api.deps import get_current_admin, get_generation_hub
 from app.core.database import get_db
-from app.core.locks import try_chat_advisory_lock
+from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
 from app.core.model_url import validate_model_url
 from app.core.pagination import clamp_limit
 from app.core.runtime import GRAPH_KEYS, RuntimeSettings, get_runtime, mask_api_key, save_runtime_overrides
@@ -206,15 +206,16 @@ async def admin_restore_chat(
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminChatPublic:
-    chat = await get_chat_by_id(db, chat_id)
-    if chat is None:
-        raise HTTPException(status_code=404, detail="Чат не найден")
-    if chat.deleted_at is not None:
-        chat = await restore_user_chat(db, chat)
-    doc_counts = await count_documents_by_chat_ids(db, [chat.id])
-    return AdminChatPublic.model_validate(chat).model_copy(
-        update={"document_count": doc_counts.get(chat.id, 0)}
-    )
+    async with chat_advisory_lock(chat_id):
+        chat = await get_chat_by_id(db, chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+        if chat.deleted_at is not None:
+            chat = await restore_user_chat(db, chat)
+        doc_counts = await count_documents_by_chat_ids(db, [chat.id])
+        return AdminChatPublic.model_validate(chat).model_copy(
+            update={"document_count": doc_counts.get(chat.id, 0)}
+        )
 
 
 @router.get("/usage", response_model=AdminUsagePublic)

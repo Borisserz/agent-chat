@@ -308,9 +308,14 @@ describe("shared/markdown/math", () => {
   it("renders matrices, Greek symbols, operators, and escapes XSS without inline styles", () => {
     const matrix = renderMathExpression("\\begin{pmatrix} 1 & \\alpha \\\\ \\beta & 0 \\end{pmatrix}", true);
     assert.ok(matrix.includes("doc-math-matrix is-pmatrix"));
-    assert.ok(matrix.includes("<table class=\"doc-math-matrix-table\">"));
+    assert.ok(matrix.includes('<span class="doc-math-matrix-grid">'));
+    assert.ok(!matrix.includes("<table"));
     assert.ok(matrix.includes("α") && matrix.includes("β"));
     assert.ok(!matrix.includes("style="));
+
+    const bmatrix = renderMathExpression("\\begin{Bmatrix} a & b \\\\ c & d \\end{Bmatrix}", false);
+    assert.ok(bmatrix.includes("doc-math-matrix is-Bmatrix"));
+    assert.ok(!bmatrix.includes("<table"));
 
     const xss = renderMathExpression("<script>alert(1)</script> \\text{<img src=x onerror=1>}", false);
     assert.ok(!xss.includes("<script>"));
@@ -383,6 +388,28 @@ describe("shared/markdown/math", () => {
       boldAlpha,
       '<span class="doc-math-inline"><span class="doc-math-bold">α</span></span>',
     );
+  });
+
+  it("blocks prototype-chain command lookups, deep brace-free recursion, and stacks inline big-op limits after symbol", () => {
+    const proto = renderMathExpression("\\constructor \\toString \\__proto__", false);
+    assert.ok(proto.includes("\\constructor"));
+    assert.ok(proto.includes("\\toString"));
+    assert.ok(!proto.includes("function Object"));
+
+    const deepFrac = renderMathExpression(`${"\\frac".repeat(60)}a b`, false);
+    assert.ok(deepFrac.includes("doc-math-frac"));
+    const deepLeft = renderMathExpression(`${"\\left".repeat(60)}(`, false);
+    assert.ok(deepLeft.includes("\\left"));
+    const deepHat = renderMathExpression(`${"\\hat".repeat(60)}x`, false);
+    assert.ok(deepHat.includes("doc-math-accent"));
+
+    const inlineSum = renderMathExpression("\\sum_{i=1}^n", false);
+    assert.ok(inlineSum.includes('class="doc-math-op is-inline"'));
+    assert.ok(
+      inlineSum.indexOf("∑") < inlineSum.indexOf('class="doc-math-op-limits"'),
+      "inline operator symbol must precede stacked limits",
+    );
+    assert.ok(inlineSum.indexOf('class="doc-math-op-sup"') < inlineSum.indexOf('class="doc-math-op-sub"'));
   });
 });
 

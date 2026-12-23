@@ -33,7 +33,10 @@ export type ChatStreamApi = {
 export type SendMessageOptions = {
   documentIds?: string[];
   attachments?: DocumentPublic[];
+  ensureChatId?: () => Promise<string | null>;
   onSent?: (chatId: string) => void;
+  onSendFailed?: (chatId: string) => void;
+  onUsage?: (chatId: string, tokens: number) => void;
 };
 
 export type ChatStreamStoreDeps = {
@@ -123,7 +126,12 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
     }
   };
 
-  const followStream = async (chatId: string, response: Response, controller: AbortController) => {
+  const followStream = async (
+    chatId: string,
+    response: Response,
+    controller: AbortController,
+    onUsage?: (chatId: string, tokens: number) => void,
+  ) => {
     const current = liveMsgs.get(chatId) ?? [];
     const last = current[current.length - 1];
     const botId = last?.role === "bot" ? last.id : uid("b");
@@ -159,6 +167,16 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       await deps.readStream(response, (event) => {
         if (event.type === "message" && event.content) {
           pacer.push(event.content);
+        } else if (event.type === "done") {
+          const tokens =
+            typeof event.prompt_tokens === "number" && event.prompt_tokens > 0
+              ? event.prompt_tokens
+              : typeof event.total_tokens === "number" && event.total_tokens > 0
+                ? event.total_tokens
+                : null;
+          if (tokens !== null && isCurrentRun(chatId, controller)) {
+            onUsage?.(chatId, tokens);
+          }
         } else if (event.type === "error") {
           throw new Error(event.detail || "Ошибка стрима.");
         }
@@ -295,16 +313,23 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       sending = true;
       let chatId = currentId;
       let createdNow = false;
+      let titleSource: string | undefined;
       let initialNext: ChatMsg[];
       let controller: AbortController;
       try {
         if (!chatId) {
           try {
-            const created = await deps.api.create();
-            chatId = created.id;
-            createdNow = true;
-            if (deps.getActiveChatId() === currentId) {
-              deps.setActiveChatId(chatId);
+            if (options?.ensureChatId) {
+              const ensured = await options.ensureChatId();
+              if (!ensured) return;
+              chatId = ensured;
+            } else {
+              const created = await deps.api.create();
+              chatId = created.id;
+              createdNow = true;
+              if (deps.getActiveChatId() === currentId) {
+                deps.setActiveChatId(chatId);
+              }
             }
           } catch (err) {
             deps.showToast(getErrorMessage(err, "Не удалось создать чат"), "warn", 3200);
@@ -332,17 +357,10 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         };
         initialNext = [...baseMsgs, userMsg, botPending];
         applyChatMsgs(chatId, initialNext);
-        if (deps.getActiveChatId() === chatId) {
-          deps.clearDraft();
-        }
-        const titleSource =
+        titleSource =
           baseMsgs.length === 0
             ? text || attachments[0]?.original_filename || undefined
             : undefined;
-        if (deps.getActiveChatId() === chatId) {
-          options?.onSent?.(chatId);
-        }
-        deps.persistChatTurn(chatId, titleSource);
 
         controller = new AbortController();
         abortMap.set(chatId, controller);
@@ -357,7 +375,12 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
 
       try {
         const response = await deps.api.send(payload, controller.signal);
-        await followStream(chatId, response, controller);
+        if (isCurrentRun(chatId, controller) && deps.getActiveChatId() === chatId) {
+          deps.clearDraft();
+          options?.onSent?.(chatId);
+        }
+        deps.persistChatTurn(chatId, titleSource);
+        await followStream(chatId, response, controller, options?.onUsage);
       } catch (err) {
         const aborted = isAbortError(err);
         const currentRun = isCurrentRun(chatId, controller);
@@ -376,17 +399,13 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
             if (isActiveChat) {
               deps.setActiveChatId(null);
             }
+          } else {
+            options?.onSendFailed?.(chatId);
           }
           const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
           deps.showToast(detail, "warn", 3200);
           if (isActiveChat) {
-            deps.setActiveMsgs(
-              previousSnapshot.map((m) =>
-                m.role === "bot" && m.pending
-                  ? { ...m, pending: false, streaming: false, error: detail }
-                  : m,
-              ),
-            );
+            applyChatMsgs(chatId, baseMsgs);
           }
         }
       } finally {

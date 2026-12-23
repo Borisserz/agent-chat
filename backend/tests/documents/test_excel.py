@@ -276,3 +276,63 @@ async def test_single_row_sheet_and_max_parsed_chars_truncation() -> None:
     )
     assert len(truncated.markdown) == 40
     assert any(w.code == "content_truncated" for w in truncated.warnings)
+
+
+async def test_excel_nul_stripping_and_date_overflow_isolation() -> None:
+    from unittest.mock import MagicMock
+    from app.services.documents.excel import _format_cell, _format_xlrd_cell
+    import xlrd
+
+    assert "\x00" not in _format_cell("ab\x00cd")
+    cell = MagicMock(spec=xlrd.sheet.Cell)
+    cell.ctype = xlrd.XL_CELL_TEXT
+    cell.value = "xy\x00z"
+    assert _format_xlrd_cell(cell, 0) == "xyz"
+
+    # Bad datetime strftime error is isolated to that cell
+    class BadDate(datetime):
+        def strftime(self, fmt: str) -> str:
+            raise ValueError("bad date")
+
+    assert _format_cell(BadDate(2026, 1, 1))
+
+
+async def test_excel_sparse_dimension_raw_row_and_col_caps() -> None:
+    # XLSX: wide sparse row exceeding max_raw_cols = max_excel_cols * 10
+    wb_wide = openpyxl.Workbook()
+    ws = wb_wide.active
+    ws.cell(row=1, column=1, value="H1")
+    ws.cell(row=1, column=25, value="   ")  # actual cell at col 25 -> len(row) == 25 > 20
+    buf_wide = io.BytesIO()
+    wb_wide.save(buf_wide)
+    with pytest.raises(ExcelLimitExceededError):
+        await parse_document(
+            buf_wide.getvalue(),
+            "wide.xlsx",
+            limits=ParseLimits(max_excel_cols=2, max_excel_rows=10),
+        )
+
+    # XLS: ncols exceeding max_raw_cols = max_excel_cols * 10
+    xls_wb = xlwt.Workbook()
+    xls_ws = xls_wb.add_sheet("Wide")
+    xls_ws.write(0, 0, "A")
+    xls_ws.write(0, 24, "   ")  # ncols == 25 > 20
+    xls_buf = io.BytesIO()
+    xls_wb.save(xls_buf)
+    with pytest.raises(ExcelLimitExceededError):
+        await parse_document(
+            xls_buf.getvalue(),
+            "wide.xls",
+            limits=ParseLimits(max_excel_cols=2, max_excel_rows=10),
+        )
+
+    # XLSX: raw row count exceeding max_raw_rows (patch _raw_caps to keep test fast)
+    from unittest.mock import patch
+    wb_tall = openpyxl.Workbook()
+    wb_tall.active.cell(row=1, column=1, value="A")
+    wb_tall.active.cell(row=20, column=1, value="   ")
+    buf_tall = io.BytesIO()
+    wb_tall.save(buf_tall)
+    with patch("app.services.documents.excel._raw_caps", return_value=(10, 50)):
+        with pytest.raises(ExcelLimitExceededError):
+            await parse_document(buf_tall.getvalue(), "tall.xlsx")

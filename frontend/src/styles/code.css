@@ -346,7 +346,7 @@
   text-decoration: underline;
   text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent);
   text-underline-offset: 2px;
-  transition: color var(--dur-fast) ease, text-decoration-color var(--dur-fast) ease;
+  transition: color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out);
 }
 
 .md-link:hover {

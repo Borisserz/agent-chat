@@ -15,7 +15,7 @@ import openpyxl
 import xlrd
 from openpyxl.utils.exceptions import InvalidFileException
 
-from .tables import _md_cell
+from .tables import md_cell
 from .types import (
     DocumentCorruptError,
     DocumentEncryptedError,
@@ -57,14 +57,23 @@ def _format_cell(value: Any) -> str:
     if isinstance(value, float):
         return _format_number(value)
     if isinstance(value, datetime):
-        if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
-            return value.strftime("%Y-%m-%d")
-        return value.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
+                return value.strftime("%Y-%m-%d")
+            return value.strftime("%Y-%m-%d %H:%M:%S")
+        except (ValueError, OverflowError):
+            return str(value).replace("\x00", "").strip()
     if isinstance(value, date):
-        return value.strftime("%Y-%m-%d")
+        try:
+            return value.strftime("%Y-%m-%d")
+        except (ValueError, OverflowError):
+            return str(value).replace("\x00", "").strip()
     if isinstance(value, time):
-        return value.strftime("%H:%M:%S")
-    return str(value).strip()
+        try:
+            return value.strftime("%H:%M:%S")
+        except (ValueError, OverflowError):
+            return str(value).replace("\x00", "").strip()
+    return str(value).replace("\x00", "").strip()
 
 
 def _format_xlrd_cell(cell: xlrd.sheet.Cell, datemode: int) -> str:
@@ -72,7 +81,7 @@ def _format_xlrd_cell(cell: xlrd.sheet.Cell, datemode: int) -> str:
     if ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
         return ""
     if ctype == xlrd.XL_CELL_TEXT:
-        return str(cell.value).strip()
+        return str(cell.value).replace("\x00", "").strip()
     if ctype == xlrd.XL_CELL_NUMBER:
         return _format_number(float(cell.value))
     if ctype == xlrd.XL_CELL_BOOLEAN:
@@ -85,7 +94,7 @@ def _format_xlrd_cell(cell: xlrd.sheet.Cell, datemode: int) -> str:
         return _format_cell(dt)
     if ctype == xlrd.XL_CELL_ERROR:
         return xlrd.error_text_from_code.get(cell.value, f"#ERR{cell.value}")
-    return str(cell.value).strip()
+    return str(cell.value).replace("\x00", "").strip()
 
 
 def _collect_sheet_grid(
@@ -132,11 +141,11 @@ def _render_gfm_table(rows: list[list[str]]) -> str:
     header = rows[0]
     body = rows[1:]
     lines = [
-        "| " + " | ".join(_md_cell(c) for c in header) + " |",
+        "| " + " | ".join(md_cell(c) for c in header) + " |",
         "|" + "|".join(["---"] * cols) + "|",
     ]
     for row in body:
-        lines.append("| " + " | ".join(_md_cell(c) for c in row) + " |")
+        lines.append("| " + " | ".join(md_cell(c) for c in row) + " |")
     return "\n".join(lines)
 
 
@@ -182,6 +191,30 @@ def _is_encrypted_error(exc: Exception) -> bool:
     return "encrypted" in msg or "password" in msg
 
 
+def _raw_caps(limits: ParseLimits) -> tuple[int, int]:
+    """Return hard (max_raw_rows, max_raw_cols) caps to defeat sparse-dimension DoS."""
+    return max(limits.max_excel_rows * 20, 10_000), limits.max_excel_cols * 10
+
+
+def _iter_xlsx_rows(
+    ws: Any, *, sheet_name: str, max_raw_rows: int, max_raw_cols: int
+) -> Iterable[Sequence[str]]:
+    ws.reset_dimensions()
+    for raw_row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        if raw_row_idx > max_raw_rows:
+            raise ExcelLimitExceededError(
+                f"Sheet '{sheet_name}' exceeds max scanned rows ({max_raw_rows})."
+            )
+        if len(row) > max_raw_cols:
+            raise ExcelLimitExceededError(
+                f"Sheet '{sheet_name}' exceeds max scanned columns ({max_raw_cols})."
+            )
+        if any(v is not None for v in row):
+            yield [_format_cell(v) for v in row]
+        else:
+            yield ()
+
+
 def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
     wb = None
     try:
@@ -201,11 +234,14 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                 f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
             )
 
+        max_raw_rows, max_raw_cols = _raw_caps(limits)
         collected: list[tuple[str, list[list[str]]]] = []
         for ws in visible_sheets:
-            rows_iter = (
-                [_format_cell(v) for v in row] if any(v is not None for v in row) else ()
-                for row in ws.iter_rows(values_only=True)
+            rows_iter = _iter_xlsx_rows(
+                ws,
+                sheet_name=ws.title,
+                max_raw_rows=max_raw_rows,
+                max_raw_cols=max_raw_cols,
             )
             grid = _collect_sheet_grid(rows_iter, sheet_name=ws.title, limits=limits)
             if grid is not None:
@@ -239,8 +275,17 @@ def _parse_xls_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                 f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
             )
 
+        max_raw_rows, max_raw_cols = _raw_caps(limits)
         collected: list[tuple[str, list[list[str]]]] = []
         for sheet in visible_sheets:
+            if sheet.nrows > max_raw_rows:
+                raise ExcelLimitExceededError(
+                    f"Sheet '{sheet.name}' exceeds max scanned rows ({max_raw_rows})."
+                )
+            if sheet.ncols > max_raw_cols:
+                raise ExcelLimitExceededError(
+                    f"Sheet '{sheet.name}' exceeds max scanned columns ({max_raw_cols})."
+                )
             rows_iter = (
                 [_format_xlrd_cell(cell, wb.datemode) for cell in sheet.row(row_idx)]
                 for row_idx in range(sheet.nrows)

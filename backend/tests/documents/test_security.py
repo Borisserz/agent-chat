@@ -224,8 +224,9 @@ def test_magic_byte_mismatches_and_binary_text() -> None:
 
     # Valid text starting with "MZ-" must be accepted (no bare MZ magic block)
     assert detect_and_validate(b"MZ-100 inventory code\n", "codes.txt", limits) == "txt"
-    # Valid UTF-16 BOM is allowed past raw NUL check
+    # Valid UTF-16 BOM and UTF-32-BE BOM are allowed past raw NUL check
     assert detect_and_validate("Привет".encode("utf-16"), "utf16.txt", limits) == "txt"
+    assert detect_and_validate(b"\x00\x00\xfe\xff" + "Привет".encode("utf-32-be"), "utf32be.txt", limits) == "txt"
 
 
 def test_zip_bomb_and_streaming_cap() -> None:
@@ -286,3 +287,65 @@ def test_validate_image_bytes() -> None:
     assert validate_image_bytes(bomb, 5_000_000) is None
     area_bomb = _make_image("PNG", (5100, 5100))
     assert validate_image_bytes(area_bomb, 5_000_000) is None
+
+
+def test_p0_p1_security_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
+    import openpyxl.xml
+    import app.services.documents.security as sec
+
+    assert openpyxl.xml.DEFUSEDXML is True
+    limits = ParseLimits()
+
+    # Non-.xml/.rels member inside XLSX with XML DTD rejected
+    sneaky_dtd = _minimal_xlsx_bytes(
+        extra={"xl/payload.bin": b'  <!DOCTYPE x [<!ENTITY a "b">]><r>&a;</r>'}
+    )
+    with pytest.raises(ZipBombError):
+        detect_and_validate(sneaky_dtd, "sneaky.xlsx", limits)
+
+    # EBCDIC XML declaration rejected
+    ebcdic_xml = b"\x4c\x6f\xa7\x94" + b"\x40" * 16
+    with pytest.raises(ZipBombError):
+        safe_xml_frombytes(ebcdic_xml)
+    with pytest.raises(ZipBombError):
+        detect_and_validate(_minimal_xlsx_bytes(extra={"xl/ebcdic.xml": ebcdic_xml}), "ebcdic.xlsx", limits)
+
+    # UTF-32-BE and UTF-32-LE XML with DTD rejected
+    for raw_dtd in (
+        b"\x00\x00\x00\x3c" + '<?xml version="1.0"?><!DOCTYPE x><r/>'.encode("utf-32-be")[4:],
+        b"\x3c\x00\x00\x00" + '<?xml version="1.0"?><!DOCTYPE x><r/>'.encode("utf-32-le")[4:],
+    ):
+        with pytest.raises(ZipBombError):
+            safe_xml_frombytes(raw_dtd)
+
+    # Spoofed info.file_size = 0 still caught by cumulative uncompressed cap in _validate_xlsx
+    monkeypatch.setattr(sec, "MAX_ZIP_UNCOMPRESSED_BYTES", 200)
+    monkeypatch.setattr(sec, "_DEFAULT_MEMBER_MAX_BYTES", 1000)
+    real_open = sec.open_safe_zip
+
+    def open_with_spoofed_size(data: bytes) -> zipfile.ZipFile:
+        zf = real_open(data)
+        for info in zf.infolist():
+            info.file_size = 0
+        return zf
+
+    monkeypatch.setattr(sec, "open_safe_zip", open_with_spoofed_size)
+    with pytest.raises(ZipBombError):
+        detect_and_validate(_minimal_xlsx_bytes(extra={"xl/big.bin": b"A" * 500}), "spoof_size.xlsx", limits)
+    monkeypatch.undo()
+
+    # Encrypted DOCX (OLE2 magic) raises DocumentEncryptedError
+    with pytest.raises(DocumentEncryptedError):
+        detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1encrypted", "secret.docx", limits)
+
+    # Duplicate [Content_Types].xml where the second entry references vbaProject is blocked
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr(
+            "[Content_Types].xml",
+            b'<Types><Override PartName="/word/vbaProject.bin" ContentType="application/octet-stream"/></Types>',
+        )
+        zf.writestr("word/document.xml", b"<w:document/>")
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(buf.getvalue(), "dup_ct.docx", limits)

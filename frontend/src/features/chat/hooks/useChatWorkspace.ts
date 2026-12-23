@@ -12,7 +12,11 @@ import {
   estimateMessagesTokens,
   estimateTextTokens,
 } from "../lib/contextEstimate";
-import { isImageDocument, sumDocumentTokens } from "../lib/documents";
+import {
+  effectiveDocumentContextBudget,
+  isImageDocument,
+  summarizeDocumentContext,
+} from "../lib/documents";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
@@ -32,11 +36,19 @@ export function useChatWorkspace(userId: string | null) {
   const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
-  const prevComposerBusyRef = useRef(false);
+  const prevBusyStateRef = useRef<{ chatId: string | null; busy: boolean }>({
+    chatId: null,
+    busy: false,
+  });
+  const ephemeralChatIdRef = useRef<string | null>(null);
+  const ensureChatPromiseRef = useRef<Promise<string | null> | null>(null);
+  const workspaceSwitchGenRef = useRef(0);
+  const [creatingChat, setCreatingChat] = useState(false);
 
   const history = useChatHistory({ userId, showToast });
   const msgsRef = useRef(history.msgs);
   msgsRef.current = history.msgs;
+  const activeChatIdRef = history.activeChatIdRef;
 
   const folders = useChatFolders({
     showToast,
@@ -53,13 +65,60 @@ export function useChatWorkspace(userId: string | null) {
         ),
       );
       setPreviewDoc((prev) => (prev?.id === docId ? null : prev));
+      setContextTokens(null);
     },
     [history.setMsgs],
   );
 
+  const ensureActiveChatId = useCallback(async (): Promise<string | null> => {
+    if (activeChatIdRef.current) return activeChatIdRef.current;
+    if (ensureChatPromiseRef.current) return ensureChatPromiseRef.current;
+
+    const gen = workspaceSwitchGenRef.current;
+    setCreatingChat(true);
+    const promise: Promise<string | null> = chatApi
+      .create()
+      .then((created) => {
+        if (workspaceSwitchGenRef.current !== gen) {
+          void chatApi.remove(created.id).catch(() => {});
+          return null;
+        }
+        // Only adopt the newly created chat if the user hasn't opened another one meanwhile.
+        if (activeChatIdRef.current === null) {
+          ephemeralChatIdRef.current = created.id;
+          history.setActiveChatId(created.id);
+          return created.id;
+        }
+        void chatApi.remove(created.id).catch(() => {});
+        return activeChatIdRef.current;
+      })
+      .finally(() => {
+        if (ensureChatPromiseRef.current === promise) {
+          ensureChatPromiseRef.current = null;
+          setCreatingChat(false);
+        }
+      });
+
+    ensureChatPromiseRef.current = promise;
+    return promise;
+  }, [activeChatIdRef, history.setActiveChatId]);
+
+  useEffect(() => () => {
+    workspaceSwitchGenRef.current += 1;
+    const ephemeralId = ephemeralChatIdRef.current;
+    ephemeralChatIdRef.current = null;
+    ensureChatPromiseRef.current = null;
+    if (ephemeralId) {
+      void chatApi.remove(ephemeralId).catch(() => {});
+    }
+  }, []);
+
   const documents = useChatDocuments({
     activeChatId: history.activeChatId,
+    activeChatIdRef,
     setActiveChatId: history.setActiveChatId,
+    ensureChatId: ensureActiveChatId,
+    ephemeralChatIdRef,
     hasMessages: () => msgsRef.current.length > 0,
     config,
     showToast,
@@ -83,6 +142,9 @@ export function useChatWorkspace(userId: string | null) {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
         setSidebarCollapsed(true);
       }
+      workspaceSwitchGenRef.current += 1;
+      ensureChatPromiseRef.current = null;
+      setCreatingChat(false);
       documents.clearForChatSwitch();
       setContextTokens(null);
       setPreviewDoc(null);
@@ -163,16 +225,20 @@ export function useChatWorkspace(userId: string | null) {
 
   const deleteChat = useCallback(
     (chatId: string) => {
-      history.deleteChat(chatId, () => {
-        session.detach(chatId);
-        if (history.activeChatId === chatId) {
+      history.deleteChat(chatId, (deletedChatId, wasActive) => {
+        session.detach(deletedChatId);
+        if (wasActive) {
+          workspaceSwitchGenRef.current += 1;
+          ensureChatPromiseRef.current = null;
+          setCreatingChat(false);
           documents.clearForChatSwitch();
+          setContextTokens(null);
           setPreviewDoc(null);
           setDocsDrawerOpen(false);
         }
       });
     },
-    [documents.clearForChatSwitch, history.activeChatId, history.deleteChat, session.detach],
+    [documents.clearForChatSwitch, history.deleteChat, session.detach],
   );
 
   const composerBusy = Boolean(
@@ -182,12 +248,18 @@ export function useChatWorkspace(userId: string | null) {
         history.msgs.some((msg) => msg.pending)),
   );
 
-  // Sync message_seq / updated document list once a turn finishes streaming.
+  // Sync message_seq / updated document list once a turn finishes streaming in the same chat.
   useEffect(() => {
-    if (prevComposerBusyRef.current && !composerBusy && history.activeChatId) {
+    const prev = prevBusyStateRef.current;
+    if (
+      prev.busy &&
+      !composerBusy &&
+      prev.chatId &&
+      prev.chatId === history.activeChatId
+    ) {
       void documents.refreshDocuments(history.activeChatId);
     }
-    prevComposerBusyRef.current = composerBusy;
+    prevBusyStateRef.current = { chatId: history.activeChatId, busy: composerBusy };
   }, [composerBusy, documents.refreshDocuments, history.activeChatId]);
 
   // Auto-close drawer when last document is removed.
@@ -199,16 +271,26 @@ export function useChatWorkspace(userId: string | null) {
 
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
-  const maxVisionImages = config.vision_max_images_per_turn ?? 4;
-  const documentTokens = useMemo(
+  const modelContextWindow = config.model_context_window ?? 40_000;
+  const maxVisionImages = documents.limits.maxVisionImages;
+  const effectiveMaxDocTokens = useMemo(
     () =>
-      sumDocumentTokens(
-        documents.allDocuments,
+      effectiveDocumentContextBudget(
         documents.limits.maxContextTokens,
+        modelContextWindow,
+      ),
+    [documents.limits.maxContextTokens, modelContextWindow],
+  );
+  const documentSummary = useMemo(
+    () =>
+      summarizeDocumentContext(
+        documents.allDocuments,
+        effectiveMaxDocTokens,
         maxVisionImages,
       ),
-    [documents.allDocuments, documents.limits.maxContextTokens, maxVisionImages],
+    [documents.allDocuments, effectiveMaxDocTokens, maxVisionImages],
   );
+  const documentTokens = documentSummary.cappedTotal;
   const contextEstimate = useMemo(() => {
     const draftTokens = draft ? estimateTextTokens(draft) : 0;
     const localChatTokens = historyTokens + draftTokens;
@@ -217,12 +299,13 @@ export function useChatWorkspace(userId: string | null) {
       !draft && contextTokens != null && documentTokens === 0
         ? Math.max(contextTokens, historyTokens)
         : localChatTokens;
-    return buildContextEstimate(chatTokens, config.model_context_window ?? 40_000, documentTokens);
-  }, [historyTokens, draft, contextTokens, config.model_context_window, documentTokens]);
+    return buildContextEstimate(chatTokens, modelContextWindow, documentTokens);
+  }, [historyTokens, draft, contextTokens, modelContextWindow, documentTokens]);
 
   const overLimit = draft.trim().length > config.message_max_length;
   const canSend =
     !composerBusy &&
+    !creatingChat &&
     !documents.hasUploading &&
     !overLimit &&
     (draft.trim().length > 0 || documents.readyPending.length > 0);
@@ -231,6 +314,9 @@ export function useChatWorkspace(userId: string | null) {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setSidebarCollapsed(true);
     }
+    workspaceSwitchGenRef.current += 1;
+    ensureChatPromiseRef.current = null;
+    setCreatingChat(false);
     documents.clearForChatSwitch();
     history.startNewChat();
     setDraft("");
@@ -291,12 +377,49 @@ export function useChatWorkspace(userId: string | null) {
     void session.send(draft, {
       documentIds: docIds,
       attachments: readyDocs,
+      ensureChatId: ensureActiveChatId,
       onSent: (chatId) => {
         documents.promoteEphemeralChat(chatId);
         if (docIds.length > 0) documents.markPendingSent(docIds);
       },
+      onSendFailed: (chatId) => {
+        if (
+          ephemeralChatIdRef.current === chatId &&
+          msgsRef.current.length === 0 &&
+          documents.allDocuments.length === 0 &&
+          documents.pending.length === 0
+        ) {
+          ephemeralChatIdRef.current = null;
+          if (activeChatIdRef.current === chatId) {
+            history.setActiveChatId(null);
+          }
+          void chatApi
+            .remove(chatId)
+            .catch(() => {})
+            .finally(() => {
+              void history.refreshHistory().catch(() => {});
+            });
+        }
+      },
+      onUsage: (chatId, tokens) => {
+        if (activeChatIdRef.current === chatId) {
+          setContextTokens(tokens);
+        }
+      },
     });
-  }, [documents.markPendingSent, documents.promoteEphemeralChat, documents.readyPending, draft, session.send]);
+  }, [
+    activeChatIdRef,
+    documents.allDocuments.length,
+    documents.markPendingSent,
+    documents.pending.length,
+    documents.promoteEphemeralChat,
+    documents.readyPending,
+    draft,
+    ensureActiveChatId,
+    history.refreshHistory,
+    history.setActiveChatId,
+    session.send,
+  ]);
   const stopActive = useCallback(
     () => session.stop(history.activeChatId),
     [history.activeChatId, session.stop],
@@ -318,6 +441,8 @@ export function useChatWorkspace(userId: string | null) {
     composerBusy,
     otherBusyIds,
     contextEstimate,
+    effectiveMaxDocTokens,
+    maxVisionImages,
     focusMessageId,
     overLimit,
     canSend,

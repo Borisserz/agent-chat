@@ -1,6 +1,7 @@
 /** Marked-based GFM Markdown parser with code-block extraction and streaming stabilization. */
 
 import { Marked, type Token, type Tokens } from "marked";
+import { FEATURES } from "../../core/config";
 import { escapeHtml, isSafeDocumentImageSrc } from "../../core/sanitize";
 import { matchInlineMath, renderMathExpression } from "./math";
 
@@ -25,7 +26,7 @@ function alignClass(align: Tokens.TableCell["align"]): string {
 }
 
 const SAFE_DOC_INLINE_TAG_RE = /^(?:<br\s*\/?>|<\/?(?:sup|sub|b|i)>)$/i;
-const HTML_COMMENT_RE = /^<!--[\s\S]*-->$/;
+const HTML_COMMENT_RE = /^<!--[\s\S]*?-->$/;
 const CALLOUT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i;
 
 const CALLOUT_META: Record<string, { cls: string; label: string }> = {
@@ -112,7 +113,7 @@ const mathInlineExt = {
   },
 };
 
-function createMarkedInstance(allowDocumentImages: boolean): Marked {
+function createMarkedInstance(allowDocumentImages: boolean, documentId?: string): Marked {
   const instance = new Marked({ gfm: true, breaks: true });
   if (allowDocumentImages) {
     instance.use({ extensions: [docMarkerBlock, mathBlockExt, mathInlineExt] });
@@ -124,6 +125,13 @@ function createMarkedInstance(allowDocumentImages: boolean): Marked {
         return `<h${level} class="src-h">${this.parser.parseInline(tokens)}</h${level}>`;
       },
       paragraph(this, { tokens }: Tokens.Paragraph) {
+        if (allowDocumentImages) {
+          const nonSpace = tokens.filter((t) => !(t.type === "text" && !t.raw.trim()));
+          if (nonSpace.length === 1 && nonSpace[0].type === "image") {
+            const rendered = this.image(nonSpace[0] as Tokens.Image);
+            if (rendered.startsWith("<figure")) return rendered;
+          }
+        }
         return `<p class="src-p">${this.parser.parseInline(tokens)}</p>`;
       },
       blockquote(this, { tokens }: Tokens.Blockquote) {
@@ -215,8 +223,13 @@ function createMarkedInstance(allowDocumentImages: boolean): Marked {
         return `<a class="md-link" href="${escapeHtml(safeHref)}"${titleAttr}${externalAttrs}>${label}</a>`;
       },
       image({ href, text, title }: Tokens.Image) {
-        if (allowDocumentImages && isSafeDocumentImageSrc(href)) {
-          const safeSrc = escapeHtml(href.trim());
+        if (allowDocumentImages && isSafeDocumentImageSrc(href, documentId)) {
+          const trimmed = href.trim();
+          const resolvedSrc =
+            FEATURES.apiBaseUrl && trimmed.startsWith("/api/documents/")
+              ? `${FEATURES.apiBaseUrl}${trimmed}`
+              : trimmed;
+          const safeSrc = escapeHtml(resolvedSrc);
           const safeAlt = escapeHtml(text || "");
           const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
           const caption = safeAlt ? `<figcaption class="md-doc-caption">${safeAlt}</figcaption>` : "";
@@ -413,12 +426,16 @@ function stabilizeTrailingProse(normalized: string): string {
 
 export function parseMarkdownBlocks(
   raw: string,
-  opts: { streaming?: boolean; allowDocumentImages?: boolean } = {},
+  opts: { streaming?: boolean; allowDocumentImages?: boolean; documentId?: string } = {},
 ): MarkdownBlock[] {
   const normalized = (raw || "").replace(/\r\n/g, "\n");
   if (!normalized.trim()) return [];
 
-  const renderer = opts.allowDocumentImages ? documentMarkedInstance : markedInstance;
+  const renderer = opts.allowDocumentImages
+    ? opts.documentId !== undefined
+      ? createMarkedInstance(true, opts.documentId)
+      : documentMarkedInstance
+    : markedInstance;
   const stabilized = opts.streaming ? stabilizeTrailingProse(normalized) : normalized;
   const input = normalizeTableCodePipes(stabilized);
   const tokens: Token[] = renderer.lexer(input);

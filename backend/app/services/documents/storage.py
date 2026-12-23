@@ -76,7 +76,10 @@ class LocalDocumentStorage:
     def delete_prefix(self, prefix: str) -> None:
         target = self._resolve_key(prefix)
         if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
+            try:
+                shutil.rmtree(target)
+            except FileNotFoundError:
+                pass
         elif target.exists():
             target.unlink(missing_ok=True)
 

@@ -1,6 +1,7 @@
 /** Safe click-to-inspect modal for parsed documents and images (supports read-only mode). */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../../styles/document-preview.css";
 import { documentApi } from "../../api";
 import { getErrorMessage, isAbortError } from "../../core/errors";
 import type { DocumentDetail, DocumentPublic } from "../../types/chat";
@@ -36,7 +37,23 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [deleting, setDeleting] = useState(false);
+  const [imgStatus, setImgStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const lastDocRef = useRef<DocumentPublic | null>(null);
+  const lastDetailRef = useRef<DocumentDetail | null>(null);
+  const docIdRef = useRef<string | null>(doc?.id ?? null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  if (doc) {
+    lastDocRef.current = doc;
+  }
+  docIdRef.current = doc?.id ?? null;
+
   const docIsImage = doc ? isImageDocument(doc) : false;
+
+  useEffect(() => {
+    if (!doc || !docIsImage) return;
+    setImgStatus("loading");
+  }, [doc?.id, docIsImage, reloadNonce]);
 
   useEffect(() => {
     if (!doc || docIsImage) {
@@ -55,6 +72,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       .get(doc.id, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
+          lastDetailRef.current = res;
           setDetail(res);
         }
       })
@@ -74,16 +92,27 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
 
   const handleDelete = useCallback(async () => {
     if (!doc || !onDelete || deleting) return;
+    const targetId = doc.id;
     setDeleting(true);
     try {
       const removed = await onDelete(doc);
-      if (removed) onClose();
+      if (removed && docIdRef.current === targetId) onClose();
     } finally {
       setDeleting(false);
     }
   }, [deleting, doc, onClose, onDelete]);
 
-  const shown = docIsImage ? doc : (detail ?? doc);
+  const activeDoc = doc ?? lastDocRef.current;
+  const activeIsImage = activeDoc ? isImageDocument(activeDoc) : false;
+  const currentDetail =
+    detail?.id === doc?.id
+      ? detail
+      : !doc && lastDetailRef.current?.id === activeDoc?.id
+        ? lastDetailRef.current
+        : null;
+  const isLoading = loading || Boolean(doc && !docIsImage && !error && !currentDetail);
+
+  const shown = activeIsImage ? activeDoc : (currentDetail ?? activeDoc);
   const isImage = shown ? isImageDocument(shown) : false;
   const isSpreadsheet = shown ? isSpreadsheetDocument(shown) : false;
   const isWide = isImage || isSpreadsheet;
@@ -92,15 +121,15 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
     ? resolveDocumentPreviewMode(shown.ext || shown.original_filename)
     : "document";
   const markdownDoc = useMemo(() => {
-    if (isImage || !detail || previewMode !== "markdown") return null;
-    return parseMarkdownFrontmatter(detail.parsed_markdown);
-  }, [detail, isImage, previewMode]);
+    if (isImage || !currentDetail || previewMode !== "markdown") return null;
+    return parseMarkdownFrontmatter(currentDetail.parsed_markdown);
+  }, [currentDetail, isImage, previewMode]);
 
   const headerActions = shown ? (
     <>
-      {!isImage && detail?.parsed_markdown ? (
+      {!isImage && currentDetail?.parsed_markdown ? (
         <CopyButton
-          text={detail.parsed_markdown}
+          text={currentDetail.parsed_markdown}
           label="Копировать"
           copiedLabel="Скопировано"
           revealLabel
@@ -142,6 +171,8 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
     <DialogShell
       open={Boolean(doc)}
       onClose={onClose}
+      initialFocusRef={closeButtonRef}
+      closeButtonRef={closeButtonRef}
       eyebrow={formatLabel || (isImage ? "IMG" : "Документ")}
       title={shown?.original_filename ?? "Файл"}
       headerActions={headerActions}
@@ -166,15 +197,38 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
 
           {isImage ? (
             <div className="doc-image-lightbox">
-              <img
-                className="doc-image-lightbox-img"
-                src={documentApi.previewUrl(shown.id, "full")}
-                alt={shown.original_filename}
-              />
+              {imgStatus === "loading" ? (
+                <div className="doc-preview-skeleton" aria-busy="true" aria-label="Загрузка изображения">
+                  <Skeleton width="100%" height={280} radius={10} />
+                </div>
+              ) : null}
+              {imgStatus === "error" ? (
+                <div className="doc-preview-error">
+                  <p className="err">Не удалось загрузить изображение</p>
+                  <button
+                    type="button"
+                    className="msg-retry-btn"
+                    onClick={() => setReloadNonce((n) => n + 1)}
+                  >
+                    <IconRotateCcw size={13} />
+                    <span>Повторить</span>
+                  </button>
+                </div>
+              ) : (
+                <img
+                  key={`${shown.id}-${reloadNonce}`}
+                  className="doc-image-lightbox-img"
+                  src={documentApi.previewUrl(shown.id, "full")}
+                  alt={shown.original_filename}
+                  hidden={imgStatus !== "loaded"}
+                  onLoad={() => setImgStatus("loaded")}
+                  onError={() => setImgStatus("error")}
+                />
+              )}
             </div>
           ) : (
             <div className="doc-preview-sheet">
-              {loading ? (
+              {isLoading ? (
                 <div className="doc-preview-skeleton" aria-busy="true" aria-label="Загрузка документа">
                   <Skeleton width="64%" height={18} />
                   <Skeleton width="100%" height={13} />
@@ -195,10 +249,10 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                     <span>Повторить</span>
                   </button>
                 </div>
-              ) : detail ? (
-                detail.parsed_markdown.trim() ? (
+              ) : currentDetail ? (
+                currentDetail.parsed_markdown.trim() ? (
                   previewMode === "plain" ? (
-                    <pre className="doc-preview-plain">{detail.parsed_markdown}</pre>
+                    <pre className="doc-preview-plain">{currentDetail.parsed_markdown}</pre>
                   ) : previewMode === "markdown" && markdownDoc ? (
                     <div className="doc-preview-markdown">
                       {markdownDoc.entries.length > 0 ? (
@@ -215,6 +269,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                         <MarkdownRenderer
                           text={markdownDoc.body}
                           allowDocumentImages
+                          documentId={currentDetail.id}
                           className="doc-preview-prose"
                           onCopied={() => showToast?.("Код скопирован", "ok", 1800)}
                         />
@@ -223,8 +278,9 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                   ) : (
                     <div className="doc-preview-markdown">
                       <MarkdownRenderer
-                        text={detail.parsed_markdown}
+                        text={currentDetail.parsed_markdown}
                         allowDocumentImages
+                        documentId={currentDetail.id}
                         className="doc-preview-prose"
                         onCopied={() => showToast?.("Код скопирован", "ok", 1800)}
                       />

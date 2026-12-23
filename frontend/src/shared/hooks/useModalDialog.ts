@@ -70,7 +70,9 @@ export function useModalDialog({
     const handleKey = (event: KeyboardEvent) => {
       if (openModalStack[openModalStack.length - 1] !== modalId) return;
       if (event.key === "Escape") {
+        if (event.repeat) return;
         event.preventDefault();
+        event.stopPropagation();
         onCloseRef.current();
         return;
       }

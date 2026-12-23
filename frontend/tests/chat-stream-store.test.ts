@@ -344,4 +344,97 @@ describe("chat/lib/chatStreamStore", () => {
     assert.equal(payloads[2].message, "");
     assert.equal(h.getActiveMsgs()[4].text, "Проанализируй прикреплённые файлы.");
   });
+
+  it("defers clearDraft, onSent, and persistChatTurn until POST /api/chat resolves", async () => {
+    const sendGate = deferred<Response>();
+    let sentChatId: string | null = null;
+    const h = makeHarness({
+      api: {
+        send: () => sendGate.promise,
+      },
+    });
+    h.setActiveChatId("c-defer");
+
+    const sendPromise = h.store.send("Черновик", {
+      onSent: (chatId) => {
+        sentChatId = chatId;
+      },
+    });
+    await Promise.resolve();
+    assert.equal(h.getDraftClears(), 0);
+    assert.equal(sentChatId, null);
+    assert.equal(h.persisted.length, 0);
+
+    sendGate.resolve(new Response(""));
+    await sendPromise;
+    assert.equal(h.getDraftClears(), 1);
+    assert.equal(sentChatId, "c-defer");
+    assert.equal(h.persisted.length, 2);
+    assert.equal(h.persisted[0].titleSource, "Черновик");
+  });
+
+  it("keeps draft, skips onSent, restores messages, and notifies onSendFailed when POST /api/chat fails", async () => {
+    let sentCalled = false;
+    let failedChatId: string | null = null;
+    const h = makeHarness({
+      api: {
+        send: async () => {
+          throw new Error("network down");
+        },
+      },
+    });
+    h.setActiveChatId("c-fail");
+    const existing: ChatMsg[] = [{ id: "u0", role: "user", text: "Ранее" }];
+    h.setActiveMsgs(existing);
+
+    await h.store.send("Новый", {
+      ensureChatId: async () => "c-fail",
+      onSent: () => {
+        sentCalled = true;
+      },
+      onSendFailed: (chatId) => {
+        failedChatId = chatId;
+      },
+    });
+
+    assert.equal(h.getDraftClears(), 0);
+    assert.equal(sentCalled, false);
+    assert.equal(failedChatId, "c-fail");
+    assert.equal(h.persisted.length, 0);
+    assert.deepEqual(h.getActiveMsgs(), existing);
+    assert.equal(h.toasts.length, 1);
+  });
+
+  it("uses shared ensureChatId and forwards SSE done token usage", async () => {
+    let createCalls = 0;
+    let ensureCalls = 0;
+    let reportedUsage: { chatId: string; tokens: number } | null = null;
+    const h = makeHarness({
+      api: {
+        create: async () => {
+          createCalls += 1;
+          return { id: "should-not-create" };
+        },
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "ok" });
+        onEvent({ type: "done", prompt_tokens: 1234, total_tokens: 1500 });
+      },
+    });
+
+    await h.store.send("Привет", {
+      ensureChatId: async () => {
+        ensureCalls += 1;
+        h.setActiveChatId("shared-1");
+        return "shared-1";
+      },
+      onUsage: (chatId, tokens) => {
+        reportedUsage = { chatId, tokens };
+      },
+    });
+
+    assert.equal(createCalls, 0);
+    assert.equal(ensureCalls, 1);
+    assert.deepEqual(reportedUsage, { chatId: "shared-1", tokens: 1234 });
+  });
 });

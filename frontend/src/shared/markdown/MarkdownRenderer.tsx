@@ -8,13 +8,15 @@ import { parseMarkdownBlocks } from "./parser";
 const MdHtmlBlock = memo(function MdHtmlBlock({
   html,
   allowDocumentImages,
+  documentId,
 }: {
   html: string;
   allowDocumentImages: boolean;
+  documentId?: string;
 }) {
   const safeHtml = useMemo(
-    () => (allowDocumentImages ? sanitizeDocumentHtml(html) : sanitizeHtml(html)),
-    [html, allowDocumentImages],
+    () => (allowDocumentImages ? sanitizeDocumentHtml(html, documentId) : sanitizeHtml(html)),
+    [html, allowDocumentImages, documentId],
   );
   return (
     <div
@@ -28,6 +30,7 @@ type Props = {
   text: string;
   streaming?: boolean;
   allowDocumentImages?: boolean;
+  documentId?: string;
   className?: string;
   onCopied?: () => void;
 };
@@ -36,12 +39,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   text,
   streaming = false,
   allowDocumentImages = false,
+  documentId,
   className = "",
   onCopied,
 }: Props) {
   const blocks = useMemo(
-    () => parseMarkdownBlocks(text || "", { streaming, allowDocumentImages }),
-    [text, streaming, allowDocumentImages],
+    () => parseMarkdownBlocks(text || "", { streaming, allowDocumentImages, documentId }),
+    [text, streaming, allowDocumentImages, documentId],
   );
 
   return (
@@ -63,6 +67,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             key={block.key}
             html={block.html}
             allowDocumentImages={allowDocumentImages}
+            documentId={documentId}
           />
         ),
       )}

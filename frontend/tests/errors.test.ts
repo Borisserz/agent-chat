@@ -18,6 +18,9 @@ describe("core/errors", () => {
     const empty = new ApiError(500, "");
     assert.equal(empty.detail, "HTTP 500");
     assert.equal(empty.message, "HTTP 500");
+
+    const coded = new ApiError(400, "Лимит", { error_code: "chat_file_limit" }, "chat_file_limit");
+    assert.equal(coded.errorCode, "chat_file_limit");
   });
 
   it("formats string, FastAPI validation array, and fallback details", () => {

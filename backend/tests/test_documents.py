@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import shutil
@@ -30,15 +31,19 @@ from sqlalchemy import create_engine, text
 from app.agent.graph import active_document_context, active_vision_parts, build_graph
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
+from app.core.locks import chat_advisory_lock
 from app.main import create_app
 from app.models.document import Document
 from app.services.documents.service import (
+    _allocate_budgets,
+    _persist_chat_artifact,
     build_document_context_block,
     build_vision_context_parts,
     effective_document_context_budget,
     sanitize_display_filename,
     select_vision_images,
 )
+from app.services.generation import GenerationStartError
 from app.services.documents.storage import LocalDocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
 
@@ -1288,7 +1293,7 @@ def test_generation_validates_documents_before_inserting_user_message(
             json={"chat_id": chat_id, "message": "Привет", "document_ids": [missing_doc_id]},
         )
 
-    assert res.status_code == 503
+    assert res.status_code == 404
     assert "Документ не найден" in res.json()["detail"]
     detail = client.get(f"/api/chats/{chat_id}").json()
     assert detail["messages"] == []
@@ -1420,3 +1425,314 @@ def test_excel_upload_context_admin_and_limits(
     assert {d["id"] for d in body["documents"]} == {xlsx_id, xls_id}
     assert {d["id"] for d in body["messages"][0]["attachments"]} == {xlsx_id, xls_id}
     assert user["id"]
+
+
+def test_retry_after_failed_generation_keeps_messages_and_attachments(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, _ = doc_client
+    _signup(client, "retry-after-fail")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    upload = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("notes.txt", "Важный факт: ответ 42.".encode("utf-8"), "text/plain")},
+    )
+    assert upload.status_code == 201, upload.text
+    doc_id = upload.json()["id"]
+
+    # First attempt fails before checkpointing.
+    fake_graph.fail_before_checkpoint = True
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Первый запрос", "document_ids": [doc_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+    assert '"type": "error"' in body
+
+    after_fail = client.get(f"/api/chats/{chat_id}").json()
+    assert after_fail["messages"] == []
+    assert after_fail["documents"][0]["message_seq"] is None
+
+    # Second attempt succeeds with clean seqs, full bot reply, and intact attachment binding.
+    fake_graph.fail_before_checkpoint = False
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Повторный запрос", "document_ids": [doc_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+    assert "echo:Повторный запрос" in body
+
+    after_retry = client.get(f"/api/chats/{chat_id}").json()
+    assert [(m["seq"], m["role"], m["text"]) for m in after_retry["messages"]] == [
+        (0, "user", "Повторный запрос"),
+        (1, "bot", "echo:Повторный запрос"),
+    ]
+    assert [a["id"] for a in after_retry["messages"][0]["attachments"]] == [doc_id]
+    assert after_retry["documents"][0]["message_seq"] == 0
+
+
+def test_persist_chat_artifact_cleans_up_on_cancelled_error(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+    tmp_path: Path,
+) -> None:
+    client, _, _ = doc_client
+    user = _signup(client, "cancel-persist")
+    chat_id = UUID(client.post("/api/chats", json={}).json()["id"])
+    user_id = UUID(user["id"])
+
+    storage = LocalDocumentStorage(tmp_path / "cancel_cleanup")
+    doc_id = uuid4()
+    doc_dir_prefix = f"{chat_id}/{doc_id}"
+    main_key = f"{doc_dir_prefix}.png"
+    thumb_key = f"{doc_dir_prefix}/thumb.webp"
+    doc = Document(
+        id=doc_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        message_seq=None,
+        original_filename="photo.png",
+        ext=".png",
+        mime_type="image/png",
+        size_bytes=8,
+        sha256="a" * 64,
+        storage_key=main_key,
+        status="ready",
+        kind="image",
+        parsed_markdown="",
+        char_count=0,
+        token_estimate=100,
+        warnings=[],
+        images=[],
+    )
+
+    async def _run() -> None:
+        async with AsyncSessionLocal() as db:
+            with patch.object(db, "commit", side_effect=asyncio.CancelledError):
+                with pytest.raises(asyncio.CancelledError):
+                    await _persist_chat_artifact(
+                        db,
+                        chat_id=chat_id,
+                        max_files=10,
+                        storage=storage,
+                        files_to_write=[(main_key, b"12345678"), (thumb_key, b"webp")],
+                        rollback_prefix=doc_dir_prefix,
+                        doc=doc,
+                    )
+
+    assert client.portal is not None
+    client.portal.call(_run)
+
+    leftover = [p for p in (tmp_path / "cancel_cleanup").rglob("*") if p.is_file()]
+    assert leftover == []
+    assert _count_docs_in_db(str(chat_id)) == 0
+
+
+def test_allocate_budgets_reserves_asymmetric_min_needs() -> None:
+    # Doc 0 has a large min_need (long filename XML overhead); Doc 1 has a small min_need.
+    needs = [300, 300]
+    min_needs = [120, 40]
+    # Total budget = 201 => 1 separator + 200 usable tokens.
+    alloc = _allocate_budgets(needs, min_needs, 201)
+    assert alloc[0] >= min_needs[0]
+    assert alloc[1] >= min_needs[1]
+    assert alloc == [140, 60]
+    assert sum(alloc) + 1 == 201
+
+
+def test_delete_document_rechecks_archived_chat_under_lock(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, upload_dir = doc_client
+    _signup(client, "del-race-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    upload = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("keep.txt", "Данные".encode("utf-8"), "text/plain")},
+    )
+    assert upload.status_code == 201
+    doc_id = upload.json()["id"]
+
+    # Simulate chat being soft-deleted between the initial lookup and acquiring the advisory lock.
+    from app.services.documents.service import get_user_document as real_get_user_document
+
+    calls = 0
+
+    async def _racy_get_user_document(db, user_id, document_id):
+        nonlocal calls
+        calls += 1
+        doc = await real_get_user_document(db, user_id, document_id)
+        if calls == 2:
+            _set_chat_deleted_at(chat_id, datetime.now(timezone.utc))
+            return await real_get_user_document(db, user_id, document_id)
+        return doc
+
+    with patch("app.api.routers.documents.get_user_document", side_effect=_racy_get_user_document):
+        res = client.delete(f"/api/documents/{doc_id}")
+
+    assert res.status_code == 404
+    assert _count_docs_in_db(chat_id) == 1
+    assert any(doc_id in str(p) for p in upload_dir.rglob("*.txt"))
+
+
+def test_parallel_contextvar_isolation_across_concurrent_chats(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+    user = _signup(client, "parallel-ctx")
+    chat_a = client.post("/api/chats", json={}).json()["id"]
+    chat_b = client.post("/api/chats", json={}).json()["id"]
+
+    doc_a = client.post(
+        f"/api/chats/{chat_a}/documents",
+        files={"file": ("a.txt", "UNIQUE_ALPHA_MARKER".encode("utf-8"), "text/plain")},
+    )
+    doc_b = client.post(
+        f"/api/chats/{chat_b}/documents",
+        files={"file": ("b.txt", "UNIQUE_BETA_MARKER".encode("utf-8"), "text/plain")},
+    )
+    assert doc_a.status_code == 201 and doc_b.status_code == 201
+
+    doc_a_id = UUID(doc_a.json()["id"])
+    doc_b_id = UUID(doc_b.json()["id"])
+    user_id = UUID(user["id"])
+
+    async def _run() -> dict[str, str]:
+        barrier = asyncio.Event()
+        entered = 0
+        seen: dict[str, str] = {}
+
+        class BarrierGraph:
+            def __init__(self) -> None:
+                self.threads: dict[str, list[Any]] = {}
+
+            async def aget_state(self, config: dict[str, Any]) -> FakeSnapshot:
+                return FakeSnapshot(self.threads.get(config["configurable"]["thread_id"], []))
+
+            async def astream(
+                self,
+                payload: dict[str, Any],
+                config: dict[str, Any],
+                stream_mode: list[str] | None = None,
+            ) -> AsyncIterator[tuple[str, Any]]:
+                nonlocal entered
+                tid = config["configurable"]["thread_id"]
+                entered += 1
+                if entered == 2:
+                    barrier.set()
+                await asyncio.wait_for(barrier.wait(), timeout=5.0)
+                seen[tid] = active_document_context.get()
+                user_text = payload["messages"][0]["content"]
+                yield ("messages", (AIMessageChunk(content=f"ok:{user_text}"), {}))
+                self.threads[tid] = [
+                    HumanMessage(content=user_text),
+                    AIMessage(content=f"ok:{user_text}"),
+                ]
+                yield ("values", {"messages": self.threads[tid]})
+
+        from app.services.generation import GenerationHub
+
+        hub = GenerationHub()
+        graph = BarrierGraph()
+        gen_a, gen_b = await asyncio.gather(
+            hub.start(
+                chat_id=UUID(chat_a),
+                user_id=user_id,
+                message="hi a",
+                graph=graph,
+                checkpointer=None,
+                document_ids=[doc_a_id],
+            ),
+            hub.start(
+                chat_id=UUID(chat_b),
+                user_id=user_id,
+                message="hi b",
+                graph=graph,
+                checkpointer=None,
+                document_ids=[doc_b_id],
+            ),
+        )
+        await asyncio.gather(gen_a.finished.wait(), gen_b.finished.wait())
+        return seen
+
+    assert client.portal is not None
+    seen = client.portal.call(_run)
+
+    assert "UNIQUE_ALPHA_MARKER" in seen[chat_a]
+    assert "UNIQUE_BETA_MARKER" not in seen[chat_a]
+    assert "UNIQUE_BETA_MARKER" in seen[chat_b]
+    assert "UNIQUE_ALPHA_MARKER" not in seen[chat_b]
+
+
+def test_generation_start_returns_409_and_404(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+    user = _signup(client, "start-status-codes")
+    chat_id = UUID(client.post("/api/chats", json={}).json()["id"])
+    user_id = UUID(user["id"])
+
+    from app.services.generation import GenerationHub
+
+    async def _run_409() -> None:
+        gate = asyncio.Event()
+        started = asyncio.Event()
+
+        class BlockingGraph:
+            async def aget_state(self, config: dict[str, Any]) -> FakeSnapshot:
+                return FakeSnapshot([])
+
+            async def astream(
+                self,
+                payload: dict[str, Any],
+                config: dict[str, Any],
+                stream_mode: list[str] | None = None,
+            ) -> AsyncIterator[tuple[str, Any]]:
+                started.set()
+                await gate.wait()
+                yield ("messages", (AIMessageChunk(content="done"), {}))
+
+        hub = GenerationHub()
+        graph = BlockingGraph()
+        gen = await hub.start(
+            chat_id=chat_id,
+            user_id=user_id,
+            message="first",
+            graph=graph,
+            checkpointer=None,
+        )
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        with pytest.raises(GenerationStartError) as exc_409:
+            await hub.start(
+                chat_id=chat_id,
+                user_id=user_id,
+                message="second",
+                graph=graph,
+                checkpointer=None,
+            )
+        assert exc_409.value.status_code == 409
+        gate.set()
+        await gen.finished.wait()
+
+    assert client.portal is not None
+    client.portal.call(_run_409)
+
+    # Deleted chat yields 404 from GenerationHub.start
+    _set_chat_deleted_at(str(chat_id), datetime.now(timezone.utc))
+
+    async def _run_404() -> None:
+        hub = GenerationHub()
+        with pytest.raises(GenerationStartError) as exc_404:
+            await hub.start(
+                chat_id=chat_id,
+                user_id=user_id,
+                message="after-delete",
+                graph=CapturingFakeGraph(),
+                checkpointer=None,
+            )
+        assert exc_404.value.status_code == 404
+
+    client.portal.call(_run_404)

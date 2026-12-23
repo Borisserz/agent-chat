@@ -17,7 +17,7 @@ export function ContextRing({ estimate }: Props) {
   const baseLabel = `~${formatNumber(estimate.tokens)} / ${formatNumber(estimate.maxTokens)} токенов (${estimate.percent}%)`;
   const label =
     estimate.documentTokens > 0
-      ? `${baseLabel} · доки: ~${formatNumber(estimate.documentTokens)}`
+      ? `${baseLabel} · файлы: ~${formatNumber(estimate.documentTokens)}`
       : baseLabel;
   const showInlinePct = estimate.percent >= 70;
 

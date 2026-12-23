@@ -119,3 +119,71 @@ async def test_convert_rtf_as_doc_live_soffice() -> None:
     doc = await parse_document(rtf, "live.doc", limits=ParseLimits(parse_timeout_s=30.0))
     assert doc.format == "doc"
     assert "Hello live LibreOffice conversion test." in doc.markdown
+
+
+async def test_convert_doc_minimal_env_norestore_xcu_and_semaphore(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.documents.convert_doc import _get_semaphore
+
+    monkeypatch.setenv("SUPER_SECRET_API_KEY", "sk-never-leak")
+    captured: dict[str, object] = {}
+
+    async def fake_exec(*cmd: str, **kwargs: object) -> MagicMock:
+        captured["cmd"] = cmd
+        captured["env"] = kwargs["env"]
+        user_inst = next(a for a in cmd if a.startswith("-env:UserInstallation="))
+        profile_path = Path(user_inst.removeprefix("-env:UserInstallation=file://"))
+        xcu = profile_path / "user" / "registrymodifications.xcu"
+        captured["xcu"] = xcu.read_text(encoding="utf-8") if xcu.is_file() else ""
+        outdir = Path(cmd[cmd.index("--outdir") + 1])
+        src = Path(cmd[-1])
+        (outdir / f"{src.stem}.docx").write_bytes(_make_docx_bytes("ok"))
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.pid = 111
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        return proc
+
+    with (
+        patch("app.services.documents.convert_doc.find_soffice", return_value="/usr/bin/soffice"),
+        patch("app.services.documents.convert_doc.asyncio.create_subprocess_exec", side_effect=fake_exec),
+    ):
+        await convert_doc_to_docx_bytes(_OLE2_DOC, filename="sec.doc", limits=ParseLimits())
+
+    assert "SUPER_SECRET_API_KEY" not in captured["env"]
+    assert "--norestore" in captured["cmd"]
+    assert 'MacroSecurityLevel' in captured["xcu"] and '>3<' in captured["xcu"]
+    assert 'LinkUpdateMode' in captured["xcu"] and '>0<' in captured["xcu"]
+
+    sem_a = _get_semaphore(2)
+    sem_b = _get_semaphore(4)
+    assert sem_a is not sem_b
+    assert _get_semaphore(2) is sem_a
+
+
+async def test_convert_doc_kill_catches_oserror() -> None:
+    killed = asyncio.Event()
+    async def slow_communicate() -> tuple[bytes, bytes]:
+        await killed.wait()
+        return b"", b""
+
+    proc = MagicMock()
+    proc.returncode = None
+    proc.pid = 555
+    proc.communicate = AsyncMock(side_effect=slow_communicate)
+    proc.wait = AsyncMock(return_value=0)
+
+    def raise_perm(pid: int, sig: int) -> None:
+        killed.set()
+        raise PermissionError("not permitted")
+
+    with (
+        patch("app.services.documents.convert_doc.find_soffice", return_value="/usr/bin/soffice"),
+        patch("app.services.documents.convert_doc.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)),
+        patch("app.services.documents.convert_doc.os.killpg", side_effect=raise_perm),
+        patch("app.services.documents.convert_doc.os.name", "posix"),
+    ):
+        with pytest.raises(DocumentTimeoutError):
+            await convert_doc_to_docx_bytes(
+                _OLE2_DOC, filename="perm.doc", limits=ParseLimits(parse_timeout_s=0.05)
+            )
+    proc.wait.assert_awaited_once()

@@ -11,6 +11,12 @@ _NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+\S")
 _GLUED = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+(.+)$", re.DOTALL)
 _SENTENCE_END = re.compile(r"([.!?])\s+(?=[A-ZА-ЯЁ0-9])")
 _CODE_WORD = re.compile(r"[a-z_][a-z0-9_]*")
+_NUMERIC_LABEL = re.compile(
+    r"^\d+(?:[.,]\d+)?\s+"
+    r"(?:год\w*|г\.?|руб\w*|р\.?|usd|eur|byn|млн\.?|млрд\.?|тыс\.?|шт\.?|"
+    r"кг|см|мм|км|%|сек\.?|мин\.?|ч\.?|дн\w*|мес\w*|нед\w*|м2|м³|т\.?)$",
+    re.IGNORECASE,
+)
 _CAPTION = re.compile(
     r"(?P<kind>таблица|табл\.?|рисунок|рис\.?|table|tbl\.?|figure|fig\.?)"
     r"\s*(?:[а-яa-z]\.)?\d+(?:\.\d+)*(?:[\s.–—:-].*)?",
@@ -51,6 +57,8 @@ def heading_level(
     if len(letters) < 3:
         return None
     caps = all(c.isupper() for c in letters)
+    if not caps and _NUMERIC_LABEL.fullmatch(text.strip()):
+        return None
     number = section_number(text)
     if in_list:
         return 2 if caps else None
@@ -58,6 +66,8 @@ def heading_level(
     if not (bold or continues or (number and caps)):
         return None
     if number:
+        if "." not in number and len(number) >= 4 and not text.startswith(f"{number}."):
+            return 2 if caps else 3
         return _level(number)
     return 2 if caps else 3
 

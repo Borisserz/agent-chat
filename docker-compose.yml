@@ -19,6 +19,10 @@ services:
   backend:
     build:
       context: ./backend
+    # Dev compose runs as root so bind-mounted ./backend and pre-existing named
+    # volumes (backend_venv, document_uploads) never fail with PermissionError;
+    # the standalone image in backend/Dockerfile runs as non-root appuser.
+    user: "0:0"
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"

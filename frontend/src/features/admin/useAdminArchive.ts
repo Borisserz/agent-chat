@@ -47,7 +47,7 @@ export function useAdminArchive(
   }, [initialUserId]);
 
   const usersRes = useAsyncResource<AdminUser[]>(
-    () => adminApi.users(),
+    (signal) => adminApi.users(signal),
     [],
     {
       errorFallback: "Не удалось загрузить пользователей",
@@ -63,7 +63,7 @@ export function useAdminArchive(
   );
 
   const chatsRes = useAsyncResource<AdminChat[]>(
-    () => adminApi.userChats(selectedUser!.id),
+    (signal) => adminApi.userChats(selectedUser!.id, signal),
     [selectedUser?.id],
     {
       enabled: Boolean(selectedUser),
@@ -73,7 +73,7 @@ export function useAdminArchive(
   );
 
   const detailRes = useAsyncResource<AdminChatDetail>(
-    () => adminApi.chat(selectedChatId!),
+    (signal) => adminApi.chat(selectedChatId!, signal),
     [selectedChatId],
     {
       enabled: Boolean(selectedUser && selectedChatId),

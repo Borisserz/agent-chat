@@ -39,6 +39,13 @@ docker compose up -d --build
 | `POST /api/chat` | Готово | SSE-стрим в существующий чат пользователя. Память диалога — Postgres saver |
 | `GET /api/chats/{chat_id}/stream` | Готово | Повторное подключение к уже идущему ответу |
 | `POST /api/chats/{chat_id}/stop` | Готово | Остановить генерацию в чате |
+| `POST /api/chats/{chat_id}/documents` | Готово | Загрузить документ (`PDF`, `DOCX`, `DOC`, `XLSX`, `XLS`, `TXT`, `MD`) или изображение (`PNG`, `JPG`, `WEBP`, `GIF`) |
+| `GET /api/chats/{chat_id}/documents` | Готово | Список документов и изображений чата |
+| `GET /api/documents/{document_id}` | Готово | Детали документа (включая извлечённый Markdown и предупреждения) |
+| `GET /api/documents/{document_id}/download` | Готово | Скачать исходный файл (для изображений — очищенный от метаданных) |
+| `GET /api/documents/{document_id}/preview` | Готово | Предпросмотр изображения (`?size=thumb|full`) |
+| `GET /api/documents/{document_id}/images/{image_id}` | Готово | Получить изображение, извлечённое из документа |
+| `DELETE /api/documents/{document_id}` | Готово | Удалить документ и связанные файлы с диска |
 | `GET /api/admin/users` | Готово | Список пользователей, только `admin` |
 | `GET /api/admin/users/{user_id}/chats` | Готово | Чаты пользователя, включая архив |
 | `GET /api/admin/chats/{chat_id}` | Готово | Сообщения чата для админа, включая архив |

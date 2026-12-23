@@ -18,8 +18,11 @@ export const chatApi = {
     ),
   create: (title?: string) =>
     apiJson<ChatPublic>("/api/chats", jsonInit("POST", title ? { title } : {})),
-  get: (chatId: string) =>
-    apiJson<ChatDetail>(`/api/chats/${encodeURIComponent(chatId)}`),
+  get: (chatId: string, signal?: AbortSignal) =>
+    apiJson<ChatDetail>(
+      `/api/chats/${encodeURIComponent(chatId)}`,
+      signal ? { signal } : undefined,
+    ),
   update: (chatId: string, payload: ChatUpdateRequest) =>
     apiJson<ChatPublic>(
       `/api/chats/${encodeURIComponent(chatId)}`,

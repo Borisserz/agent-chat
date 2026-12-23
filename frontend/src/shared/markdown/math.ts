@@ -87,6 +87,10 @@ function readBalanced(s: ParserState, open: string, close: string): string {
 function readGroupOrAtom(s: ParserState, depth: number): string {
   skipSpaces(s);
   if (s.pos >= s.src.length) return "";
+  if (depth > MAX_DEPTH) {
+    if (s.src[s.pos] === "{") return escapeHtml(readBalanced(s, "{", "}"));
+    return escapeHtml(s.src[s.pos++]);
+  }
   if (s.src[s.pos] === "{") {
     return parseTex(readBalanced(s, "{", "}"), s.display, depth + 1);
   }
@@ -135,12 +139,12 @@ function renderMatrix(env: string, body: string, display: boolean, depth: number
     .filter((r, idx, arr) => r.trim() !== "" || idx < arr.length - 1)
     .map((row) => {
       const cells = splitMatrixParts(row, "&")
-        .map((cell) => `<td>${parseTex(cell.trim(), display, depth + 1)}</td>`)
+        .map((cell) => `<span class="doc-math-matrix-cell">${parseTex(cell.trim(), display, depth + 1)}</span>`)
         .join("");
-      return `<tr>${cells}</tr>`;
+      return `<span class="doc-math-matrix-row">${cells}</span>`;
     })
     .join("");
-  return `<span class="doc-math-matrix is-${env}"><table class="doc-math-matrix-table"><tbody>${rows}</tbody></table></span>`;
+  return `<span class="doc-math-matrix is-${env}"><span class="doc-math-matrix-grid">${rows}</span></span>`;
 }
 
 function readBigOp(opSym: string, name: string, s: ParserState, depth: number): string {
@@ -164,8 +168,10 @@ function readBigOp(opSym: string, name: string, s: ParserState, depth: number): 
   }
   const supHtml = sup ? `<span class="doc-math-op-sup">${sup}</span>` : "";
   const subHtml = sub ? `<span class="doc-math-op-sub">${sub}</span>` : "";
-  const modeCls = s.display ? "doc-math-op is-display" : "doc-math-op is-inline";
-  return `<span class="${modeCls}">${supHtml}<span class="${symCls}">${escapeHtml(opSym)}</span>${subHtml}</span>`;
+  if (!s.display) {
+    return `<span class="doc-math-op is-inline"><span class="${symCls}">${escapeHtml(opSym)}</span><span class="doc-math-op-limits">${supHtml}${subHtml}</span></span>`;
+  }
+  return `<span class="doc-math-op is-display">${supHtml}<span class="${symCls}">${escapeHtml(opSym)}</span>${subHtml}</span>`;
 }
 
 function readCommand(s: ParserState, depth: number): string {
@@ -184,6 +190,7 @@ function readCommand(s: ParserState, depth: number): string {
   const start = s.pos;
   while (s.pos < s.src.length && /[A-Za-z]/.test(s.src[s.pos])) s.pos += 1;
   const cmd = s.src.slice(start, s.pos);
+  if (depth > MAX_DEPTH) return escapeHtml(`\\${cmd}`);
 
   if (cmd === "frac" || cmd === "dfrac" || cmd === "tfrac") {
     const num = readGroupOrAtom(s, depth + 1);
@@ -201,12 +208,12 @@ function readCommand(s: ParserState, depth: number): string {
     const base = readGroupOrAtom(s, depth + 1);
     return `<span class="doc-math-overline">${base}</span>`;
   }
-  if (cmd in ACCENT_COMMANDS) {
+  if (Object.hasOwn(ACCENT_COMMANDS, cmd)) {
     const { cls, mark } = ACCENT_COMMANDS[cmd];
     const base = readGroupOrAtom(s, depth + 1);
     return `<span class="doc-math-accent ${cls}"><span class="doc-math-accent-mark">${mark}</span>${base}</span>`;
   }
-  if (cmd in TEXT_COMMANDS) {
+  if (Object.hasOwn(TEXT_COMMANDS, cmd)) {
     skipSpaces(s);
     const body =
       s.src[s.pos] === "{"
@@ -235,13 +242,13 @@ function readCommand(s: ParserState, depth: number): string {
     }
     return escapeHtml(`\\begin{${env}}`);
   }
-  if (cmd in BIG_OPS) {
+  if (Object.hasOwn(BIG_OPS, cmd)) {
     return readBigOp(BIG_OPS[cmd], cmd, s, depth);
   }
   if (FUNC_NAMES.has(cmd)) {
     return `<span class="doc-math-func">${escapeHtml(cmd)}</span>`;
   }
-  if (cmd in SYMBOLS) {
+  if (Object.hasOwn(SYMBOLS, cmd)) {
     return escapeHtml(SYMBOLS[cmd]);
   }
   return escapeHtml(`\\${cmd}`);

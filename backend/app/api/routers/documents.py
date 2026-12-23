@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.locks import chat_advisory_lock
 from app.core.rate_limit import enforce_rate_limit
 from app.models.user import User
 from app.schemas.document import (
@@ -74,6 +75,23 @@ def _error_response(http_status: int, code: str, detail: str) -> JSONResponse:
     )
 
 
+def _serve_stored_file(
+    storage_key: str,
+    *,
+    media_type: str,
+    headers: dict[str, str],
+    not_found_detail: str,
+) -> FileResponse:
+    storage = get_document_storage()
+    try:
+        file_path = storage.resolve_path(storage_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=not_found_detail) from exc
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail=not_found_detail)
+    return FileResponse(path=file_path, media_type=media_type, headers=headers)
+
+
 @router.post(
     "/chats/{chat_id}/documents",
     response_model=DocumentPublic,
@@ -96,6 +114,8 @@ async def upload_document(
         chat = await get_user_chat(db, user.id, chat_id)
         if chat is None:
             raise HTTPException(status_code=404, detail="Чат не найден")
+        # Release the DB connection back to the pool before reading upload bytes / parsing.
+        await db.commit()
 
         raw_filename = file.filename or "document"
         is_image = is_image_filename(raw_filename, settings.allowed_image_extensions)
@@ -168,20 +188,14 @@ async def download_document(
     doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
-    storage = get_document_storage()
-    try:
-        file_path = storage.resolve_path(doc.storage_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Файл документа не найден") from exc
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Файл документа не найден")
-    return FileResponse(
-        path=file_path,
+    return _serve_stored_file(
+        doc.storage_key,
         media_type=doc.mime_type,
         headers={
             "Content-Disposition": _content_disposition(doc.original_filename),
             "X-Content-Type-Options": "nosniff",
         },
+        not_found_detail="Файл документа не найден",
     )
 
 
@@ -209,21 +223,15 @@ async def preview_image_document(
         media_type = doc.mime_type
     if not storage_key:
         raise HTTPException(status_code=404, detail="Файл изображения не найден")
-    storage = get_document_storage()
-    try:
-        file_path = storage.resolve_path(storage_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Файл изображения не найден") from exc
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Файл изображения не найден")
-    return FileResponse(
-        path=file_path,
+    return _serve_stored_file(
+        storage_key,
         media_type=media_type,
         headers={
             "Content-Disposition": "inline",
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=3600",
         },
+        not_found_detail="Файл изображения не найден",
     )
 
 
@@ -242,20 +250,14 @@ async def get_document_image(
     image_meta = find_document_image(doc, image_id)
     if image_meta is None or not image_meta.get("storage_key"):
         raise HTTPException(status_code=404, detail="Изображение не найдено")
-    storage = get_document_storage()
-    try:
-        file_path = storage.resolve_path(str(image_meta["storage_key"]))
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Файл изображения не найден") from exc
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Файл изображения не найден")
-    return FileResponse(
-        path=file_path,
+    return _serve_stored_file(
+        str(image_meta["storage_key"]),
         media_type=str(image_meta.get("mime_type") or "application/octet-stream"),
         headers={
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=3600",
         },
+        not_found_detail="Файл изображения не найден",
     )
 
 
@@ -265,7 +267,17 @@ async def delete_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    doc = await get_user_document(db, user.id, document_id)
+    user_id = user.id
+    doc = await get_user_document(db, user_id, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
-    await delete_user_document(db, doc, get_document_storage())
+    chat_id = doc.chat_id
+    await db.rollback()
+    deleted = False
+    async with chat_advisory_lock(chat_id):
+        live_doc = await get_user_document(db, user_id, document_id)
+        if live_doc is not None:
+            await delete_user_document(db, live_doc, get_document_storage())
+            deleted = True
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Документ не найден")

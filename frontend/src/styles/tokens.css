@@ -9,6 +9,7 @@
   /* Steel Cobalt accent */
   --accent: #2456c6;
   --accent-soft: color-mix(in oklch, var(--accent) 10%, transparent);
+  --on-accent: #ffffff;
   --link: #1f4eb8;
   --link-hover: #193e96;
 
@@ -125,6 +126,7 @@
   /* Steel Cobalt accent */
   --accent: #6b9bf5;
   --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+  --on-accent: #0c0d11;
   --link: #80abfa;
   --link-hover: #a6c4fc;
 

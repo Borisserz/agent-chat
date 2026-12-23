@@ -31,21 +31,58 @@ _SOFFICE_PATHS = (
     "/usr/lib/libreoffice/program/soffice",
 )
 
-# Per-event-loop semaphores keyed by WeakKeyDictionary so multi-loop pytest runs stay isolated.
+# Per-event-loop semaphores keyed by (loop, concurrency) so active semaphores are never overwritten.
 _LOOP_SEMAPHORES: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]
+    asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]
 ] = weakref.WeakKeyDictionary()
+
+_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL")
+_REGISTRY_MODS_XCU = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
+    'xmlns:xs="http://www.w3.org/2001/XMLSchema" '
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
+    '  <item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+    '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>\n'
+    '  <item oor:path="/org.openoffice.Office.Calc/Content/Update">'
+    '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>\n'
+    '  <item oor:path="/org.openoffice.Office.Writer/Content/Update">'
+    '<prop oor:name="LinkUpdateMode" oor:op="fuse"><value>0</value></prop></item>\n'
+    '</oor:items>\n'
+)
 
 
 def _get_semaphore(concurrency: int) -> asyncio.Semaphore:
     limit = max(concurrency, 1)
     loop = asyncio.get_running_loop()
-    entry = _LOOP_SEMAPHORES.get(loop)
-    if entry is None or entry[0] != limit:
+    per_loop = _LOOP_SEMAPHORES.setdefault(loop, {})
+    sem = per_loop.get(limit)
+    if sem is None:
         sem = asyncio.Semaphore(limit)
-        _LOOP_SEMAPHORES[loop] = (limit, sem)
-        return sem
-    return entry[1]
+        per_loop[limit] = sem
+    return sem
+
+
+def _minimal_env(tmp_dir: Path) -> dict[str, str]:
+    env = {key: os.environ[key] for key in _ENV_ALLOWLIST if key in os.environ}
+    env["HOME"] = str(tmp_dir)
+    env["TMPDIR"] = str(tmp_dir)
+    env["XDG_CONFIG_HOME"] = str(tmp_dir / ".config")
+    env["XDG_CACHE_HOME"] = str(tmp_dir / ".cache")
+    return env
+
+
+def _prepare_workdir(data: bytes, ext: str) -> tuple[str, Path, Path, Path]:
+    tmp_str = tempfile.mkdtemp(prefix="doc-convert-")
+    tmp_dir = Path(tmp_str)
+    stem = uuid.uuid4().hex
+    src = tmp_dir / f"{stem}{ext}"
+    src.write_bytes(data)
+    profile = (tmp_dir / ".lo-profile").resolve()
+    user_dir = profile / "user"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / "registrymodifications.xcu").write_text(_REGISTRY_MODS_XCU, encoding="utf-8")
+    return tmp_str, src, profile, tmp_dir / f"{stem}.docx"
 
 
 def _windows_paths() -> list[str]:
@@ -88,17 +125,17 @@ def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
         )
         try:
             proc.kill()
-        except ProcessLookupError:
+        except OSError:
             pass
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except OSError:
             pass
 
 
 async def _terminate_and_wait(proc: asyncio.subprocess.Process) -> None:
-    _kill_process_tree(proc)
+    await asyncio.to_thread(_kill_process_tree, proc)
     with contextlib.suppress(Exception):
         await asyncio.wait_for(proc.wait(), timeout=2.0)
 
@@ -117,7 +154,7 @@ async def convert_doc_to_docx_bytes(
     data: bytes, *, filename: str, limits: ParseLimits
 ) -> bytes:
     """Convert .doc (OLE2 or RTF) bytes to .docx bytes via headless LibreOffice."""
-    soffice = find_soffice()
+    soffice = await asyncio.to_thread(find_soffice)
     if soffice is None:
         raise LibreOfficeNotFoundError(
             "LibreOffice (soffice) is required to convert .doc files and is not installed."
@@ -125,18 +162,15 @@ async def convert_doc_to_docx_bytes(
 
     sem = _get_semaphore(limits.libreoffice_concurrency)
     async with sem:
-        with tempfile.TemporaryDirectory(prefix="doc-convert-") as tmp_str:
+        ext = ".rtf" if data[:64].lstrip()[:5].lower() == b"{\\rtf" else ".doc"
+        tmp_str, src, profile, expected = await asyncio.to_thread(_prepare_workdir, data, ext)
+        try:
             tmp_dir = Path(tmp_str)
-            ext = ".rtf" if data[:64].lstrip()[:5].lower() == b"{\\rtf" else ".doc"
-            stem = uuid.uuid4().hex
-            src = tmp_dir / f"{stem}{ext}"
-            await asyncio.to_thread(src.write_bytes, data)
-
-            profile = (tmp_dir / ".lo-profile").resolve()
             cmd = [
                 soffice,
                 f"-env:UserInstallation={profile.as_uri()}",
                 "--headless",
+                "--norestore",
                 "--nologo",
                 "--nolockcheck",
                 "--nodefault",
@@ -147,7 +181,7 @@ async def convert_doc_to_docx_bytes(
                 str(tmp_dir),
                 str(src),
             ]
-            env = {**os.environ, "HOME": str(tmp_dir)}
+            env = _minimal_env(tmp_dir)
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -168,8 +202,8 @@ async def convert_doc_to_docx_bytes(
                 await _terminate_and_wait(proc)
                 raise
 
-            expected = tmp_dir / f"{stem}.docx"
-            if proc.returncode != 0 or not expected.is_file():
+            exists = await asyncio.to_thread(expected.is_file)
+            if proc.returncode != 0 or not exists:
                 detail = (
                     (stderr or b"").decode("utf-8", "replace").strip()
                     or (stdout or b"").decode("utf-8", "replace").strip()
@@ -181,6 +215,8 @@ async def convert_doc_to_docx_bytes(
             return await asyncio.to_thread(
                 _read_converted_docx, expected, limits.max_file_bytes * 2, filename
             )
+        finally:
+            await asyncio.to_thread(shutil.rmtree, tmp_str, True)
 
 
 class DocExtractor:
