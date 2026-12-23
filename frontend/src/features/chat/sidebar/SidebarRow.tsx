@@ -105,7 +105,7 @@ export const SidebarRow = memo(function SidebarRow({
             title={item.title}
           >
             <span className="sidebar-history-title-row">
-              {item.pinned ? <IconPin size={12} className="hist-pin-mark" /> : null}
+              {item.pinned ? <IconPin size={13} className="hist-pin-mark" /> : null}
               <span className="sidebar-history-title">{item.title}</span>
             </span>
             <span className="sidebar-history-meta">
