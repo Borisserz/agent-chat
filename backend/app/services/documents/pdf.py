@@ -487,7 +487,10 @@ def _table_to_grid(raw_rows: list[list[str | None]], tbl: Any | None = None) -> 
             if raw is None:
                 owner = _cell_bbox_owner(tbl_rows, raw_rows, r, c) if tbl_rows else None
                 if owner is None and not tbl_rows:
-                    if c > 0 and (r == 0 or (cells[c - 1].lines and (r == 0 or not grid[r - 1][c].lines))):
+                    if c > 0 and (
+                        r == 0
+                        or (cells[c - 1].lines and (c >= len(grid[r - 1]) or not grid[r - 1][c].lines))
+                    ):
                         owner = cells[c - 1].origin
                     elif r > 0 and c < len(grid[r - 1]) and grid[r - 1][c].lines:
                         owner = grid[r - 1][c].origin

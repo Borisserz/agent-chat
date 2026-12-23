@@ -32,8 +32,10 @@ from app.main import create_app
 from app.models.document import Document
 from app.services.documents.service import (
     build_document_context_block,
+    build_vision_context_parts,
     effective_document_context_budget,
     sanitize_display_filename,
+    select_vision_images,
 )
 from app.services.documents.storage import LocalDocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
@@ -1201,3 +1203,90 @@ def test_admin_can_inspect_user_chat_artifacts_including_archived_readonly(
     assert client.get(f"/api/documents/{img_id}/preview?size=full").status_code == 404
     assert client.get(f"/api/documents/{docx_id}/download").status_code == 404
     assert client.delete(f"/api/documents/{docx_id}").status_code == 404
+
+
+async def test_vision_selection_respects_doc_budget_and_reserves_room_for_text(
+    tmp_path: Path,
+) -> None:
+    chat_id = uuid4()
+    user_id = uuid4()
+    storage = LocalDocumentStorage(tmp_path / "vision_budget")
+    imgs: list[Document] = []
+    for idx in range(4):
+        doc_id = uuid4()
+        llm_key = f"{chat_id}/{doc_id}/llm.jpg"
+        storage.put(llm_key, b"\xff\xd8\xff\xe0fakejpeg")
+        imgs.append(
+            Document(
+                id=doc_id,
+                chat_id=chat_id,
+                user_id=user_id,
+                original_filename=f"shot_{idx}.png",
+                ext=".png",
+                mime_type="image/png",
+                size_bytes=5000,
+                sha256=f"{idx}" * 64,
+                storage_key=f"{chat_id}/{doc_id}.png",
+                status="ready",
+                kind="image",
+                parsed_markdown="",
+                char_count=0,
+                token_estimate=1000,
+                warnings=[],
+                images=[{"id": "llm", "storage_key": llm_key, "mime_type": "image/jpeg"}],
+            )
+        )
+
+    # Pure selector: small budget (2400) fits 2 of 4 (2000 <= 2400) and always allows 1 priority image even if oversized.
+    selected, omitted = select_vision_images(imgs, max_images=4, max_tokens=2400)
+    assert [d.original_filename for d in selected] == ["shot_2.png", "shot_3.png"]
+    assert [d.original_filename for d in omitted] == ["shot_0.png", "shot_1.png"]
+
+    selected_single, omitted_single = select_vision_images(
+        imgs, max_images=4, priority_document_ids=[imgs[0].id], max_tokens=500
+    )
+    assert [d.original_filename for d in selected_single] == ["shot_0.png"]
+    assert len(omitted_single) == 3
+
+    # With text docs present and doc_budget=2400, reserve min(1000, 2400//3)=800 -> image_budget=1600 -> only 1 image (1000 tokens).
+    async with AsyncSessionLocal() as db:
+        with patch.object(db, "scalars") as mock_scalars, patch.object(
+            db, "scalar", return_value=1
+        ):
+            mock_scalars.return_value = imgs
+            parts, total_tokens, overflow_note = await build_vision_context_parts(
+                db,
+                chat_id,
+                storage,
+                max_images=4,
+                priority_document_ids=[imgs[0].id],
+                max_tokens=2400,
+            )
+    assert len(parts) == 2
+    assert total_tokens == 1000
+    assert "shot_0.png (текущее сообщение)" in parts[0]["text"]
+    assert "shot_1.png" in overflow_note
+    assert "shot_2.png" in overflow_note
+    assert "shot_3.png" in overflow_note
+
+
+def test_generation_validates_documents_before_inserting_user_message(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+    _signup(client, "doc-orphan-guard")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+    missing_doc_id = str(uuid4())
+
+    # Simulate a delete race right after the router-level pre-check passes.
+    with patch("app.api.routers.chat.validate_and_bind_documents", return_value=[]):
+        res = client.post(
+            "/api/chat",
+            json={"chat_id": chat_id, "message": "Привет", "document_ids": [missing_doc_id]},
+        )
+
+    assert res.status_code == 503
+    assert "Документ не найден" in res.json()["detail"]
+    detail = client.get(f"/api/chats/{chat_id}").json()
+    assert detail["messages"] == []

@@ -81,12 +81,20 @@ def _local(tag: Any) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
+def _find_zip_member(zip_names_lower: dict[str, str], name: str) -> str | None:
+    return zip_names_lower.get(name.lower())
+
+
 def _read_optional_zip_member(
-    zf: zipfile.ZipFile, name: str, max_bytes: int = 10_000_000
+    zf: zipfile.ZipFile,
+    zip_names_lower: dict[str, str],
+    name: str,
+    max_bytes: int = 10_000_000,
 ) -> bytes | None:
-    if name not in zf.namelist():
+    actual = _find_zip_member(zip_names_lower, name)
+    if actual is None:
         return None
-    return safe_read_zip_member(zf, name, max_bytes=max_bytes)
+    return safe_read_zip_member(zf, actual, max_bytes=max_bytes)
 
 
 def _parse_rels(rels_xml: bytes | None) -> dict[str, tuple[str, str]]:
@@ -936,14 +944,18 @@ def _join_blocks(blocks: list[_OutBlock]) -> str:
 def parse_docx_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     with open_safe_zip(data) as zf:
         zip_names = set(zf.namelist())
-        if "word/document.xml" not in zip_names:
+        zip_names_lower = {name.lower(): name for name in zip_names}
+        doc_member = _find_zip_member(zip_names_lower, "word/document.xml")
+        if doc_member is None:
             raise DocumentCorruptError("DOCX archive is missing word/document.xml.")
 
-        doc_root = safe_xml_frombytes(safe_read_zip_member(zf, "word/document.xml"))
-        numbering_xml = _read_optional_zip_member(zf, "word/numbering.xml")
-        styles_xml = _read_optional_zip_member(zf, "word/styles.xml")
-        rels_xml = _read_optional_zip_member(zf, "word/_rels/document.xml.rels")
-        core_xml = _read_optional_zip_member(zf, "docProps/core.xml", max_bytes=2 * 1024 * 1024)
+        doc_root = safe_xml_frombytes(safe_read_zip_member(zf, doc_member))
+        numbering_xml = _read_optional_zip_member(zf, zip_names_lower, "word/numbering.xml")
+        styles_xml = _read_optional_zip_member(zf, zip_names_lower, "word/styles.xml")
+        rels_xml = _read_optional_zip_member(zf, zip_names_lower, "word/_rels/document.xml.rels")
+        core_xml = _read_optional_zip_member(
+            zf, zip_names_lower, "docProps/core.xml", max_bytes=2 * 1024 * 1024
+        )
 
         body = doc_root.find("w:body", _NS)
         if body is None:

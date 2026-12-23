@@ -85,10 +85,6 @@ def _full_width(row: list[TableCell]) -> bool:
     return len(row) > 1 and len({cell.origin for cell in row}) == 1
 
 
-def _short_row(row: list[TableCell]) -> bool:
-    return all(len(cell.lines) == 1 and len(cell.text) <= MAX_SHORT_CELL for cell in row)
-
-
 def _is_signature(grid: list[list[TableCell]]) -> bool:
     if len(grid) > 4:
         return False

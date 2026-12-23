@@ -1,10 +1,9 @@
-import asyncio
 import re
 import uuid
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +22,7 @@ from app.services.chats import get_user_chat
 from app.services.documents.service import (
     DocumentServiceError,
     delete_user_document,
+    find_document_image,
     get_accessible_document,
     get_user_document,
     ingest_chat_document,
@@ -201,14 +201,7 @@ async def preview_image_document(
             detail="Предпросмотр доступен только для изображений.",
         )
     if size == "thumb":
-        thumb_meta = next(
-            (
-                entry
-                for entry in (doc.images or [])
-                if isinstance(entry, dict) and str(entry.get("id")) == "thumb"
-            ),
-            None,
-        )
+        thumb_meta = find_document_image(doc, "thumb")
         storage_key = str(thumb_meta.get("storage_key") or "") if thumb_meta else ""
         media_type = "image/webp"
     else:
@@ -240,29 +233,24 @@ async def get_document_image(
     image_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> Response:
+) -> FileResponse:
     doc = await get_accessible_document(db, user, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     if doc.kind == "image":
         raise HTTPException(status_code=404, detail="Изображение не найдено")
-    image_meta = next(
-        (
-            entry
-            for entry in (doc.images or [])
-            if isinstance(entry, dict) and str(entry.get("id")) == image_id
-        ),
-        None,
-    )
+    image_meta = find_document_image(doc, image_id)
     if image_meta is None or not image_meta.get("storage_key"):
         raise HTTPException(status_code=404, detail="Изображение не найдено")
     storage = get_document_storage()
     try:
-        content = await asyncio.to_thread(storage.get, str(image_meta["storage_key"]))
-    except (FileNotFoundError, ValueError) as exc:
+        file_path = storage.resolve_path(str(image_meta["storage_key"]))
+    except ValueError as exc:
         raise HTTPException(status_code=404, detail="Файл изображения не найден") from exc
-    return Response(
-        content=content,
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Файл изображения не найден")
+    return FileResponse(
+        path=file_path,
         media_type=str(image_meta.get("mime_type") or "application/octet-stream"),
         headers={
             "X-Content-Type-Options": "nosniff",

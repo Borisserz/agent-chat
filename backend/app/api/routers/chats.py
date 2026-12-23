@@ -10,7 +10,6 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
 from app.core.pagination import clamp_limit
-from app.core.runtime import get_runtime
 from app.models.user import User
 from app.schemas.chat import (
     ChatCreateRequest,
@@ -19,17 +18,13 @@ from app.schemas.chat import (
     ChatSearchHit,
     ChatUpdateRequest,
 )
-from app.schemas.document import DocumentPublic, document_to_public
 from app.services.chats import (
     create_user_chat,
     get_user_chat,
     list_user_chats,
     soft_delete_user_chat,
 )
-from app.services.documents.service import (
-    estimate_pre_turn_document_tokens,
-    list_chat_documents,
-)
+from app.services.documents.service import load_chat_artifacts_summary
 from app.services.folders import get_user_folder
 from app.services.generation import GenerationHub
 from app.services.messages import (
@@ -39,7 +34,7 @@ from app.services.messages import (
     search_user_messages,
     sync_messages_with_checkpoint,
 )
-from app.services.usage import context_tokens_for_messages, last_chat_usage
+from app.services.usage import last_chat_usage
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
@@ -58,18 +53,9 @@ async def _chat_detail(
     next_message_cursor: int | None = None,
 ) -> ChatDetail:
     usage = await last_chat_usage(db, chat.id)
-    docs = await list_chat_documents(db, chat.id)
-    public_docs = [document_to_public(doc) for doc in docs]
-    docs_by_seq: dict[int, list[DocumentPublic]] = {}
-    for doc_pub in public_docs:
-        if doc_pub.message_seq is not None:
-            docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
-    context_tokens = context_tokens_for_messages(stored, usage)
-    if not context_tokens and docs:
-        context_tokens = estimate_pre_turn_document_tokens(
-            docs,
-            get_runtime().model_context_window,
-        )
+    public_docs, docs_by_seq, context_tokens = await load_chat_artifacts_summary(
+        db, chat.id, stored, usage
+    )
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
         messages=messages_to_public(stored, docs_by_seq=docs_by_seq),

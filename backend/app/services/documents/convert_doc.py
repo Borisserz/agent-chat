@@ -97,6 +97,12 @@ def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
             pass
 
 
+async def _terminate_and_wait(proc: asyncio.subprocess.Process) -> None:
+    _kill_process_tree(proc)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(proc.wait(), timeout=2.0)
+
+
 def _read_converted_docx(path: Path, max_bytes: int, filename: str) -> bytes:
     """Enforce output size limit before reading converted DOCX bytes into memory."""
     size = path.stat().st_size
@@ -154,16 +160,12 @@ async def convert_doc_to_docx_bytes(
                     proc.communicate(), timeout=limits.parse_timeout_s
                 )
             except (TimeoutError, asyncio.TimeoutError) as exc:
-                _kill_process_tree(proc)
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                await _terminate_and_wait(proc)
                 raise DocumentTimeoutError(
                     f"LibreOffice conversion timed out for '{filename}'."
                 ) from exc
             except asyncio.CancelledError:
-                _kill_process_tree(proc)
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                await _terminate_and_wait(proc)
                 raise
 
             expected = tmp_dir / f"{stem}.docx"

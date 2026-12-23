@@ -31,13 +31,11 @@ from app.schemas.admin import (
     AdminUsagePublic,
     AdminUserPublic,
 )
-from app.schemas.document import DocumentPublic, document_to_public
 from app.services.admin import get_user_for_admin, list_users_for_admin
 from app.services.chats import get_chat_by_id, list_user_chats_for_admin, restore_user_chat
 from app.services.documents.service import (
     count_documents_by_chat_ids,
-    estimate_pre_turn_document_tokens,
-    list_chat_documents,
+    load_chat_artifacts_summary,
 )
 from app.services.generation import GenerationHub
 from app.services.messages import (
@@ -54,7 +52,7 @@ from app.services.saved_models import (
     sync_catalog_from_runtime,
     update_saved_model,
 )
-from app.services.usage import collect_usage_for_admin, context_tokens_for_messages, last_chat_usage
+from app.services.usage import collect_usage_for_admin, last_chat_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -184,18 +182,9 @@ async def admin_get_chat(
                 stored = await list_chat_messages(db, chat.id)
 
     usage = await last_chat_usage(db, chat.id)
-    docs = await list_chat_documents(db, chat.id)
-    public_docs = [document_to_public(doc) for doc in docs]
-    docs_by_seq: dict[int, list[DocumentPublic]] = {}
-    for doc_pub in public_docs:
-        if doc_pub.message_seq is not None:
-            docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
-    context_tokens = context_tokens_for_messages(stored, usage)
-    if not context_tokens and docs:
-        context_tokens = estimate_pre_turn_document_tokens(
-            docs,
-            get_runtime().model_context_window,
-        )
+    public_docs, docs_by_seq, context_tokens = await load_chat_artifacts_summary(
+        db, chat.id, stored, usage
+    )
     base_chat = AdminChatPublic.model_validate(chat).model_copy(
         update={"document_count": len(public_docs)}
     )

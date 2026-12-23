@@ -162,7 +162,7 @@ def _is_binary_text_payload(data: bytes) -> bool:
     if b"\x00" in sample:
         return True
     if sample:
-        control_count = sum(1 for b in sample if b < 32 and b not in (9, 10, 13))
+        control_count = sum(1 for b in sample if b < 32 and b not in (9, 10, 12, 13))
         if control_count / len(sample) > 0.05:
             return True
     return False

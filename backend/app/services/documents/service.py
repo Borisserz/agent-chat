@@ -20,15 +20,23 @@ from sqlalchemy.orm import defer
 
 from app.core.config import get_settings
 from app.core.locks import chat_advisory_lock
+from app.core.runtime import get_runtime
 from app.models.chat import Chat
 from app.models.document import Document
+from app.models.message import Message
+from app.models.token_usage import TokenUsage
 from app.models.user import User
-from app.schemas.document import materialize_document_image_urls
+from app.schemas.document import (
+    DocumentPublic,
+    document_to_public,
+    materialize_document_image_urls,
+)
 from app.services.documents.image import process_uploaded_image
 from app.services.documents.parser import parse_document
 from app.services.documents.storage import DocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
 from app.services.documents.types import ParseLimits, ParseWarning
+from app.services.usage import context_tokens_for_messages
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +200,77 @@ async def _rollback_stored_files(
             logger.exception("Failed to roll back stored directory %s", doc_dir_prefix)
 
 
+async def _persist_chat_artifact(
+    db: AsyncSession,
+    *,
+    chat_id: uuid.UUID,
+    max_files: int,
+    storage: DocumentStorage,
+    files_to_write: list[tuple[str, bytes]],
+    rollback_prefix: str | None,
+    doc: Document,
+) -> Document:
+    written_keys: list[str] = []
+    try:
+        for key, payload in files_to_write:
+            await asyncio.to_thread(storage.put, key, payload)
+            written_keys.append(key)
+
+        async with chat_advisory_lock(chat_id):
+            live_chat_id = await db.scalar(
+                select(Chat.id).where(Chat.id == chat_id, Chat.deleted_at.is_(None))
+            )
+            if live_chat_id is None:
+                raise DocumentServiceError(
+                    404,
+                    "chat_not_found",
+                    "Чат не найден.",
+                )
+            await _assert_chat_file_limit(db, chat_id, max_files)
+            db.add(doc)
+            await db.commit()
+            await db.refresh(doc)
+            return doc
+    except Exception:
+        await db.rollback()
+        await _rollback_stored_files(storage, written_keys, rollback_prefix)
+        raise
+
+
+def find_document_image(doc: Document, image_id: str) -> dict[str, Any] | None:
+    """Return the metadata dict for an image entry matching image_id, or None."""
+    return next(
+        (
+            entry
+            for entry in (doc.images or [])
+            if isinstance(entry, dict) and str(entry.get("id")) == image_id
+        ),
+        None,
+    )
+
+
+async def load_chat_artifacts_summary(
+    db: AsyncSession,
+    chat_id: uuid.UUID,
+    stored_messages: list[Message],
+    usage: TokenUsage | None,
+) -> tuple[list[DocumentPublic], dict[int, list[DocumentPublic]], int]:
+    """Load chat documents, group attachments by message seq, and compute context tokens."""
+    docs = await list_chat_documents(db, chat_id)
+    public_docs = [document_to_public(doc) for doc in docs]
+    docs_by_seq: dict[int, list[DocumentPublic]] = {}
+    for doc_pub in public_docs:
+        if doc_pub.message_seq is not None:
+            docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
+    context_tokens = context_tokens_for_messages(stored_messages, usage) or 0
+    if not context_tokens and docs:
+        context_tokens = estimate_pre_turn_document_tokens(
+            docs,
+            get_runtime().model_context_window,
+        )
+    return public_docs, docs_by_seq, context_tokens
+
+
 async def ingest_chat_document(
     db: AsyncSession,
     *,
@@ -261,58 +340,38 @@ async def ingest_chat_document(
             }
         )
 
-    written_keys: list[str] = []
-    try:
-        for key, payload in files_to_write:
-            await asyncio.to_thread(storage.put, key, payload)
-            written_keys.append(key)
-
-        async with chat_advisory_lock(chat.id):
-            live_chat_id = await db.scalar(
-                select(Chat.id).where(Chat.id == chat.id, Chat.deleted_at.is_(None))
-            )
-            if live_chat_id is None:
-                raise DocumentServiceError(
-                    404,
-                    "chat_not_found",
-                    "Чат не найден.",
-                )
-            await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
-            doc = Document(
-                id=doc_id,
-                chat_id=chat.id,
-                user_id=user.id,
-                message_seq=None,
-                original_filename=display_name,
-                ext=ext,
-                mime_type=mime_type,
-                size_bytes=len(data),
-                sha256=sha256_hex,
-                storage_key=storage_key,
-                status="ready",
-                kind="document",
-                width=None,
-                height=None,
-                parsed_markdown=final_markdown,
-                char_count=parsed.char_count,
-                token_estimate=token_estimate,
-                page_count=parsed.page_count if parsed.page_count > 0 else None,
-                warnings=warnings_payload,
-                images=images_payload,
-                created_at=datetime.now(timezone.utc),
-            )
-            db.add(doc)
-            await db.commit()
-            await db.refresh(doc)
-            return doc
-    except Exception:
-        await db.rollback()
-        await _rollback_stored_files(
-            storage,
-            written_keys,
-            doc_dir_prefix if parsed.images else None,
-        )
-        raise
+    doc = Document(
+        id=doc_id,
+        chat_id=chat.id,
+        user_id=user.id,
+        message_seq=None,
+        original_filename=display_name,
+        ext=ext,
+        mime_type=mime_type,
+        size_bytes=len(data),
+        sha256=sha256_hex,
+        storage_key=storage_key,
+        status="ready",
+        kind="document",
+        width=None,
+        height=None,
+        parsed_markdown=final_markdown,
+        char_count=parsed.char_count,
+        token_estimate=token_estimate,
+        page_count=parsed.page_count if parsed.page_count > 0 else None,
+        warnings=warnings_payload,
+        images=images_payload,
+        created_at=datetime.now(timezone.utc),
+    )
+    return await _persist_chat_artifact(
+        db,
+        chat_id=chat.id,
+        max_files=settings.upload_max_files_per_chat,
+        storage=storage,
+        files_to_write=files_to_write,
+        rollback_prefix=doc_dir_prefix if parsed.images else None,
+        doc=doc,
+    )
 
 
 async def ingest_chat_image(
@@ -365,54 +424,38 @@ async def ingest_chat_image(
         (thumb_key, processed.thumb_webp_bytes),
     ]
 
-    written_keys: list[str] = []
-    try:
-        for key, payload in files_to_write:
-            await asyncio.to_thread(storage.put, key, payload)
-            written_keys.append(key)
-
-        async with chat_advisory_lock(chat.id):
-            live_chat_id = await db.scalar(
-                select(Chat.id).where(Chat.id == chat.id, Chat.deleted_at.is_(None))
-            )
-            if live_chat_id is None:
-                raise DocumentServiceError(
-                    404,
-                    "chat_not_found",
-                    "Чат не найден.",
-                )
-            await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
-            doc = Document(
-                id=doc_id,
-                chat_id=chat.id,
-                user_id=user.id,
-                message_seq=None,
-                original_filename=display_name,
-                ext=processed.ext,
-                mime_type=processed.mime_type,
-                size_bytes=len(processed.clean_bytes),
-                sha256=sha256_hex,
-                storage_key=storage_key,
-                status="ready",
-                kind="image",
-                width=processed.width,
-                height=processed.height,
-                parsed_markdown="",
-                char_count=0,
-                token_estimate=processed.token_estimate,
-                page_count=None,
-                warnings=warnings_payload,
-                images=images_payload,
-                created_at=datetime.now(timezone.utc),
-            )
-            db.add(doc)
-            await db.commit()
-            await db.refresh(doc)
-            return doc
-    except Exception:
-        await db.rollback()
-        await _rollback_stored_files(storage, written_keys, doc_dir_prefix)
-        raise
+    doc = Document(
+        id=doc_id,
+        chat_id=chat.id,
+        user_id=user.id,
+        message_seq=None,
+        original_filename=display_name,
+        ext=processed.ext,
+        mime_type=processed.mime_type,
+        size_bytes=len(processed.clean_bytes),
+        sha256=sha256_hex,
+        storage_key=storage_key,
+        status="ready",
+        kind="image",
+        width=processed.width,
+        height=processed.height,
+        parsed_markdown="",
+        char_count=0,
+        token_estimate=processed.token_estimate,
+        page_count=None,
+        warnings=warnings_payload,
+        images=images_payload,
+        created_at=datetime.now(timezone.utc),
+    )
+    return await _persist_chat_artifact(
+        db,
+        chat_id=chat.id,
+        max_files=settings.upload_max_files_per_chat,
+        storage=storage,
+        files_to_write=files_to_write,
+        rollback_prefix=doc_dir_prefix,
+        doc=doc,
+    )
 
 
 async def list_chat_documents(db: AsyncSession, chat_id: uuid.UUID) -> list[Document]:
@@ -478,7 +521,16 @@ def estimate_pre_turn_document_tokens(
     ready_docs = [doc for doc in docs if doc.status == "ready"]
     text_tokens = sum(doc.token_estimate for doc in ready_docs if doc.kind != "image")
     image_docs = [doc for doc in ready_docs if doc.kind == "image"]
-    selected_images, _ = select_vision_images(image_docs, base.vision_max_images_per_turn)
+    image_budget = (
+        max(0, doc_budget - min(1000, doc_budget // 3))
+        if text_tokens > 0 and doc_budget > 0
+        else doc_budget
+    )
+    selected_images, _ = select_vision_images(
+        image_docs,
+        base.vision_max_images_per_turn,
+        max_tokens=image_budget,
+    )
     image_tokens = sum(doc.token_estimate for doc in selected_images)
     return min(text_tokens + image_tokens, doc_budget)
 
@@ -766,24 +818,27 @@ def select_vision_images(
     docs: Sequence[Document],
     max_images: int,
     priority_document_ids: Sequence[uuid.UUID] | set[uuid.UUID] | None = None,
+    *,
+    max_tokens: int | None = None,
 ) -> tuple[list[Document], list[Document]]:
-    """Select up to max_images (priority first, then most recent), returned chronologically."""
-    if not docs or max_images <= 0:
+    """Select up to max_images (priority first, then most recent), respecting max_tokens if given."""
+    if not docs or max_images <= 0 or (max_tokens is not None and max_tokens <= 0):
         return [], list(docs)
     priority_set = set(priority_document_ids or ())
     priority_docs = [doc for doc in docs if doc.id in priority_set]
     other_docs = [doc for doc in docs if doc.id not in priority_set]
 
+    candidates = [*priority_docs, *reversed(other_docs)]
     selected_ids: set[uuid.UUID] = set()
-    for doc in priority_docs[:max_images]:
+    used_tokens = 0
+    for doc in candidates:
+        if len(selected_ids) >= max_images:
+            break
+        cost = max(0, doc.token_estimate)
+        if max_tokens is not None and selected_ids and used_tokens + cost > max_tokens:
+            continue
         selected_ids.add(doc.id)
-    remaining_slots = max_images - len(selected_ids)
-    if remaining_slots > 0:
-        for doc in reversed(other_docs):
-            selected_ids.add(doc.id)
-            remaining_slots -= 1
-            if remaining_slots == 0:
-                break
+        used_tokens += cost
 
     selected = [doc for doc in docs if doc.id in selected_ids]
     omitted = [doc for doc in docs if doc.id not in selected_ids]
@@ -797,6 +852,7 @@ async def build_vision_context_parts(
     *,
     max_images: int = 4,
     priority_document_ids: Sequence[uuid.UUID] | None = None,
+    max_tokens: int | None = None,
 ) -> tuple[tuple[dict[str, Any], ...], int, str]:
     """Load cached LLM JPEG derivatives and build OpenAI-compatible multimodal content parts."""
     rows = list(
@@ -813,26 +869,43 @@ async def build_vision_context_parts(
     if not rows:
         return (), 0, ""
 
+    image_budget = max_tokens
+    if max_tokens is not None and max_tokens > 0:
+        has_text_docs = bool(
+            await db.scalar(
+                select(func.count(Document.id)).where(
+                    Document.chat_id == chat_id,
+                    Document.status == "ready",
+                    Document.kind == "document",
+                )
+            )
+        )
+        if has_text_docs:
+            image_budget = max(0, max_tokens - min(1000, max_tokens // 3))
+
     priority_set = set(priority_document_ids or ())
-    selected, omitted = select_vision_images(rows, max_images, priority_set)
+    selected, omitted = select_vision_images(
+        rows,
+        max_images,
+        priority_set,
+        max_tokens=image_budget,
+    )
     overflow_note = ""
     if omitted:
         names = ", ".join(doc.original_filename for doc in omitted)
-        overflow_note = (
-            f"В чате есть более ранние изображения вне окна последних {max_images}: {names}."
-        )
+        if max_tokens is not None and len(selected) < max_images:
+            overflow_note = (
+                f"Часть изображений пропущена из-за лимита окна ({max_images} шт. / бюджет контекста): {names}."
+            )
+        else:
+            overflow_note = (
+                f"В чате есть более ранние изображения вне окна последних {max_images}: {names}."
+            )
 
     parts: list[dict[str, Any]] = []
     total_tokens = 0
     for doc in selected:
-        llm_meta = next(
-            (
-                entry
-                for entry in (doc.images or [])
-                if isinstance(entry, dict) and str(entry.get("id")) == "llm"
-            ),
-            None,
-        )
+        llm_meta = find_document_image(doc, "llm")
         llm_key = str(llm_meta.get("storage_key") or "") if llm_meta else ""
         if not llm_key:
             logger.warning("Missing llm derivative metadata for image document %s", doc.id)

@@ -57,6 +57,14 @@ def _composite_rgb_on_white(img: Image.Image) -> Image.Image:
     return img.copy()
 
 
+def _normalize_webp_mode(img: Image.Image) -> Image.Image:
+    if img.mode == "P":
+        return img.convert("RGBA" if "transparency" in img.info else "RGB")
+    if img.mode not in ("RGB", "RGBA", "L", "LA"):
+        return img.convert("RGBA" if "A" in img.getbands() else "RGB")
+    return img
+
+
 def _encode_clean_image(img: Image.Image, mime_type: str) -> bytes:
     clean = img.copy()
     for key in _STRIP_INFO_KEYS:
@@ -68,12 +76,14 @@ def _encode_clean_image(img: Image.Image, mime_type: str) -> bytes:
     elif mime_type == "image/jpeg":
         _composite_rgb_on_white(clean).save(buf, format="JPEG", quality=90, optimize=True)
     elif mime_type == "image/webp":
-        clean.save(buf, format="WEBP", quality=90)
+        _normalize_webp_mode(clean).save(buf, format="WEBP", quality=90)
     elif mime_type == "image/gif":
-        save_kwargs = {}
-        if "transparency" in clean.info:
-            save_kwargs["transparency"] = clean.info["transparency"]
-        if clean.mode not in ("P", "L", "1"):
+        save_kwargs: dict[str, int] = {}
+        if clean.mode == "P":
+            transparency = clean.info.get("transparency")
+            if isinstance(transparency, int) and 0 <= transparency < 256:
+                save_kwargs["transparency"] = transparency
+        elif clean.mode not in ("L", "1"):
             clean = clean.convert("P", palette=Image.Palette.ADAPTIVE)
         clean.save(buf, format="GIF", **save_kwargs)
     else:
@@ -82,11 +92,7 @@ def _encode_clean_image(img: Image.Image, mime_type: str) -> bytes:
 
 
 def _encode_thumb_webp(img: Image.Image) -> bytes:
-    thumb = img.copy()
-    if thumb.mode == "P":
-        thumb = thumb.convert("RGBA" if "transparency" in thumb.info else "RGB")
-    elif thumb.mode not in ("RGB", "RGBA", "L", "LA"):
-        thumb = thumb.convert("RGBA" if "A" in thumb.getbands() else "RGB")
+    thumb = _normalize_webp_mode(img.copy())
     thumb.thumbnail((_MAX_THUMB_SIDE, _MAX_THUMB_SIDE), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     thumb.save(buf, format="WEBP", quality=80)

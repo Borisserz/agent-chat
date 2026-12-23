@@ -19,6 +19,7 @@ from app.core.locks import chat_advisory_lock
 from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
 from app.services.documents.service import (
+    DocumentServiceError,
     build_document_context_block,
     build_vision_context_parts,
     effective_document_context_budget,
@@ -213,8 +214,6 @@ class GenerationHub:
         bound_seq: int | None = None
         doc_prompt_tokens = 0
         token = cancel_generation.set(generation.cancel_event)
-        doc_token = active_document_context.set("")
-        vision_token = active_vision_parts.set(())
         try:
             async with chat_advisory_lock(chat_id):
                 async with AsyncSessionLocal() as stream_db:
@@ -232,6 +231,20 @@ class GenerationHub:
                         chat_id,
                         previous_messages,
                     )
+                    if generation.document_ids:
+                        try:
+                            await validate_and_bind_documents(
+                                stream_db,
+                                user_id=generation.user_id,
+                                chat_id=chat_id,
+                                document_ids=generation.document_ids,
+                                message_seq=None,
+                            )
+                        except DocumentServiceError as exc:
+                            generation.start_error = exc.message
+                            generation.ready.set()
+                            await finish_generation(chat_id, status=ERROR, error=exc.message)
+                            return
                     user_msg = await add_chat_message(stream_db, chat_id, "user", generation.message)
                     if generation.document_ids:
                         await validate_and_bind_documents(
@@ -260,6 +273,7 @@ class GenerationHub:
                             get_document_storage(),
                             max_images=base_settings.vision_max_images_per_turn,
                             priority_document_ids=generation.document_ids,
+                            max_tokens=doc_budget,
                         )
                     )
                     text_doc_budget = max(0, doc_budget - vision_tokens)
@@ -429,25 +443,26 @@ class GenerationHub:
                 except Exception:
                     logger.exception("Graph task failed for chat %s", thread_id)
             try:
-                async with AsyncSessionLocal() as stream_db:
-                    snapshot = await graph.aget_state(config)
-                    current_messages = list(snapshot.values.get("messages") or [])
-                    if (
-                        bound_seq is not None
-                        and generation.document_ids
-                        and len(current_messages) <= len(previous_messages)
-                    ):
-                        await unbind_documents_from_seq(
+                async with chat_advisory_lock(chat_id):
+                    async with AsyncSessionLocal() as stream_db:
+                        snapshot = await graph.aget_state(config)
+                        current_messages = list(snapshot.values.get("messages") or [])
+                        if (
+                            bound_seq is not None
+                            and generation.document_ids
+                            and len(current_messages) <= len(previous_messages)
+                        ):
+                            await unbind_documents_from_seq(
+                                stream_db,
+                                chat_id=chat_id,
+                                document_ids=generation.document_ids,
+                                message_seq=bound_seq,
+                            )
+                        await sync_messages_with_checkpoint(
                             stream_db,
-                            chat_id=chat_id,
-                            document_ids=generation.document_ids,
-                            message_seq=bound_seq,
+                            chat_id,
+                            current_messages,
                         )
-                    await sync_messages_with_checkpoint(
-                        stream_db,
-                        chat_id,
-                        current_messages,
-                    )
             except Exception:
                 logger.exception("Failed to resync messages for chat %s", thread_id)
             await finish_generation(
@@ -458,8 +473,6 @@ class GenerationHub:
             )
             await self._publish(generation, sse({"type": "error", "detail": generation.error}))
         finally:
-            active_vision_parts.reset(vision_token)
-            active_document_context.reset(doc_token)
             cancel_generation.reset(token)
             generation.finished.set()
             async with self._guard:
