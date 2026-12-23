@@ -84,7 +84,7 @@ def decode_text_with_encoding(raw: bytes) -> tuple[str, str]:
         try:
             text = raw.decode("utf-8")
             encoding = "utf-8"
-        except UnicodeDecodeError:
+        except UnicodeDecodeError as exc:
             match = from_bytes(raw).best()
             if match is not None:
                 text = str(match)
@@ -94,7 +94,7 @@ def decode_text_with_encoding(raw: bytes) -> tuple[str, str]:
                 if fallback is None:
                     raise DocumentEncodingError(
                         "Unable to detect a valid text encoding for this file."
-                    )
+                    ) from exc
                 text, encoding = fallback
 
     # Reject stray NUL bytes inside decoded text (e.g. sneaky binary content)
