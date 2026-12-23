@@ -120,7 +120,7 @@ export const Sidebar = memo(function Sidebar({
             className="sidebar-collapse"
             onClick={onToggle}
             aria-label="Свернуть меню"
-            title="Свернуть меню (⌘\)"
+            title="Свернуть меню (Ctrl+\)"
             tabIndex={collapsed ? -1 : 0}
           >
             <IconPanelLeft size={16} />

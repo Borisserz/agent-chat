@@ -2,6 +2,7 @@
 
 import { Marked, type Token, type Tokens } from "marked";
 import { escapeHtml, isSafeDocumentImageSrc } from "../../core/sanitize";
+import { matchInlineMath, renderMathExpression } from "./math";
 
 export type MarkdownBlock =
   | {
@@ -24,13 +25,98 @@ function alignClass(align: Tokens.TableCell["align"]): string {
 }
 
 const SAFE_DOC_INLINE_TAG_RE = /^(?:<br\s*\/?>|<\/?(?:sup|sub)>)$/i;
+const HTML_COMMENT_RE = /^<!--[\s\S]*-->$/;
+const CALLOUT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i;
 
-function isSafeHttpUrl(href: string | null | undefined): href is string {
-  return typeof href === "string" && /^https?:\/\//i.test(href.trim());
+const CALLOUT_META: Record<string, { cls: string; label: string }> = {
+  NOTE: { cls: "is-note", label: "Примечание" },
+  TIP: { cls: "is-tip", label: "Совет" },
+  IMPORTANT: { cls: "is-note", label: "Важно" },
+  WARNING: { cls: "is-warn", label: "Внимание" },
+  CAUTION: { cls: "is-danger", label: "Осторожно" },
+};
+
+function isSafeLinkUrl(href: string | null | undefined): href is string {
+  return typeof href === "string" && /^(?:https?:\/\/|mailto:)/i.test(href.trim());
 }
+
+const docMarkerBlock = {
+  name: "docMarker",
+  level: "block" as const,
+  start(src: string) {
+    return src.match(/^ {0,3}<!--\s*(?:page|slide|sheet):/im)?.index;
+  },
+  tokenizer(src: string) {
+    const match = src.match(
+      /^ {0,3}<!--\s*(page|slide|sheet)\s*:\s*([^\n]*?)\s*-->[ \t]*(?:\n+|$)/i,
+    );
+    if (!match) return undefined;
+    return {
+      type: "docMarker",
+      raw: match[0],
+      kind: match[1].toLowerCase(),
+      value: match[2].trim(),
+    };
+  },
+  renderer(token: Tokens.Generic) {
+    const value = escapeHtml(String(token.value || ""));
+    if (!value) return "";
+    if (token.kind === "slide") {
+      return `<div class="doc-page-break" aria-label="Слайд ${value}"><span class="doc-page-label">Слайд ${value}</span></div>`;
+    }
+    if (token.kind === "sheet") {
+      return `<div class="doc-page-break is-sheet" aria-label="Лист: ${value}"><span class="doc-page-label">Лист: ${value}</span></div>`;
+    }
+    return `<div class="doc-page-break" aria-label="Страница ${value}"><span class="doc-page-label">Стр. ${value}</span></div>`;
+  },
+};
+
+const mathBlockExt = {
+  name: "mathBlock",
+  level: "block" as const,
+  start(src: string) {
+    return src.match(/^ {0,3}\$\$/m)?.index;
+  },
+  tokenizer(src: string) {
+    const single = src.match(/^ {0,3}\$\$([^\n]+?)\$\$[ \t]*(?:\n+|$)/);
+    if (single && single[1].trim()) {
+      return { type: "mathBlock", raw: single[0], text: single[1] };
+    }
+    const multi = src.match(/^ {0,3}\$\$[ \t]*\n([\s\S]*?)\n {0,3}\$\$[ \t]*(?:\n+|$)/);
+    if (multi && multi[1].trim()) {
+      return { type: "mathBlock", raw: multi[0], text: multi[1] };
+    }
+    return undefined;
+  },
+  renderer(token: Tokens.Generic) {
+    return renderMathExpression(String(token.text || ""), true);
+  },
+};
+
+const mathInlineExt = {
+  name: "mathInline",
+  level: "inline" as const,
+  start(src: string) {
+    for (let i = 0; i < src.length; i += 1) {
+      if (src[i] === "$" && src[i - 1] !== "\\") return i;
+    }
+    return undefined;
+  },
+  tokenizer(src: string) {
+    const match = matchInlineMath(src);
+    if (!match) return undefined;
+    return { type: "mathInline", raw: match.raw, text: match.text };
+  },
+  renderer(token: Tokens.Generic) {
+    return renderMathExpression(String(token.text || ""), false);
+  },
+};
 
 function createMarkedInstance(allowDocumentImages: boolean): Marked {
   const instance = new Marked({ gfm: true, breaks: true });
+  if (allowDocumentImages) {
+    instance.use({ extensions: [docMarkerBlock, mathBlockExt, mathInlineExt] });
+  }
   instance.use({
     renderer: {
       heading(this, { tokens, depth }: Tokens.Heading) {
@@ -41,6 +127,18 @@ function createMarkedInstance(allowDocumentImages: boolean): Marked {
         return `<p class="src-p">${this.parser.parseInline(tokens)}</p>`;
       },
       blockquote(this, { tokens }: Tokens.Blockquote) {
+        if (allowDocumentImages && tokens.length > 0 && tokens[0].type === "paragraph") {
+          const firstP = tokens[0] as Tokens.Paragraph;
+          const match = firstP.text.match(CALLOUT_HEADER_RE);
+          if (match) {
+            const meta = CALLOUT_META[match[1].toUpperCase()];
+            const title = match[2]?.trim() || meta.label;
+            const inlineRest = match[3] ?? "";
+            const firstBody = inlineRest ? this.parser.parse(instance.lexer(inlineRest)) : "";
+            const restBody = tokens.length > 1 ? this.parser.parse(tokens.slice(1)) : "";
+            return `<div class="doc-callout ${meta.cls}"><div class="doc-callout-title"><span>${escapeHtml(title)}</span></div><div class="doc-callout-body">${firstBody}${restBody}</div></div>`;
+          }
+        }
         return `<blockquote class="md-quote">${this.parser.parse(tokens)}</blockquote>`;
       },
       hr() {
@@ -106,11 +204,15 @@ function createMarkedInstance(allowDocumentImages: boolean): Marked {
       },
       link(this, { href, title, tokens }: Tokens.Link) {
         const label = this.parser.parseInline(tokens);
-        if (!isSafeHttpUrl(href)) {
+        if (!isSafeLinkUrl(href)) {
           return escapeHtml(`[${tokens.map((t) => t.raw).join("")}](${href || ""})`);
         }
+        const safeHref = href.trim();
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-        return `<a class="md-link" href="${escapeHtml(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`;
+        const externalAttrs = /^https?:\/\//i.test(safeHref)
+          ? ' target="_blank" rel="noopener noreferrer"'
+          : "";
+        return `<a class="md-link" href="${escapeHtml(safeHref)}"${titleAttr}${externalAttrs}>${label}</a>`;
       },
       image({ href, text, title }: Tokens.Image) {
         if (allowDocumentImages && isSafeDocumentImageSrc(href)) {
@@ -123,8 +225,10 @@ function createMarkedInstance(allowDocumentImages: boolean): Marked {
         return escapeHtml(text || "");
       },
       html({ text }: Tokens.HTML | Tokens.Tag) {
-        if (allowDocumentImages && SAFE_DOC_INLINE_TAG_RE.test(text.trim())) {
-          return text;
+        if (allowDocumentImages) {
+          const trimmed = text.trim();
+          if (HTML_COMMENT_RE.test(trimmed)) return "";
+          if (SAFE_DOC_INLINE_TAG_RE.test(trimmed)) return text;
         }
         return escapeHtml(text);
       },

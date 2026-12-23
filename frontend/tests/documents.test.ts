@@ -16,6 +16,8 @@ import {
   estimateDocTokens,
   estimateTextTokensFromChars,
   mergeUniqueDocuments,
+  parseMarkdownFrontmatter,
+  resolveDocumentPreviewMode,
   resolveUploadLimits,
   sumDocumentTokens,
   validateUploadFile,
@@ -225,5 +227,36 @@ describe("document preview image sanitization", () => {
     const docAttrMatch = source.match(/const DOC_ALLOWED_ATTR\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(docAttrMatch, "DOC_ALLOWED_ATTR must exist in core/sanitize.ts");
     assert.equal(/"style"/.test(docAttrMatch[1]), false, "DOC_ALLOWED_ATTR must not allow style");
+  });
+});
+
+describe("document preview modes and frontmatter", () => {
+  it("resolves preview mode by file extension or filename", () => {
+    assert.equal(resolveDocumentPreviewMode(".txt"), "plain");
+    assert.equal(resolveDocumentPreviewMode("notes.TXT"), "plain");
+    assert.equal(resolveDocumentPreviewMode(".md"), "markdown");
+    assert.equal(resolveDocumentPreviewMode("README.markdown"), "markdown");
+    assert.equal(resolveDocumentPreviewMode(".pdf"), "document");
+    assert.equal(resolveDocumentPreviewMode("spec.docx"), "document");
+    assert.equal(resolveDocumentPreviewMode(".doc"), "document");
+    assert.equal(resolveDocumentPreviewMode(".pptx"), "document");
+    assert.equal(resolveDocumentPreviewMode(".xlsx"), "document");
+  });
+
+  it("extracts valid YAML frontmatter and leaves normal horizontal rules untouched", () => {
+    const withFm = '---\ntitle: "Отчёт Q1"\nauthor: Борис\n# comment\nversion: 2\n---\n\n# Заголовок';
+    const parsed = parseMarkdownFrontmatter(withFm);
+    assert.deepEqual(parsed.entries, [
+      { key: "title", value: "Отчёт Q1" },
+      { key: "author", value: "Борис" },
+      { key: "version", value: "2" },
+    ]);
+    assert.equal(parsed.body, "\n# Заголовок");
+
+    const plainHr = "Введение\n\n---\n\nПродолжение";
+    assert.deepEqual(parseMarkdownFrontmatter(plainHr), { entries: [], body: plainHr });
+
+    const notKv = "---\njust plain text\n---\nBody";
+    assert.deepEqual(parseMarkdownFrontmatter(notKv), { entries: [], body: notKv });
   });
 });

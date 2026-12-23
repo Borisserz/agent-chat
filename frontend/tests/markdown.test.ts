@@ -5,6 +5,7 @@ import {
   highlightCodeAsync,
   loadHighlightEngine,
 } from "../src/shared/markdown/highlight.ts";
+import { matchInlineMath, renderMathExpression } from "../src/shared/markdown/math.ts";
 import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
 
 describe("shared/markdown/parser", () => {
@@ -205,6 +206,122 @@ describe("shared/markdown/parser", () => {
     assert.equal(blocks.length, 2);
     assert.ok(blocks[0].kind === "html");
     assert.ok(blocks[1].kind === "html" && blocks[1].html.includes("Next paragraph"));
+  });
+
+  it("allows mailto links without target=_blank while still blocking javascript links", () => {
+    const blocks = parseMarkdownBlocks("[email](mailto:user@example.com) [bad](javascript:alert(1))");
+    assert.equal(blocks.length, 1);
+    assert.ok(blocks[0].kind === "html");
+    assert.ok(blocks[0].html.includes('<a class="md-link" href="mailto:user@example.com">email</a>'));
+    assert.ok(!blocks[0].html.includes("target=\"_blank\""));
+    assert.ok(!blocks[0].html.includes('href="javascript:'));
+  });
+
+  it("renders page/slide/sheet markers, strips HTML comments, and styles GFM callouts in document mode", () => {
+    const md = [
+      "<!-- page:2 -->",
+      "",
+      "<!-- internal note -->",
+      "",
+      "<!-- slide:3 -->",
+      "",
+      "<!-- sheet:Q1<script> -->",
+      "",
+      "Текст <!-- hidden --> виден",
+      "",
+      "```html",
+      "<!-- keep inside code -->",
+      "```",
+      "",
+      "> [!NOTE]",
+      "> Полезная деталь",
+      "",
+      "> [!WARNING] Опасная зона",
+      "> Проверь данные",
+      "",
+      "> Обычная цитата",
+    ].join("\n");
+
+    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true });
+    const docHtml = docBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    const codeBlock = docBlocks.find((b) => b.kind === "code");
+
+    assert.ok(docHtml.includes('<div class="doc-page-break" aria-label="Страница 2"><span class="doc-page-label">Стр. 2</span></div>'));
+    assert.ok(docHtml.includes('<div class="doc-page-break" aria-label="Слайд 3"><span class="doc-page-label">Слайд 3</span></div>'));
+    assert.ok(docHtml.includes('Лист: Q1&lt;script&gt;'));
+    assert.ok(!docHtml.includes("internal note"));
+    assert.ok(!docHtml.includes("hidden"));
+    assert.ok(docHtml.includes("Текст  виден") || docHtml.includes("Текст виден"));
+    assert.ok(codeBlock && codeBlock.kind === "code" && codeBlock.code.includes("<!-- keep inside code -->"));
+    assert.ok(docHtml.includes('<div class="doc-callout is-note">'));
+    assert.ok(docHtml.includes("Примечание"));
+    assert.ok(docHtml.includes("Полезная деталь"));
+    assert.ok(docHtml.includes('<div class="doc-callout is-warn">'));
+    assert.ok(docHtml.includes("Опасная зона"));
+    assert.ok(docHtml.includes('<blockquote class="md-quote">'));
+
+    const chatBlocks = parseMarkdownBlocks("<!-- page:2 -->\n\n> [!NOTE]\n> Text");
+    const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.ok(!chatHtml.includes("doc-page-break"));
+    assert.ok(!chatHtml.includes("doc-callout"));
+  });
+
+  it("renders inline and display math safely in document mode only and ignores currency", () => {
+    const md = [
+      "Формула $E=mc^2$, сумма $\\text{Сумма}$ и цены $100 and $200, ($50) and ($20), $100-$200.",
+      "",
+      "$$",
+      "\\frac{a}{b} + \\sqrt{n} + \\sqrt[3]{x} + \\sum_{i=1}^{n} i",
+      "$$",
+      "",
+      "```tex",
+      "$$\\frac{keep}{raw}$$",
+      "```",
+      "",
+      "Код `$E=mc^2$` не трогаем.",
+    ].join("\n");
+
+    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true });
+    const docHtml = docBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+
+    assert.ok(docHtml.includes("doc-math-inline"));
+    assert.ok(docHtml.includes("<sup>2</sup>"));
+    assert.ok(docHtml.includes('<span class="doc-math-text">Сумма</span>'));
+    assert.ok(docHtml.includes("$100 and $200"));
+    assert.ok(docHtml.includes("($50) and ($20)"));
+    assert.ok(docHtml.includes("$100-$200"));
+    assert.ok(docHtml.includes("doc-math-block"));
+    assert.ok(docHtml.includes("doc-math-frac"));
+    assert.ok(docHtml.includes("doc-math-sqrt"));
+    assert.ok(docHtml.includes('<sup class="doc-math-root">3</sup>'));
+    assert.ok(docHtml.includes("∑"));
+    assert.ok(docHtml.includes('<code class="md-inline-code">$E=mc^2$</code>'));
+    assert.ok(!docHtml.includes("style="));
+
+    const chatBlocks = parseMarkdownBlocks("Формула $E=mc^2$");
+    const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.ok(!chatHtml.includes("doc-math-inline"));
+  });
+});
+
+describe("shared/markdown/math", () => {
+  it("renders matrices, Greek symbols, operators, and escapes XSS without inline styles", () => {
+    const matrix = renderMathExpression("\\begin{pmatrix} 1 & \\alpha \\\\ \\beta & 0 \\end{pmatrix}", true);
+    assert.ok(matrix.includes("doc-math-matrix is-pmatrix"));
+    assert.ok(matrix.includes("<table class=\"doc-math-matrix-table\">"));
+    assert.ok(matrix.includes("α") && matrix.includes("β"));
+    assert.ok(!matrix.includes("style="));
+
+    const xss = renderMathExpression("<script>alert(1)</script> \\text{<img src=x onerror=1>}", false);
+    assert.ok(!xss.includes("<script>"));
+    assert.ok(!xss.includes("<img"));
+    assert.ok(xss.includes("&lt;") && xss.includes("&gt;"));
+    assert.ok(xss.includes("&lt;img src=x onerror=1&gt;"));
+    assert.ok(!xss.includes("style="));
+
+    assert.equal(matchInlineMath("$100 and $200"), null);
+    assert.equal(matchInlineMath("$100-$200"), null);
+    assert.deepEqual(matchInlineMath("$E=mc^2$"), { raw: "$E=mc^2$", text: "E=mc^2" });
   });
 });
 

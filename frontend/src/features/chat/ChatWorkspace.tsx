@@ -303,7 +303,7 @@ export function ChatWorkspace({
                       className="topbar-icon-btn"
                       onClick={workspace.toggleSidebar}
                       aria-label="Открыть меню"
-                      title="Открыть меню (⌘\)"
+                      title="Открыть меню (Ctrl+\)"
                     >
                       <IconPanelLeft size={17} />
                     </button>

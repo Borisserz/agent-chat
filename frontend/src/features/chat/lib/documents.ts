@@ -121,3 +121,58 @@ export function mergeUniqueDocuments(...lists: DocumentPublic[][]): DocumentPubl
   }
   return Array.from(byId.values());
 }
+
+export type DocumentPreviewMode = "plain" | "markdown" | "document";
+
+export function resolveDocumentPreviewMode(extOrName: string): DocumentPreviewMode {
+  const raw = extOrName.trim().toLowerCase();
+  const ext = raw.startsWith(".") ? raw : getFileExtension(raw) || `.${raw}`;
+  if (ext === ".txt") return "plain";
+  if (ext === ".md" || ext === ".markdown") return "markdown";
+  return "document";
+}
+
+export type MarkdownFrontmatterEntry = {
+  key: string;
+  value: string;
+};
+
+export function parseMarkdownFrontmatter(source: string): {
+  entries: MarkdownFrontmatterEntry[];
+  body: string;
+} {
+  const normalized = (source || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
+    return { entries: [], body: source };
+  }
+  const closeMatch = normalized.slice(4).match(/^([\s\S]*?)\n---(?:\n([\s\S]*)|$)/);
+  if (!closeMatch) {
+    return { entries: [], body: source };
+  }
+  const rawBlock = closeMatch[1];
+  const rest = closeMatch[2] ?? "";
+  const entries: MarkdownFrontmatterEntry[] = [];
+
+  for (const rawLine of rawBlock.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const kv = line.match(/^([A-Za-zА-Яа-яЁё0-9_.-]+)[ \t]*:[ \t]*(.*)$/);
+    if (!kv) {
+      return { entries: [], body: source };
+    }
+    let value = kv[2].trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1);
+    }
+    entries.push({ key: kv[1], value });
+  }
+
+  if (entries.length === 0) {
+    return { entries: [], body: source };
+  }
+  return { entries, body: rest };
+}

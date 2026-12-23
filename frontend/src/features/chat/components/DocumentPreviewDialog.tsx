@@ -1,6 +1,6 @@
 /** Safe click-to-inspect modal for parsed documents with embedded /api/documents/ images. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { documentApi } from "../../../api";
 import { getErrorMessage, isAbortError } from "../../../core/errors";
 import { MarkdownRenderer } from "../../../shared/markdown";
@@ -15,7 +15,11 @@ import {
 } from "../../../shared/ui/icons";
 import { Skeleton } from "../../../shared/ui/Skeleton";
 import type { DocumentDetail, DocumentPublic } from "../../../types/chat";
-import { formatDocFormatLabel } from "../lib/documents";
+import {
+  formatDocFormatLabel,
+  parseMarkdownFrontmatter,
+  resolveDocumentPreviewMode,
+} from "../lib/documents";
 
 type Props = {
   doc: DocumentPublic | null;
@@ -72,6 +76,13 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
 
   const shown = detail ?? doc;
   const formatLabel = shown ? formatDocFormatLabel(shown.ext || shown.original_filename) : "";
+  const previewMode = shown
+    ? resolveDocumentPreviewMode(shown.ext || shown.original_filename)
+    : "document";
+  const markdownDoc = useMemo(() => {
+    if (!detail || previewMode !== "markdown") return null;
+    return parseMarkdownFrontmatter(detail.parsed_markdown);
+  }, [detail, previewMode]);
 
   const headerActions = shown ? (
     <>
@@ -124,7 +135,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       bodyClassName="doc-preview-body"
     >
       {shown ? (
-        <>
+        <div className="doc-preview-column">
           {shown.warnings.length > 0 ? (
             <div className="doc-preview-warnings" role="alert">
               <IconAlertTriangle size={15} className="doc-preview-warn-ico" />
@@ -138,41 +149,69 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
             </div>
           ) : null}
 
-          {loading ? (
-            <div className="doc-preview-skeleton" aria-busy="true" aria-label="Загрузка документа">
-              <Skeleton width="64%" height={18} />
-              <Skeleton width="100%" height={13} />
-              <Skeleton width="94%" height={13} />
-              <Skeleton width="88%" height={13} />
-              <Skeleton width="72%" height={13} />
-              <Skeleton width="100%" height={140} radius={10} />
-            </div>
-          ) : error ? (
-            <div className="doc-preview-error">
-              <p className="err">{error}</p>
-              <button
-                type="button"
-                className="msg-retry-btn"
-                onClick={() => setReloadNonce((n) => n + 1)}
-              >
-                <IconRotateCcw size={13} />
-                <span>Повторить</span>
-              </button>
-            </div>
-          ) : detail ? (
-            detail.parsed_markdown.trim() ? (
-              <div className="doc-preview-markdown">
-                <MarkdownRenderer
-                  text={detail.parsed_markdown}
-                  allowDocumentImages
-                  onCopied={() => showToast("Код скопирован", "ok", 1800)}
-                />
+          <div className="doc-preview-sheet">
+            {loading ? (
+              <div className="doc-preview-skeleton" aria-busy="true" aria-label="Загрузка документа">
+                <Skeleton width="64%" height={18} />
+                <Skeleton width="100%" height={13} />
+                <Skeleton width="94%" height={13} />
+                <Skeleton width="88%" height={13} />
+                <Skeleton width="72%" height={13} />
+                <Skeleton width="100%" height={140} radius={10} />
               </div>
-            ) : (
-              <p className="doc-preview-empty">В документе нет извлечённого текста.</p>
-            )
-          ) : null}
-        </>
+            ) : error ? (
+              <div className="doc-preview-error">
+                <p className="err">{error}</p>
+                <button
+                  type="button"
+                  className="msg-retry-btn"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                >
+                  <IconRotateCcw size={13} />
+                  <span>Повторить</span>
+                </button>
+              </div>
+            ) : detail ? (
+              detail.parsed_markdown.trim() ? (
+                previewMode === "plain" ? (
+                  <pre className="doc-preview-plain">{detail.parsed_markdown}</pre>
+                ) : previewMode === "markdown" && markdownDoc ? (
+                  <div className="doc-preview-markdown">
+                    {markdownDoc.entries.length > 0 ? (
+                      <dl className="doc-frontmatter">
+                        {markdownDoc.entries.map((entry, idx) => (
+                          <div key={`${entry.key}-${idx}`} className="doc-frontmatter-row">
+                            <dt className="doc-frontmatter-key">{entry.key}</dt>
+                            <dd className="doc-frontmatter-val">{entry.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
+                    {markdownDoc.body.trim() ? (
+                      <MarkdownRenderer
+                        text={markdownDoc.body}
+                        allowDocumentImages
+                        className="doc-preview-prose"
+                        onCopied={() => showToast("Код скопирован", "ok", 1800)}
+                      />
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="doc-preview-markdown">
+                    <MarkdownRenderer
+                      text={detail.parsed_markdown}
+                      allowDocumentImages
+                      className="doc-preview-prose"
+                      onCopied={() => showToast("Код скопирован", "ok", 1800)}
+                    />
+                  </div>
+                )
+              ) : (
+                <p className="doc-preview-empty">В документе нет извлечённого текста.</p>
+              )
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </DialogShell>
   );

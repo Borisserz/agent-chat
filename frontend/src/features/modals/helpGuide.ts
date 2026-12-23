@@ -15,11 +15,7 @@ export type HelpShortcut = {
 export const HELP_GUIDE_TITLE = "Как пользоваться Agent Chat";
 export const HELP_GUIDE_EYEBROW = "Справка";
 
-const IS_MAC =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-
-const PRIMARY_MOD_KEY = IS_MAC ? "⌘" : "Ctrl";
+const PRIMARY_MOD_KEY = "Ctrl";
 
 export const HELP_SHORTCUTS: HelpShortcut[] = [
   { keys: ["Enter"], label: "Отправить сообщение" },
