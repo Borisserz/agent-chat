@@ -100,18 +100,21 @@ export const CodeBlock = memo(function CodeBlock({
         <div className="md-code-tools">
           <button
             type="button"
-            className={`md-code-tool${wrapped ? " is-active" : ""}`}
+            className={`md-code-tool is-reveal${wrapped ? " is-active" : ""}`}
             aria-pressed={wrapped}
+            aria-label={wrapped ? "Отключить перенос строк" : "Перенос строк"}
             onClick={() => setWrapped((v) => !v)}
-            title={wrapped ? "Отключить перенос строк" : "Переносить длинные строки"}
           >
             <IconWrapText size={13} />
-            <span>Перенос строк</span>
+            <span className="btn-reveal-track">
+              <span className="btn-reveal-inner">Перенос строк</span>
+            </span>
           </button>
           <CopyButton
             text={code}
             label="Копировать"
             copiedLabel="Скопировано"
+            revealLabel
             className="md-code-copy"
             onCopied={onCopied}
           />

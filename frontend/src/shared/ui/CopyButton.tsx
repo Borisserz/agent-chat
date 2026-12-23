@@ -8,6 +8,7 @@ type Props = {
   label?: string;
   copiedLabel?: string;
   compact?: boolean;
+  revealLabel?: boolean;
   className?: string;
   title?: string;
   onCopied?: () => void;
@@ -43,6 +44,7 @@ export function CopyButton({
   label = "Копировать",
   copiedLabel = "Скопировано",
   compact = false,
+  revealLabel = false,
   className = "",
   title,
   onCopied,
@@ -73,6 +75,7 @@ export function CopyButton({
 
   const copied = status === "copied";
   const failed = status === "error";
+  const useReveal = revealLabel && !compact;
   const errorLabel = "Ошибка копирования";
   const accessibleLabel = copied
     ? copiedLabel
@@ -80,11 +83,19 @@ export function CopyButton({
       ? errorLabel
       : title || label;
 
+  const labelContent = (
+    <span className={`copy-btn-label${useReveal ? " btn-reveal-inner" : ""}`}>
+      <span className={status !== "idle" ? "is-hidden" : undefined}>{label}</span>
+      <span className={!copied ? "is-hidden" : undefined}>{copiedLabel}</span>
+      {failed ? <span>Ошибка</span> : null}
+    </span>
+  );
+
   return (
     <button
       type="button"
-      className={`copy-btn${compact ? " is-compact" : ""}${copied ? " is-copied" : ""}${failed ? " is-error" : ""}${className ? ` ${className}` : ""}`}
-      title={accessibleLabel}
+      className={`copy-btn${compact ? " is-compact" : ""}${useReveal ? " is-reveal" : ""}${copied ? " is-copied" : ""}${failed ? " is-error" : ""}${className ? ` ${className}` : ""}`}
+      title={useReveal ? undefined : accessibleLabel}
       aria-label={accessibleLabel}
       onClick={() => void handleCopy()}
     >
@@ -93,11 +104,11 @@ export function CopyButton({
         <IconCheck size={14} className="ico-check" />
       </span>
       {!compact ? (
-        <span className="copy-btn-label">
-          <span className={status !== "idle" ? "is-hidden" : undefined}>{label}</span>
-          <span className={!copied ? "is-hidden" : undefined}>{copiedLabel}</span>
-          {failed ? <span>Ошибка</span> : null}
-        </span>
+        useReveal ? (
+          <span className="btn-reveal-track">{labelContent}</span>
+        ) : (
+          labelContent
+        )
       ) : null}
     </button>
   );

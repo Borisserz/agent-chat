@@ -11,7 +11,7 @@
   overflow-anchor: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 0.8rem;
   padding: 1.25rem 0 3.25rem;
   scroll-padding-bottom: 4.5rem;
 }
@@ -148,14 +148,12 @@
   scrollbar-gutter: auto;
 }
 
-/* Asymmetric turn rhythm: User->Bot tight (0.9rem), Bot->User separated with hairline */
+/* Asymmetric turn rhythm: User->Bot tight (0.8rem), Bot->User generous (1.45rem) */
 .msg.bot + .msg.user {
-  margin-top: 1.15rem;
-  padding-top: 1.35rem;
-  border-top: 1px solid var(--rule);
+  margin-top: 0.65rem;
 }
 
-/* Command-Dock User Prompt — single left axis with 2px cobalt accent bar */
+/* Right-aligned user prompt bubble (Obsidian Linear Pro — elevated surface, no accent bar) */
 .msg.user {
   display: flex;
   flex-direction: column;
@@ -169,20 +167,36 @@
 .msg-user-stack {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-end;
   gap: 0.2rem;
   width: 100%;
+  min-width: 0;
 }
 
 .msg.user .msg-body,
 .msg.user .msg-intent-fold {
   text-align: left;
-  width: 100%;
-  padding: 0.65rem 0.95rem;
-  border-left: 2px solid var(--accent);
-  border-radius: 0 10px 10px 0;
-  background: color-mix(in oklch, var(--surface-2) 65%, transparent);
+  padding: 0.68rem 1.05rem;
+  border: 1px solid var(--border);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-msg-user);
   box-sizing: border-box;
+}
+
+.msg.user .msg-body {
+  width: fit-content;
+  max-width: min(78%, 36rem);
+}
+
+.msg.user .msg-intent-fold {
+  width: min(82%, 38rem);
+  max-width: 100%;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.msg.user .msg-intent-fold:hover {
+  border-color: var(--border-strong);
 }
 
 .msg-body {
@@ -239,6 +253,7 @@
   line-height: 1.4;
   color: var(--ink-2);
   padding-left: 1.05rem;
+  overflow-wrap: break-word;
 }
 
 .msg-intent-fold[open] .msg-intent-preview {
@@ -246,10 +261,13 @@
 }
 
 .msg.user .msg-intent-fold .msg-body {
+  width: 100%;
+  max-width: none;
   margin-top: 0.45rem;
-  padding: 0.25rem 0 0 1.05rem;
+  padding: 0.45rem 0 0 1.05rem;
   background: transparent;
   border: none;
+  box-shadow: none;
   border-radius: 0;
 }
 
@@ -286,6 +304,26 @@
 .msg-md {
   min-width: 0;
   max-width: 100%;
+}
+
+.msg-bot-stack {
+  width: 100%;
+}
+
+@media (min-width: 768px) {
+  .msg-bot-stack {
+    padding-right: 2.75rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .msg.user .msg-body {
+    max-width: 88%;
+  }
+
+  .msg.user .msg-intent-fold {
+    width: 88%;
+  }
 }
 
 /* Quiet thinking shimmer */
@@ -336,6 +374,8 @@
 }
 
 .msg-actions-user {
+  justify-content: flex-end;
+  width: 100%;
   min-height: 1.5rem;
   margin-top: 0.05rem;
 }

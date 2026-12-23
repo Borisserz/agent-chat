@@ -32,18 +32,22 @@ type NavItem = {
 const PERSONAL_ITEMS: NavItem[] = [
   { id: "profile", label: "Профиль", hint: "Учётная запись и роль", icon: <IconUsers size={16} /> },
   { id: "theme", label: "Оформление", hint: "Светлая, тёмная или системная", icon: <IconPalette size={16} /> },
-  { id: "services", label: "Сервисы", hint: "Состояние API, БД и модели", icon: <IconActivity size={16} /> },
 ];
 
 const SYSTEM_ITEMS: NavItem[] = [
   { id: "archive", label: "Пользователи и чаты", hint: "Активные и архивные переписки", icon: <IconShield size={16} /> },
   { id: "usage", label: "Использование", hint: "Токены по пользователям и архиву", icon: <IconBarChart size={16} /> },
   { id: "connection", label: "Модель и API", hint: "OpenAI-совместимый провайдер", icon: <IconCpu size={16} /> },
+  { id: "services", label: "Сервисы", hint: "Состояние API, БД и модели", icon: <IconActivity size={16} /> },
   { id: "general", label: "Общие", hint: "Регистрация и хранение архива", icon: <IconSliders size={16} /> },
 ];
 
-function isAdminTab(tab: SettingsTab): tab is AdminSlotTab {
+function isAdminSlotTab(tab: SettingsTab): tab is AdminSlotTab {
   return tab === "archive" || tab === "usage" || tab === "connection" || tab === "general";
+}
+
+function isSystemTab(tab: SettingsTab): boolean {
+  return tab === "services" || isAdminSlotTab(tab);
 }
 
 export type SettingsDialogProps = {
@@ -67,16 +71,16 @@ export function SettingsDialog({
   renderAdminTab,
 }: SettingsDialogProps) {
   const isAdmin = currentUser?.role === "admin" && Boolean(renderAdminTab);
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [tab, setTab] = useState<SettingsTab>(() => (isSystemTab(initialTab) && !isAdmin ? "profile" : initialTab));
   const [archiveUserId, setArchiveUserId] = useState<string | null>(null);
-  const { health, healthError, checking, refresh } = useHealthStatus(open);
+  const { health, healthError, checking, refresh } = useHealthStatus(open && isAdmin);
 
   useEffect(() => {
     if (!open) {
       setArchiveUserId(null);
       return;
     }
-    setTab(isAdminTab(initialTab) && !isAdmin ? "profile" : initialTab);
+    setTab(isSystemTab(initialTab) && !isAdmin ? "profile" : initialTab);
   }, [open, initialTab, isAdmin]);
 
   const switchTab = useCallback((next: SettingsTab) => {
@@ -152,16 +156,15 @@ export function SettingsDialog({
 
             {tab === "profile" ? <ProfileTab currentUser={currentUser} /> : null}
             {tab === "theme" ? <ThemeTab /> : null}
-            {tab === "services" ? (
+            {isAdmin && tab === "services" ? (
               <ServicesTab
                 health={health}
                 healthError={healthError}
                 healthChecking={checking}
-                isAdmin={isAdmin}
                 onRefresh={handleRefreshHealth}
               />
             ) : null}
-            {isAdmin && isAdminTab(tab) && renderAdminTab
+            {isAdmin && isAdminSlotTab(tab) && renderAdminTab
               ? renderAdminTab({
                   tab,
                   initialArchiveUserId: archiveUserId,

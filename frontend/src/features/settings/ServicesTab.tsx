@@ -1,4 +1,4 @@
-/** Live backend & model health tab inside SettingsDialog. */
+/** Admin-only live backend & model health tab inside SettingsDialog. */
 
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
@@ -45,15 +45,13 @@ function buildHealthProbes(
   health: HealthSnapshot | null,
   healthError: boolean,
   healthChecking: boolean,
-  isAdmin: boolean,
 ): ProbeRow[] {
   const dbProbe = componentProbe("db", "База данных PostgreSQL", health?.db, health, healthError, healthChecking, "Нет соединения с БД");
   const graphProbe = componentProbe("graph", "Граф агента", health?.graph, health, healthError, healthChecking, "Не готов");
   const checkpointerProbe = componentProbe("checkpointer", "Чекпоинтер", health?.checkpointer, health, healthError, healthChecking, "Не готов");
   const modelProbe = componentProbe("model", "Модель LLM", health?.model, health, healthError, healthChecking, "Недоступна");
-  const allSubChecks = [dbProbe, graphProbe, checkpointerProbe, modelProbe];
-  const visibleSubChecks = isAdmin ? allSubChecks : [dbProbe, modelProbe];
-  const anySubRed = allSubChecks.some((row) => row.status === "red");
+  const subChecks = [dbProbe, graphProbe, checkpointerProbe, modelProbe];
+  const anySubRed = subChecks.some((row) => row.status === "red");
   const apiStatus: ProbeStatus =
     healthChecking && !health
       ? "amber"
@@ -73,14 +71,13 @@ function buildHealthProbes(
           ? "Часть сервисов недоступна"
           : "Проверяю…";
 
-  return [{ id: "api", label: "API сервер", status: apiStatus, hint: apiHint }, ...visibleSubChecks];
+  return [{ id: "api", label: "API сервер", status: apiStatus, hint: apiHint }, ...subChecks];
 }
 
 type ServicesTabProps = {
   health: HealthSnapshot | null;
   healthError: boolean;
   healthChecking: boolean;
-  isAdmin: boolean;
   onRefresh: () => void;
 };
 
@@ -88,10 +85,9 @@ export function ServicesTab({
   health,
   healthError,
   healthChecking,
-  isAdmin,
   onRefresh,
 }: ServicesTabProps) {
-  const probes = buildHealthProbes(health, healthError, healthChecking, isAdmin);
+  const probes = buildHealthProbes(health, healthError, healthChecking);
 
   return (
     <div className="admin-stack">
