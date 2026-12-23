@@ -197,8 +197,10 @@ class GenerationHub:
             )
         await generation.ready.wait()
         if generation.start_error:
+            await generation.finished.wait()
             async with self._guard:
-                self._items.pop(chat_id, None)
+                if self._items.get(chat_id) is generation:
+                    self._items.pop(chat_id, None)
             raise GenerationStartError(generation.start_error_status, generation.start_error)
         return generation
 
@@ -287,13 +289,15 @@ class GenerationHub:
     ) -> None:
         generation.start_error = detail
         generation.start_error_status = status_code
-        generation.ready.set()
-        await finish_generation(
-            generation.chat_id,
-            status=ERROR,
-            error=detail,
-            worker_id=self.worker_id,
-        )
+        try:
+            await finish_generation(
+                generation.chat_id,
+                status=ERROR,
+                error=detail,
+                worker_id=self.worker_id,
+            )
+        finally:
+            generation.ready.set()
 
     async def _prepare_turn(
         self,
@@ -661,6 +665,7 @@ class GenerationHub:
             logger.exception("Chat generation failed for chat %s", thread_id)
             await self._recover_failed_turn(generation, graph, config, state)
         finally:
+            generation.ready.set()
             generation.finished.set()
             if self._items.get(chat_id) is generation:
                 self._items.pop(chat_id, None)
