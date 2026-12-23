@@ -11,6 +11,7 @@ from app.core.database import Base
 import app.models.app_setting  # noqa: F401 - register models on Base.metadata
 import app.models.chat  # noqa: F401 - register models on Base.metadata
 import app.models.chat_generation  # noqa: F401 - register models on Base.metadata
+import app.models.document  # noqa: F401 - register models on Base.metadata
 import app.models.folder  # noqa: F401 - register models on Base.metadata
 import app.models.message  # noqa: F401 - register models on Base.metadata
 import app.models.rate_limit_hit  # noqa: F401 - register models on Base.metadata
