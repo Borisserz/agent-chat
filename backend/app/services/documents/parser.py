@@ -6,6 +6,7 @@ import asyncio
 
 from .convert_doc import DocExtractor
 from .docx import DocxExtractor
+from .excel import ExcelExtractor
 from .pdf import PdfExtractor
 from .security import detect_and_validate
 from .text import TextExtractor
@@ -23,6 +24,8 @@ EXTRACTORS: dict[DocumentFormat, DocumentExtractor] = {
     "docx": DocxExtractor(),
     "pdf": PdfExtractor(),
     "doc": DocExtractor(),
+    "xlsx": ExcelExtractor("xlsx"),
+    "xls": ExcelExtractor("xls"),
 }
 
 

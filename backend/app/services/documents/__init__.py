@@ -1,4 +1,4 @@
-"""Pure, DB/HTTP-free document parsing package (PDF, DOCX, DOC, TXT, MD)."""
+"""Pure, DB/HTTP-free document parsing package (PDF, DOCX, DOC, XLSX, XLS, TXT, MD)."""
 
 from .parser import EXTRACTORS, parse_document
 from .security import (
@@ -18,6 +18,7 @@ from .types import (
     DocumentTimeoutError,
     DocumentTooLargeError,
     EmptyDocumentError,
+    ExcelLimitExceededError,
     ExtractedImage,
     LibreOfficeNotFoundError,
     MacroBlockedError,
@@ -42,6 +43,7 @@ __all__ = [
     "DocumentTimeoutError",
     "DocumentTooLargeError",
     "EmptyDocumentError",
+    "ExcelLimitExceededError",
     "ExtractedImage",
     "LibreOfficeNotFoundError",
     "MacroBlockedError",

@@ -13,6 +13,7 @@ import {
   estimateChatContext,
 } from "../src/features/chat/lib/contextEstimate.ts";
 import {
+  DEFAULT_UPLOAD_ALLOWED_EXTENSIONS,
   estimateDocTokens,
   estimateTextTokensFromChars,
   getActiveVisionImageIds,
@@ -28,12 +29,15 @@ import {
   validateUploadFile,
 } from "../src/features/chat/lib/documents.ts";
 import {
+  DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS,
   formatDocFormatLabel,
   formatFilesCountRu,
   IMAGE_EXTENSIONS,
   isImageDocument as sharedIsImageDocument,
+  isSpreadsheetDocument,
   parseMarkdownFrontmatter as sharedParseMarkdownFrontmatter,
   resolveDocumentPreviewMode as sharedResolveDocumentPreviewMode,
+  SPREADSHEET_EXTENSIONS,
 } from "../src/shared/documents/helpers.ts";
 import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
 import type { DocumentPublic } from "../src/types/chat.ts";
@@ -354,6 +358,39 @@ describe("document preview modes and frontmatter", () => {
     assert.equal(resolveDocumentPreviewMode(".doc"), "document");
     assert.equal(resolveDocumentPreviewMode(".pptx"), "document");
     assert.equal(resolveDocumentPreviewMode(".xlsx"), "document");
+    assert.equal(resolveDocumentPreviewMode(".xls"), "document");
+  });
+
+  it("supports xlsx/xls fallback extensions, rejects macro spreadsheets, and detects spreadsheets", () => {
+    assert.deepEqual(SPREADSHEET_EXTENSIONS, [".xlsx", ".xls"]);
+    assert.equal(DEFAULT_UPLOAD_ALLOWED_EXTENSIONS, DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS);
+    assert.equal(DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS.includes(".xlsx"), true);
+    assert.equal(DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS.includes(".xls"), true);
+
+    const limits = resolveUploadLimits({});
+    assert.equal(validateUploadFile({ name: "report.xlsx", size: 2048 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "LEGACY.XLS", size: 2048 }, 0, limits), null);
+    assert.match(
+      validateUploadFile({ name: "macro.xlsm", size: 2048 }, 0, limits) ?? "",
+      /Формат не поддерживается/,
+    );
+    assert.match(
+      validateUploadFile({ name: "binary.xlsb", size: 2048 }, 0, limits) ?? "",
+      /Формат не поддерживается/,
+    );
+
+    assert.equal(isSpreadsheetDocument({ ext: ".xlsx" }), true);
+    assert.equal(isSpreadsheetDocument({ original_filename: "budget.XLS" }), true);
+    assert.equal(isSpreadsheetDocument({ ext: ".pdf" }), false);
+    assert.equal(isSpreadsheetDocument({ ext: ".xlsm" }), false);
+    assert.equal(isSpreadsheetDocument({ kind: "image", ext: ".xlsx" }), false);
+
+    const dialogSource = readFileSync(
+      resolve(FRONTEND_ROOT, "src/shared/documents/DocumentPreviewDialog.tsx"),
+      "utf8",
+    );
+    assert.match(dialogSource, /isSpreadsheet\s*\?\s*" is-spreadsheet"\s*:\s*""/);
+    assert.match(dialogSource, /const isWide = isImage \|\| isSpreadsheet;/);
   });
 
   it("extracts valid YAML frontmatter and leaves normal horizontal rules untouched", () => {

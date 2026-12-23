@@ -59,7 +59,11 @@ _EXT_MAP: dict[str, DocumentFormat] = {
     ".txt": "txt",
     ".md": "md",
     ".markdown": "md",
+    ".xlsx": "xlsx",
+    ".xls": "xls",
 }
+
+_MACRO_EXTENSIONS = frozenset({".docm", ".xlsm", ".xlsb"})
 
 
 def open_safe_zip(data: bytes) -> zipfile.ZipFile:
@@ -123,11 +127,15 @@ def safe_read_zip_member(
         raise DocumentCorruptError(f"Corrupted archive member '{name}': {exc}") from exc
 
 
-def safe_xml_frombytes(raw: bytes) -> etree._Element:
-    """Parse XML safely, rejecting DOCTYPE/ENTITY declarations and disabling external resolution."""
+def _check_xml_no_dtd(raw: bytes) -> None:
+    """Reject DTD and ENTITY declarations before any XML parser touches the bytes."""
     lowered = raw.lower()
     if b"<!doctype" in lowered or b"<!entity" in lowered:
         raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
+    if b"\x00" in raw:
+        compact = raw.replace(b"\x00", b"").lower()
+        if b"<!doctype" in compact or b"<!entity" in compact:
+            raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
     if raw.startswith(_UTF16_BOMS):
         try:
             decoded_lower = raw.decode("utf-16").lower()
@@ -135,6 +143,11 @@ def safe_xml_frombytes(raw: bytes) -> etree._Element:
             raise DocumentCorruptError(f"Invalid UTF-16 XML encoding: {exc}") from exc
         if "<!doctype" in decoded_lower or "<!entity" in decoded_lower:
             raise ZipBombError("XML DTD or ENTITY declarations are not allowed.")
+
+
+def safe_xml_frombytes(raw: bytes) -> etree._Element:
+    """Parse XML safely, rejecting DOCTYPE/ENTITY declarations and disabling external resolution."""
+    _check_xml_no_dtd(raw)
 
     parser = etree.XMLParser(
         resolve_entities=False,
@@ -182,8 +195,42 @@ def _validate_docx(data: bytes) -> None:
             )
         ct_name = next(n for n in names if n.lower() == "[content_types].xml")
         content_types = safe_read_zip_member(zf, ct_name, max_bytes=2 * 1024 * 1024)
-        if b"macroenabled" in content_types.lower():
+        if b"macroenabled" in content_types.replace(b"\x00", b"").lower():
             raise MacroBlockedError("Macro-enabled Word documents are not allowed.")
+
+
+def _validate_xlsx(data: bytes) -> None:
+    if data.startswith(_OLE2_MAGIC):
+        raise DocumentEncryptedError("XLSX file is password-protected or encrypted.")
+    if not data.startswith(_ZIP_MAGIC):
+        raise UnsupportedFormatError("File content does not match XLSX (ZIP) format.")
+    with open_safe_zip(data) as zf:
+        names = zf.namelist()
+        lower_to_name = {n.lower(): n for n in names}
+        if "xl/vbaproject.bin" in lower_to_name:
+            raise MacroBlockedError("XLSX files containing VBA macros are not allowed.")
+        if "[content_types].xml" not in lower_to_name or "xl/workbook.xml" not in lower_to_name:
+            raise UnsupportedFormatError(
+                "ZIP archive is missing required XLSX entries ([Content_Types].xml, xl/workbook.xml)."
+            )
+        content_types = safe_read_zip_member(
+            zf, lower_to_name["[content_types].xml"], max_bytes=2 * 1024 * 1024
+        )
+        if b"macroenabled" in content_types.replace(b"\x00", b"").lower():
+            raise MacroBlockedError("Macro-enabled Excel workbooks are not allowed.")
+        remaining = MAX_ZIP_UNCOMPRESSED_BYTES
+        for name in names:
+            low = name.lower()
+            if not (low.endswith(".xml") or low.endswith(".rels")):
+                continue
+            member_cap = min(_DEFAULT_MEMBER_MAX_BYTES, remaining)
+            if member_cap <= 0:
+                raise ZipBombError(
+                    f"Archive uncompressed size exceeds limit ({MAX_ZIP_UNCOMPRESSED_BYTES} bytes)."
+                )
+            raw = safe_read_zip_member(zf, name, max_bytes=member_cap)
+            remaining -= len(raw)
+            _check_xml_no_dtd(raw)
 
 
 def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> DocumentFormat:
@@ -196,8 +243,8 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
         )
 
     suffix = Path(filename).suffix.lower()
-    if suffix == ".docm":
-        raise MacroBlockedError("Macro-enabled .docm files are not allowed.")
+    if suffix in _MACRO_EXTENSIONS:
+        raise MacroBlockedError(f"Macro-enabled {suffix} files are not allowed.")
 
     fmt = _EXT_MAP.get(suffix)
     if fmt is None:
@@ -210,6 +257,11 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
             raise UnsupportedFormatError("File content does not match PDF format.")
     elif fmt == "docx":
         _validate_docx(data)
+    elif fmt == "xlsx":
+        _validate_xlsx(data)
+    elif fmt == "xls":
+        if not data.startswith(_OLE2_MAGIC):
+            raise UnsupportedFormatError("File content does not match XLS (OLE2) format.")
     elif fmt == "doc":
         is_ole2 = data.startswith(_OLE2_MAGIC)
         is_rtf = data[:64].lstrip()[:5].lower() == b"{\\rtf"

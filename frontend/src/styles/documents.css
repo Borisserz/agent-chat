@@ -603,6 +603,11 @@ button.doc-chip-main:focus-visible {
   max-height: min(90vh, 880px);
 }
 
+.doc-preview-dialog.is-spreadsheet .ui-dialog-sheet.is-lg {
+  width: min(1120px, 100%);
+  max-width: min(1120px, 100%);
+}
+
 .doc-preview-dialog .ui-dialog-head {
   align-items: center;
 }
@@ -984,6 +989,13 @@ button.doc-chip-main:focus-visible {
   letter-spacing: 0.02em;
   line-height: 1.3;
   white-space: nowrap;
+}
+
+.doc-page-break.is-sheet .doc-page-label {
+  border-color: color-mix(in oklch, var(--accent) 26%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* GitHub / Obsidian callouts */

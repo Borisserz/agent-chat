@@ -2,6 +2,7 @@
 
 import { formatBytes } from "../../../core/format";
 import {
+  DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS,
   formatDocFormatLabel,
   getFileExtension,
   IMAGE_EXTENSIONS,
@@ -25,7 +26,7 @@ export {
 
 export const DEFAULT_UPLOAD_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_UPLOAD_MAX_FILES_PER_CHAT = 10;
-export const DEFAULT_UPLOAD_ALLOWED_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt", ".md"];
+export const DEFAULT_UPLOAD_ALLOWED_EXTENSIONS = DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS;
 export const DEFAULT_UPLOAD_ALLOWED_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS;
 export const DEFAULT_UPLOAD_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_VISION_MAX_IMAGES_PER_TURN = 4;

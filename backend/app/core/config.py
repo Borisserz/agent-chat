@@ -58,13 +58,16 @@ class Settings(BaseSettings):
     upload_max_image_bytes: int = 10 * 1024 * 1024
     upload_max_files_per_chat: int = 10
     upload_max_pages: int = 150
+    excel_max_sheets: int = Field(default=20, gt=0)
+    excel_max_rows_per_sheet: int = Field(default=500, gt=0)
+    excel_max_cols_per_sheet: int = Field(default=50, gt=0)
     upload_rate_limit: int = 20
     upload_rate_window_seconds: int = 60
     document_max_parsed_chars: int = 500_000
     document_context_max_tokens: int = 24_000
     document_parse_timeout_seconds: float = Field(default=60.0, gt=0)
     document_libreoffice_concurrency: int = 2
-    document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md"
+    document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md,.xlsx,.xls"
     document_allowed_image_extensions: str = ".png,.jpg,.jpeg,.webp,.gif"
     vision_max_images_per_turn: int = 4
 

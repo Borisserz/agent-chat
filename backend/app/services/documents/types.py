@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-DocumentFormat = Literal["pdf", "docx", "doc", "txt", "md"]
+DocumentFormat = Literal["pdf", "docx", "doc", "txt", "md", "xlsx", "xls"]
 PageStatus = Literal["ok", "hybrid", "skipped_scan", "blank"]
 
 
@@ -13,6 +13,9 @@ PageStatus = Literal["ok", "hybrid", "skipped_scan", "blank"]
 class ParseLimits:
     max_file_bytes: int = 20 * 1024 * 1024
     max_pages: int = 150
+    max_excel_sheets: int = 20
+    max_excel_rows: int = 500
+    max_excel_cols: int = 50
     max_parsed_chars: int = 500_000
     parse_timeout_s: float = 60.0
     libreoffice_concurrency: int = 2
@@ -93,6 +96,11 @@ class MacroBlockedError(DocumentParseError):
 
 class TooManyPagesError(DocumentParseError):
     code = "too_many_pages"
+    http_status = 422
+
+
+class ExcelLimitExceededError(DocumentParseError):
+    code = "excel_too_large"
     http_status = 422
 
 

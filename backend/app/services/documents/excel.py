@@ -1,0 +1,273 @@
+"""Excel (.xlsx via openpyxl, .xls via xlrd) extractor with strict limits and GFM tables."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import math
+import re
+import zipfile
+from collections.abc import Iterable, Sequence
+from datetime import date, datetime, time
+from typing import Any, Literal
+
+import openpyxl
+import xlrd
+from openpyxl.utils.exceptions import InvalidFileException
+
+from .tables import _md_cell
+from .types import (
+    DocumentCorruptError,
+    DocumentEncryptedError,
+    EmptyDocumentError,
+    ExcelLimitExceededError,
+    PageContent,
+    ParsedDocument,
+    ParseLimits,
+    ParseWarning,
+    truncate_markdown,
+)
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _sanitize_sheet_name(name: str) -> str:
+    cleaned = _CONTROL_CHARS_RE.sub(" ", name or "").replace("-->", "—>").strip()
+    return cleaned or "Лист"
+
+
+def _format_number(value: float) -> str:
+    if math.isnan(value) or math.isinf(value):
+        return str(value)
+    if value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    abs_val = abs(value)
+    if 1e-6 <= abs_val < 1e15:
+        return f"{value:.10f}".rstrip("0").rstrip(".") or "0"
+    return f"{value:.12g}"
+
+
+def _format_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _format_number(value)
+    if isinstance(value, datetime):
+        if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
+            return value.strftime("%Y-%m-%d")
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(value, date):
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, time):
+        return value.strftime("%H:%M:%S")
+    return str(value).strip()
+
+
+def _format_xlrd_cell(cell: xlrd.sheet.Cell, datemode: int) -> str:
+    ctype = cell.ctype
+    if ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+        return ""
+    if ctype == xlrd.XL_CELL_TEXT:
+        return str(cell.value).strip()
+    if ctype == xlrd.XL_CELL_NUMBER:
+        return _format_number(float(cell.value))
+    if ctype == xlrd.XL_CELL_BOOLEAN:
+        return "TRUE" if cell.value else "FALSE"
+    if ctype == xlrd.XL_CELL_DATE:
+        try:
+            dt = xlrd.xldate_as_datetime(cell.value, datemode)
+        except (ValueError, OverflowError):
+            return _format_number(float(cell.value))
+        return _format_cell(dt)
+    if ctype == xlrd.XL_CELL_ERROR:
+        return xlrd.error_text_from_code.get(cell.value, f"#ERR{cell.value}")
+    return str(cell.value).strip()
+
+
+def _collect_sheet_grid(
+    rows_iter: Iterable[Sequence[str]],
+    *,
+    sheet_name: str,
+    limits: ParseLimits,
+) -> list[list[str]] | None:
+    """Keep non-empty rows and columns while rejecting sheets exceeding row or column caps."""
+    sparse_rows: list[dict[int, str]] = []
+    used_cols: set[int] = set()
+
+    for formatted in rows_iter:
+        row_map: dict[int, str] = {}
+        for idx, text in enumerate(formatted):
+            if text:
+                row_map[idx] = text
+        if not row_map:
+            continue
+        if len(row_map) > limits.max_excel_cols:
+            raise ExcelLimitExceededError(
+                f"Sheet '{sheet_name}' exceeds max columns ({limits.max_excel_cols})."
+            )
+        used_cols.update(row_map)
+        if len(used_cols) > limits.max_excel_cols:
+            raise ExcelLimitExceededError(
+                f"Sheet '{sheet_name}' exceeds max columns ({limits.max_excel_cols})."
+            )
+        sparse_rows.append(row_map)
+        if len(sparse_rows) > limits.max_excel_rows:
+            raise ExcelLimitExceededError(
+                f"Sheet '{sheet_name}' exceeds max rows ({limits.max_excel_rows})."
+            )
+
+    if not sparse_rows:
+        return None
+    kept_cols = sorted(used_cols)
+    return [[row_map.get(col_idx, "") for col_idx in kept_cols] for row_map in sparse_rows]
+
+
+def _render_gfm_table(rows: list[list[str]]) -> str:
+    """Render normalized rows directly as a GFM Markdown table without layout heuristics."""
+    cols = len(rows[0])
+    header = rows[0]
+    body = rows[1:]
+    lines = [
+        "| " + " | ".join(_md_cell(c) for c in header) + " |",
+        "|" + "|".join(["---"] * cols) + "|",
+    ]
+    for row in body:
+        lines.append("| " + " | ".join(_md_cell(c) for c in row) + " |")
+    return "\n".join(lines)
+
+
+def _finalize_sheets(
+    fmt: Literal["xlsx", "xls"],
+    sheets: list[tuple[str, list[list[str]]]],
+    *,
+    skipped_hidden: int,
+    limits: ParseLimits,
+) -> ParsedDocument:
+    if not sheets:
+        raise EmptyDocumentError("Excel workbook contains no non-empty visible sheets.")
+
+    pages: list[PageContent] = []
+    sheet_names: list[str] = []
+    for index, (raw_name, grid) in enumerate(sheets, start=1):
+        safe_name = _sanitize_sheet_name(raw_name)
+        sheet_names.append(safe_name)
+        block = f"<!-- sheet: {safe_name} -->\n\n{_render_gfm_table(grid)}"
+        pages.append(PageContent(page_number=index, markdown=block, status="ok"))
+
+    full_markdown = "\n\n".join(page.markdown for page in pages)
+    warnings: list[ParseWarning] = []
+    markdown = truncate_markdown(full_markdown, limits, warnings)
+    return ParsedDocument(
+        format=fmt,
+        markdown=markdown,
+        pages=tuple(pages),
+        page_count=len(pages),
+        char_count=len(markdown),
+        warnings=tuple(warnings),
+        images=(),
+        metadata={
+            "sheet_names": sheet_names,
+            "sheet_count": len(pages),
+            "skipped_hidden_sheets": skipped_hidden,
+        },
+    )
+
+
+def _is_encrypted_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "encrypted" in msg or "password" in msg
+
+
+def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
+    wb = None
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:
+        if _is_encrypted_error(exc):
+            raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
+        if isinstance(exc, (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError, OSError)):
+            raise DocumentCorruptError(f"Invalid or corrupted XLSX workbook: {exc}") from exc
+        raise DocumentCorruptError(f"Failed to open XLSX workbook: {exc}") from exc
+
+    try:
+        visible_sheets = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
+        skipped_hidden = len(wb.worksheets) - len(visible_sheets)
+        if len(visible_sheets) > limits.max_excel_sheets:
+            raise ExcelLimitExceededError(
+                f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
+            )
+
+        collected: list[tuple[str, list[list[str]]]] = []
+        for ws in visible_sheets:
+            rows_iter = (
+                [_format_cell(v) for v in row] if any(v is not None for v in row) else ()
+                for row in ws.iter_rows(values_only=True)
+            )
+            grid = _collect_sheet_grid(rows_iter, sheet_name=ws.title, limits=limits)
+            if grid is not None:
+                collected.append((ws.title, grid))
+    except (ExcelLimitExceededError, DocumentEncryptedError):
+        raise
+    except Exception as exc:
+        if _is_encrypted_error(exc):
+            raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
+        raise DocumentCorruptError(f"Failed to read XLSX workbook: {exc}") from exc
+    finally:
+        wb.close()
+
+    return _finalize_sheets("xlsx", collected, skipped_hidden=skipped_hidden, limits=limits)
+
+
+def _parse_xls_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
+    wb = None
+    try:
+        wb = xlrd.open_workbook(file_contents=data)
+    except Exception as exc:
+        if _is_encrypted_error(exc):
+            raise DocumentEncryptedError(f"Encrypted XLS workbook: {exc}") from exc
+        raise DocumentCorruptError(f"Invalid or corrupted XLS workbook: {exc}") from exc
+
+    try:
+        visible_sheets = [sheet for sheet in wb.sheets() if sheet.visibility == 0]
+        skipped_hidden = wb.nsheets - len(visible_sheets)
+        if len(visible_sheets) > limits.max_excel_sheets:
+            raise ExcelLimitExceededError(
+                f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
+            )
+
+        collected: list[tuple[str, list[list[str]]]] = []
+        for sheet in visible_sheets:
+            rows_iter = (
+                [_format_xlrd_cell(cell, wb.datemode) for cell in sheet.row(row_idx)]
+                for row_idx in range(sheet.nrows)
+            )
+            grid = _collect_sheet_grid(rows_iter, sheet_name=sheet.name, limits=limits)
+            if grid is not None:
+                collected.append((sheet.name, grid))
+    except (ExcelLimitExceededError, DocumentEncryptedError):
+        raise
+    except Exception as exc:
+        if _is_encrypted_error(exc):
+            raise DocumentEncryptedError(f"Encrypted XLS workbook: {exc}") from exc
+        raise DocumentCorruptError(f"Failed to read XLS workbook: {exc}") from exc
+    finally:
+        wb.release_resources()
+
+    return _finalize_sheets("xls", collected, skipped_hidden=skipped_hidden, limits=limits)
+
+
+class ExcelExtractor:
+    def __init__(self, fmt: Literal["xlsx", "xls"]) -> None:
+        self._fmt = fmt
+
+    async def extract(
+        self, data: bytes, *, filename: str, limits: ParseLimits
+    ) -> ParsedDocument:
+        del filename
+        if self._fmt == "xlsx":
+            return await asyncio.to_thread(_parse_xlsx_sync, data, limits)
+        return await asyncio.to_thread(_parse_xls_sync, data, limits)

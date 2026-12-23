@@ -14,7 +14,9 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import docx
+import openpyxl
 import pytest
+import xlwt
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -1290,3 +1292,131 @@ def test_generation_validates_documents_before_inserting_user_message(
     assert "Документ не найден" in res.json()["detail"]
     detail = client.get(f"/api/chats/{chat_id}").json()
     assert detail["messages"] == []
+
+
+def _make_sample_xlsx(rows: list[list[Any]] | None = None, *, sheet_title: str = "Продажи") -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+    for row in rows or [["Товар", "Сумма"], ["Яблоки", 150], ["Груши", 200]]:
+        ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _make_sample_xls(rows: list[list[Any]] | None = None, *, sheet_title: str = "Отчёт") -> bytes:
+    wb = xlwt.Workbook()
+    ws = wb.add_sheet(sheet_title)
+    data_rows = rows or [["Отдел", "Бюджет"], ["Маркетинг", 500]]
+    for r, row in enumerate(data_rows):
+        for c, val in enumerate(row):
+            ws.write(r, c, val)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_excel_upload_context_admin_and_limits(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, fake_graph, upload_dir = doc_client
+    cfg = client.get("/api/config").json()
+    assert ".xlsx" in cfg["upload_allowed_extensions"]
+    assert ".xls" in cfg["upload_allowed_extensions"]
+
+    user = _signup(client, "excel-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+
+    # 1. Upload .xlsx and .xls
+    xlsx_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "продажи.xlsx",
+                _make_sample_xlsx(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert xlsx_res.status_code == 201, xlsx_res.text
+    xlsx_meta = xlsx_res.json()
+    xlsx_id = xlsx_meta["id"]
+    assert xlsx_meta["ext"] == ".xlsx"
+    assert xlsx_meta["page_count"] == 1
+
+    xls_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("бюджет.xls", _make_sample_xls(), "application/vnd.ms-excel")},
+    )
+    assert xls_res.status_code == 201, xls_res.text
+    xls_id = xls_res.json()["id"]
+
+    # 2. Detail preview contains sheet marker and GFM table
+    xlsx_detail = client.get(f"/api/documents/{xlsx_id}")
+    assert xlsx_detail.status_code == 200
+    assert "<!-- sheet: Продажи -->" in xlsx_detail.json()["parsed_markdown"]
+    assert "| Товар | Сумма |" in xlsx_detail.json()["parsed_markdown"]
+
+    # 3. Chat turn injects XML with sheets="..." (not pages="...") and [Лист: ...]
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Суммируй таблицы", "document_ids": [xlsx_id, xls_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    ctx = fake_graph.captured_contexts[-1]
+    assert 'type="xlsx" sheets="1"' in ctx
+    assert 'type="xls" sheets="1"' in ctx
+    assert "[Лист: Продажи]" in ctx
+    assert "[Лист: Отчёт]" in ctx
+
+    # 4. Macro-enabled .xlsm rejected with 422 macro_blocked
+    xlsm_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("macros.xlsm", b"PK\x03\x04fake", "application/octet-stream")},
+    )
+    assert xlsm_res.status_code == 422
+    assert xlsm_res.json()["error_code"] == "macro_blocked"
+
+    # 5. Oversized Excel (by env row limit) rejected with exact user message, 0 leftover rows/files
+    monkeypatch.setenv("EXCEL_MAX_ROWS_PER_SHEET", "2")
+    get_settings.cache_clear()
+    before_count = _count_docs_in_db(chat_id)
+    big_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "big.xlsx",
+                _make_sample_xlsx([["H"], ["1"], ["2"]]),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert big_res.status_code == 422
+    assert big_res.json()["error_code"] == "excel_too_large"
+    assert big_res.json()["detail"] == "Слишком большой файл, измените его или дайте другой."
+    assert _count_docs_in_db(chat_id) == before_count
+    assert not any(p.name.endswith(".xlsx") and p.stem not in {xlsx_id} for p in upload_dir.rglob("*.xlsx"))
+
+    # 6. Admin detail exposes Excel documents and attachments
+    client.post("/api/auth/signout")
+    admin = _signup(client, "excel-admin")
+    _promote_admin(admin["email"])
+    client.post("/api/auth/signout")
+    assert (
+        client.post(
+            "/api/auth/signin",
+            json={"email": admin["email"], "password": "Password123"},
+        ).status_code
+        == 200
+    )
+    admin_detail = client.get(f"/api/admin/chats/{chat_id}")
+    assert admin_detail.status_code == 200, admin_detail.text
+    body = admin_detail.json()
+    assert body["document_count"] == 2
+    assert {d["id"] for d in body["documents"]} == {xlsx_id, xls_id}
+    assert {d["id"] for d in body["messages"][0]["attachments"]} == {xlsx_id, xls_id}
+    assert user["id"]

@@ -18,6 +18,7 @@ import { Skeleton } from "../ui/Skeleton";
 import {
   formatDocFormatLabel,
   isImageDocument,
+  isSpreadsheetDocument,
   parseMarkdownFrontmatter,
   resolveDocumentPreviewMode,
 } from "./helpers";
@@ -84,6 +85,8 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
 
   const shown = docIsImage ? doc : (detail ?? doc);
   const isImage = shown ? isImageDocument(shown) : false;
+  const isSpreadsheet = shown ? isSpreadsheetDocument(shown) : false;
+  const isWide = isImage || isSpreadsheet;
   const formatLabel = shown ? formatDocFormatLabel(shown.ext || shown.original_filename) : "";
   const previewMode = shown
     ? resolveDocumentPreviewMode(shown.ext || shown.original_filename)
@@ -143,11 +146,11 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       title={shown?.original_filename ?? "Файл"}
       headerActions={headerActions}
       size="lg"
-      className="doc-preview-dialog"
+      className={`doc-preview-dialog${isSpreadsheet ? " is-spreadsheet" : ""}`}
       bodyClassName="doc-preview-body"
     >
       {shown ? (
-        <div className={`doc-preview-column${isImage ? " is-wide" : ""}`}>
+        <div className={`doc-preview-column${isWide ? " is-wide" : ""}`}>
           {shown.warnings.length > 0 ? (
             <div className="doc-preview-warnings" role="alert">
               <IconAlertTriangle size={15} className="doc-preview-warn-ico" />

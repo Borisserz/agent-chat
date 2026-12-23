@@ -54,6 +54,8 @@ MIME_BY_EXT: dict[str, str] = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".doc": "application/msword",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/markdown; charset=utf-8",
     ".markdown": "text/markdown; charset=utf-8",
@@ -68,9 +70,10 @@ _IMAGE_EXT_BY_MIME: dict[str, str] = {
 
 _ERROR_MESSAGES_RU: dict[str, str] = {
     "file_too_large": "Файл превышает допустимый размер.",
-    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, TXT, MD, PNG, JPG, WEBP и GIF.",
-    "macro_blocked": "Документы с макросами (.docm или VBA) запрещены из соображений безопасности.",
+    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, XLSX, XLS, TXT, MD, PNG, JPG, WEBP и GIF.",
+    "macro_blocked": "Документы с макросами (.docm, .xlsm, .xlsb или VBA) запрещены из соображений безопасности.",
     "too_many_pages": "В документе слишком много страниц.",
+    "excel_too_large": "Слишком большой файл, измените его или дайте другой.",
     "scanned_pdf": "PDF содержит только сканы без текстового слоя. Загрузите PDF с текстом или DOCX.",
     "encrypted_pdf": "Файл защищён паролем или зашифрован.",
     "archive_limit": "Структура файла не прошла проверку безопасности (превышены лимиты архива или XML).",
@@ -292,7 +295,7 @@ async def ingest_chat_document(
     allowed_exts = set(settings.allowed_document_extensions)
     if ".md" in allowed_exts:
         allowed_exts.add(".markdown")
-    if suffix != ".docm" and suffix not in allowed_exts:
+    if suffix not in {".docm", ".xlsm", ".xlsb"} and suffix not in allowed_exts:
         raise DocumentServiceError(
             415,
             "unsupported_format",
@@ -302,6 +305,9 @@ async def ingest_chat_document(
     limits = ParseLimits(
         max_file_bytes=settings.upload_max_file_bytes,
         max_pages=settings.upload_max_pages,
+        max_excel_sheets=settings.excel_max_sheets,
+        max_excel_rows=settings.excel_max_rows_per_sheet,
+        max_excel_cols=settings.excel_max_cols_per_sheet,
         max_parsed_chars=settings.document_max_parsed_chars,
         parse_timeout_s=settings.document_parse_timeout_seconds,
         libreoffice_concurrency=settings.document_libreoffice_concurrency,
@@ -699,11 +705,15 @@ def _format_document_xml(
 ) -> str:
     safe_name = html.escape(name, quote=True)
     safe_type = html.escape(doc_type, quote=True)
-    pages_attr = str(pages) if pages is not None else ""
     truncated_attr = "true" if truncated else "false"
+    if doc_type in {"xlsx", "xls"} and pages is not None:
+        count_attr = f'sheets="{pages}"'
+    else:
+        pages_attr = str(pages) if pages is not None else ""
+        count_attr = f'pages="{pages_attr}"'
     return (
         f'<document name="{safe_name}" type="{safe_type}" '
-        f'pages="{pages_attr}" images="{images}" truncated="{truncated_attr}">\n'
+        f'{count_attr} images="{images}" truncated="{truncated_attr}">\n'
         f"{body}\n"
         f"</document>"
     )

@@ -18,6 +18,7 @@ from app.services.documents.security import (
 )
 from app.services.documents.types import (
     DocumentCorruptError,
+    DocumentEncryptedError,
     DocumentTooLargeError,
     EmptyDocumentError,
     MacroBlockedError,
@@ -75,6 +76,25 @@ def test_empty_and_too_large() -> None:
     assert exc_info.value.code == "file_too_large"
 
 
+def _minimal_xlsx_bytes(*, extra: dict[str, bytes] | None = None, content_types: bytes | None = None) -> bytes:
+    entries = {
+        "[Content_Types].xml": content_types or (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            b'<Override PartName="/xl/workbook.xml" '
+            b'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            b'</Types>'
+        ),
+        "xl/workbook.xml": (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'
+        ),
+    }
+    if extra:
+        entries.update(extra)
+    return _make_zip(entries)
+
+
 def test_extension_mapping_and_unsupported() -> None:
     limits = ParseLimits()
     assert detect_and_validate(b"# Title\nhello", "readme.markdown", limits) == "md"
@@ -83,11 +103,81 @@ def test_extension_mapping_and_unsupported() -> None:
     assert detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", "old.doc", limits) == "doc"
     assert detect_and_validate(b"{\\rtf1\\ansi hello}", "rtf_as_doc.doc", limits) == "doc"
     assert detect_and_validate(_minimal_docx_bytes(), "clean.docx", limits) == "docx"
+    assert detect_and_validate(_minimal_xlsx_bytes(), "data.xlsx", limits) == "xlsx"
+    assert detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", "legacy.xls", limits) == "xls"
 
-    for name in ("data.xlsx", "deck.pptx", "archive.zip", "noext"):
+    for name in ("deck.pptx", "archive.zip", "noext"):
         with pytest.raises(UnsupportedFormatError) as exc_info:
             detect_and_validate(b"hello world", name, limits)
         assert exc_info.value.http_status == 415
+
+
+def test_xlsx_and_xls_security_validation() -> None:
+    limits = ParseLimits()
+    for bad_name in ("evil.xlsm", "evil.xlsb"):
+        with pytest.raises(MacroBlockedError) as exc_info:
+            detect_and_validate(b"PK\x03\x04anything", bad_name, limits)
+        assert exc_info.value.code == "macro_blocked"
+
+    vba_xlsx = _minimal_xlsx_bytes(extra={"xl/vbaProject.bin": b"vba"})
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(vba_xlsx, "evil.xlsx", limits)
+
+    macro_ct = (
+        b'<Types><Override PartName="/xl/workbook.xml" '
+        b'ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>'
+    )
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(_minimal_xlsx_bytes(content_types=macro_ct), "spoofed.xlsx", limits)
+
+    # Encrypted OOXML (.xlsx wrapped in OLE2 container)
+    with pytest.raises(DocumentEncryptedError):
+        detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1encrypted", "secret.xlsx", limits)
+
+    # XXE / DOCTYPE in XML member rejected before openpyxl runs
+    xxe_xlsx = _minimal_xlsx_bytes(
+        extra={
+            "xl/sharedStrings.xml": (
+                b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><sst>&xxe;</sst>'
+            )
+        }
+    )
+    with pytest.raises(ZipBombError):
+        detect_and_validate(xxe_xlsx, "xxe.xlsx", limits)
+
+    # UTF-16 BOM DOCTYPE inside .rels rejected too
+    xxe_rels = _minimal_xlsx_bytes(
+        extra={"_rels/.rels": '<!DOCTYPE html><Relationships/>'.encode("utf-16")}
+    )
+    with pytest.raises(ZipBombError):
+        detect_and_validate(xxe_rels, "xxe_rels.xlsx", limits)
+
+    # BOM-less UTF-16-LE and UTF-32-LE DOCTYPE inside .xlsx rejected before openpyxl runs
+    for enc in ("utf-16-le", "utf-32-le"):
+        payload = f'<?xml version="1.0" encoding="{enc.upper()}"?><!DOCTYPE x><sst/>'.encode(enc)
+        xxe_bomless = _minimal_xlsx_bytes(extra={"xl/sharedStrings.xml": payload})
+        with pytest.raises(ZipBombError):
+            detect_and_validate(xxe_bomless, f"xxe_{enc}.xlsx", limits)
+
+    # BOM-less UTF-16-LE macroEnabled Content_Types rejected
+    macro_ct_utf16 = (
+        '<?xml version="1.0" encoding="UTF-16LE"?>'
+        '<Types><Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>'
+    ).encode("utf-16-le")
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(_minimal_xlsx_bytes(content_types=macro_ct_utf16), "macro16.xlsx", limits)
+
+    # Missing xl/workbook.xml or wrong magic
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(_make_zip({"other.txt": b"hi"}), "not_xlsx.xlsx", limits)
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(b"not a zip", "fake.xlsx", limits)
+
+    # Spoofed .xls (HTML/CSV/TSV renamed to .xls) must be rejected
+    for spoof in (b"<html><table><tr><td>1</td></tr></table></html>", b"a,b\n1,2\n", b"a\tb\n1\t2\n"):
+        with pytest.raises(UnsupportedFormatError):
+            detect_and_validate(spoof, "export.xls", limits)
 
 
 def test_macro_blocking() -> None:

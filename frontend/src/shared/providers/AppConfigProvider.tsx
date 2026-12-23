@@ -11,6 +11,10 @@ import {
 } from "react";
 import { systemApi } from "../../api";
 import type { PublicConfig } from "../../types/system";
+import {
+  DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS,
+  IMAGE_EXTENSIONS,
+} from "../documents/helpers";
 
 const DEFAULT_APP_CONFIG: PublicConfig = {
   message_max_length: 8000,
@@ -22,8 +26,8 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
   model_context_window: 40000,
   upload_max_file_bytes: 20 * 1024 * 1024,
   upload_max_files_per_chat: 10,
-  upload_allowed_extensions: [".pdf", ".docx", ".doc", ".txt", ".md"],
-  upload_allowed_image_extensions: [".png", ".jpg", ".jpeg", ".webp", ".gif"],
+  upload_allowed_extensions: DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS,
+  upload_allowed_image_extensions: IMAGE_EXTENSIONS,
   upload_max_image_bytes: 10 * 1024 * 1024,
   vision_max_images_per_turn: 4,
   document_context_max_tokens: 24_000,

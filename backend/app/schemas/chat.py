@@ -92,7 +92,7 @@ class PublicConfig(BaseModel):
     upload_max_file_bytes: int = 20 * 1024 * 1024
     upload_max_files_per_chat: int = 10
     upload_allowed_extensions: list[str] = Field(
-        default_factory=lambda: [".pdf", ".docx", ".doc", ".txt", ".md"]
+        default_factory=lambda: [".pdf", ".docx", ".doc", ".txt", ".md", ".xlsx", ".xls"]
     )
     upload_allowed_image_extensions: list[str] = Field(
         default_factory=lambda: [".png", ".jpg", ".jpeg", ".webp", ".gif"]

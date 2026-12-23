@@ -2,6 +2,16 @@
 
 import type { DocumentPublic } from "../../types/chat";
 
+export const DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".doc",
+  ".xlsx",
+  ".xls",
+  ".txt",
+  ".md",
+];
+export const SPREADSHEET_EXTENSIONS = [".xlsx", ".xls"];
 export const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
 export type DocumentPreviewMode = "plain" | "markdown" | "document";
@@ -33,6 +43,19 @@ export function isImageDocument(
   if (!raw) return false;
   const ext = raw.startsWith(".") ? raw : `.${raw}`;
   return allowedImageExtensions.includes(ext);
+}
+
+export function isSpreadsheetDocument(
+  doc: Partial<Pick<DocumentPublic, "kind" | "ext" | "original_filename">>,
+): boolean {
+  if (doc.kind === "image") return false;
+  const raw = (doc.ext ?? "").trim().toLowerCase();
+  const ext = raw
+    ? raw.startsWith(".")
+      ? raw
+      : `.${raw}`
+    : getFileExtension(doc.original_filename ?? "");
+  return SPREADSHEET_EXTENSIONS.includes(ext);
 }
 
 export function formatDocFormatLabel(extOrName: string): string {
