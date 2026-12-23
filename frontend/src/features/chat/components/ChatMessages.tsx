@@ -63,7 +63,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
             <div className="msg-body msg-pre">{msg.text}</div>
           )}
           <div className="msg-actions msg-actions-user">
-            <CopyButton text={msg.text} compact title="Копировать запрос" onCopied={onCopied} />
+            <CopyButton
+              text={msg.text}
+              label="Копировать"
+              copiedLabel="Скопировано"
+              revealLabel
+              title="Копировать запрос"
+              onCopied={onCopied}
+            />
             {onReusePrompt ? (
               <button
                 type="button"
@@ -113,6 +120,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 text={msg.text}
                 label="Копировать"
                 copiedLabel="Скопировано"
+                revealLabel
                 onCopied={onCopied}
               />
             </div>
