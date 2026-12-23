@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readChatStream, type ChatStreamEvent } from "../src/api/sse.ts";
+import { readChatStream, StreamInterruptedError, type ChatStreamEvent } from "../src/api/sse.ts";
 
 function makeStreamResponse(chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -108,5 +108,31 @@ describe("api/sse", () => {
     });
 
     assert.deepEqual(events, [{ type: "done" }]);
+  });
+
+  it("throws StreamInterruptedError when stream hits EOF without done or error", async () => {
+    const events: ChatStreamEvent[] = [];
+    const truncated = makeStreamResponse([
+      'data: {"type":"chat","chat_id":"c1"}\n\n',
+      'data: {"type":"message","content":"Обрезанный ответ"}\n\n',
+    ]);
+
+    await assert.rejects(
+      () =>
+        readChatStream(truncated, (event) => {
+          events.push(event);
+        }),
+      (err: unknown) => err instanceof StreamInterruptedError,
+    );
+
+    assert.deepEqual(events, [
+      { type: "chat", chat_id: "c1" },
+      { type: "message", content: "Обрезанный ответ" },
+    ]);
+
+    await assert.rejects(
+      () => readChatStream(makeStreamResponse([]), () => {}),
+      (err: unknown) => err instanceof StreamInterruptedError,
+    );
   });
 });

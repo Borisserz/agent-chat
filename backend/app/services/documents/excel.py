@@ -17,11 +17,12 @@ import xlrd
 from openpyxl.utils.exceptions import InvalidFileException
 
 from .excel_ooxml import (
-    _XlsxImageCollector,
+    _build_merges_by_row,
     _extract_xlsx_drawing_assets,
     _inspect_xlsx_sheet_xml,
     _is_merged_non_origin,
     _map_xlsx_sheet_paths,
+    _XlsxImageCollector,
 )
 from .security import open_safe_zip
 from .tables import md_cell
@@ -230,8 +231,7 @@ def _iter_xlsx_rows(
     merges: tuple[tuple[int, int, int, int], ...] = (),
 ) -> Iterable[Sequence[str]]:
     ws.reset_dimensions()
-    merge_min_r = min((m[0] for m in merges), default=0)
-    merge_max_r = max((m[2] for m in merges), default=0)
+    merges_by_row = _build_merges_by_row(merges, max_row=max_raw_rows) if merges else {}
     for raw_row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
         if raw_row_idx > max_raw_rows:
             raise ExcelLimitExceededError(
@@ -242,10 +242,11 @@ def _iter_xlsx_rows(
                 f"Sheet '{sheet_name}' exceeds max scanned columns ({max_raw_cols})."
             )
         if any(v is not None for v in row):
-            if merges and merge_min_r <= raw_row_idx <= merge_max_r:
+            row_merges = merges_by_row.get(raw_row_idx)
+            if row_merges:
                 yield [
                     ""
-                    if v is None or _is_merged_non_origin(raw_row_idx, c_idx, merges)
+                    if v is None or _is_merged_non_origin(raw_row_idx, c_idx, row_merges)
                     else _format_cell(v)
                     for c_idx, v in enumerate(row, start=1)
                 ]
@@ -256,16 +257,6 @@ def _iter_xlsx_rows(
 
 
 def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
-    wb = None
-    try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as exc:
-        if _is_encrypted_error(exc):
-            raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
-        if isinstance(exc, (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError, OSError)):
-            raise DocumentCorruptError(f"Invalid or corrupted XLSX workbook: {exc}") from exc
-        raise DocumentCorruptError(f"Failed to open XLSX workbook: {exc}") from exc
-
     img_collector = _XlsxImageCollector(limits=limits)
     warnings: list[ParseWarning] = []
     uncached_formula_pages: list[int] = []
@@ -274,18 +265,28 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
     chart_unparsed_pages: list[int] = []
     seen_charts: set[str] = set()
 
-    try:
-        visible_sheets = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
-        skipped_hidden = len(wb.worksheets) - len(visible_sheets)
-        if len(visible_sheets) > limits.max_excel_sheets:
-            raise ExcelLimitExceededError(
-                f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
-            )
+    with open_safe_zip(data) as zf:
+        wb = None
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except Exception as exc:
+            if _is_encrypted_error(exc):
+                raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
+            if isinstance(exc, (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError, OSError)):
+                raise DocumentCorruptError(f"Invalid or corrupted XLSX workbook: {exc}") from exc
+            raise DocumentCorruptError(f"Failed to open XLSX workbook: {exc}") from exc
 
-        max_raw_rows, max_raw_cols = _raw_caps(limits)
-        collected: list[_SheetSection] = []
+        try:
+            visible_sheets = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
+            skipped_hidden = len(wb.worksheets) - len(visible_sheets)
+            if len(visible_sheets) > limits.max_excel_sheets:
+                raise ExcelLimitExceededError(
+                    f"Workbook has {len(visible_sheets)} visible sheets (limit: {limits.max_excel_sheets})."
+                )
 
-        with open_safe_zip(data) as zf:
+            max_raw_rows, max_raw_cols = _raw_caps(limits)
+            collected: list[_SheetSection] = []
+
             zip_names = set(zf.namelist())
             zip_names_lower = {name.lower(): name for name in zip_names}
             sheet_paths = _map_xlsx_sheet_paths(zf, zip_names, zip_names_lower)
@@ -320,20 +321,20 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
                     if extras.has_uncached_formula:
                         any_uncached_formula = True
                         uncached_formula_pages.append(next_page_num)
-                    if c_trunc:
-                        chart_truncated_pages.append(next_page_num)
-                    if c_unparsed:
-                        chart_unparsed_pages.append(next_page_num)
                 elif extras.has_uncached_formula:
                     any_uncached_formula = True
-    except (ExcelLimitExceededError, DocumentEncryptedError, ZipBombError):
-        raise
-    except Exception as exc:
-        if _is_encrypted_error(exc):
-            raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
-        raise DocumentCorruptError(f"Failed to read XLSX workbook: {exc}") from exc
-    finally:
-        wb.close()
+                if c_trunc:
+                    chart_truncated_pages.append(next_page_num)
+                if c_unparsed:
+                    chart_unparsed_pages.append(next_page_num)
+        except (ExcelLimitExceededError, DocumentEncryptedError, ZipBombError):
+            raise
+        except Exception as exc:
+            if _is_encrypted_error(exc):
+                raise DocumentEncryptedError(f"Encrypted XLSX workbook: {exc}") from exc
+            raise DocumentCorruptError(f"Failed to read XLSX workbook: {exc}") from exc
+        finally:
+            wb.close()
 
     if any_uncached_formula:
         warnings.append(

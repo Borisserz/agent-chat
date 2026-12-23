@@ -1,6 +1,6 @@
 /** Pure, testable per-chat streaming store (send / stop / attach / detach / abort recovery). */
 
-import type { ChatStreamEvent } from "../../../api/sse";
+import { StreamInterruptedError, type ChatStreamEvent } from "../../../api/sse";
 import { getErrorMessage, isAbortError } from "../../../core/errors";
 import type { ChatMessagePublic, ChatMsg, ChatSendRequest, DocumentPublic } from "../../../types/chat";
 import { toChatMsgs, uid, withGeneratingState } from "./chatMappers";
@@ -35,7 +35,7 @@ export type SendMessageOptions = {
   attachments?: DocumentPublic[];
   ensureChatId?: () => Promise<string | null>;
   onSent?: (chatId: string) => void;
-  onSendFailed?: (chatId: string) => void;
+  onSendFailed?: (chatId: string, info?: { remainingMessages: number }) => void;
   onUsage?: (chatId: string, tokens: number) => void;
 };
 
@@ -163,11 +163,13 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       controller.signal.addEventListener("abort", onAbort, { once: true });
     }
 
+    let sawTerminal = false;
     try {
       await deps.readStream(response, (event) => {
         if (event.type === "message" && event.content) {
           pacer.push(event.content);
         } else if (event.type === "done") {
+          sawTerminal = true;
           const tokens =
             typeof event.prompt_tokens === "number" && event.prompt_tokens > 0
               ? event.prompt_tokens
@@ -178,6 +180,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
             onUsage?.(chatId, tokens);
           }
         } else if (event.type === "error") {
+          sawTerminal = true;
           throw new Error(event.detail || "Ошибка стрима.");
         }
       });
@@ -186,6 +189,9 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         throw new DOMException("Aborted", "AbortError");
       }
       if (pacer.isStopped() || !isCurrentRun(chatId, controller)) return;
+      if (!sawTerminal) {
+        throw new StreamInterruptedError();
+      }
       patchBot({
         text: pacer.getReply().trim() || last?.text.trim() || "Пустой ответ от сервера.",
         pending: false,
@@ -197,6 +203,30 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       if (isAbortError(err)) {
         await syncAfterAbort(chatId, controller, current);
       } else if (isCurrentRun(chatId, controller)) {
+        const isInterrupted =
+          !sawTerminal &&
+          (err instanceof StreamInterruptedError ||
+            (err instanceof Error && err.name === "StreamInterruptedError"));
+        if (isInterrupted) {
+          try {
+            const detail = await deps.api.get(chatId);
+            if (!isCurrentRun(chatId, controller)) return;
+            const synced = toChatMsgs(detail.messages);
+            const lastSynced = synced[synced.length - 1];
+            if (
+              !detail.generating &&
+              lastSynced &&
+              lastSynced.role === "bot" &&
+              lastSynced.text.trim()
+            ) {
+              applyChatMsgs(chatId, withGeneratingState(synced, false));
+              deps.persistChatTurn(chatId);
+              return;
+            }
+          } catch {
+            if (!isCurrentRun(chatId, controller)) return;
+          }
+        }
         const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
         patchBot({
           text: pacer.getReply(),
@@ -223,6 +253,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       };
     },
     getBusyChatIds: () => busyChatIds,
+    isChatBusy: (chatId: string) => abortMap.has(chatId),
     getLiveChat: (chatId: string) => liveMsgs.get(chatId) ?? null,
     detach(chatId: string) {
       const controller = abortMap.get(chatId);
@@ -389,6 +420,9 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
           await syncAfterAbort(chatId, controller, previousSnapshot);
         } else if (currentRun) {
           const isActiveChat = deps.getActiveChatId() === chatId;
+          if (isActiveChat) {
+            applyChatMsgs(chatId, baseMsgs);
+          }
           if (createdNow) {
             void deps.api
               .remove(chatId)
@@ -400,13 +434,10 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
               deps.setActiveChatId(null);
             }
           } else {
-            options?.onSendFailed?.(chatId);
+            options?.onSendFailed?.(chatId, { remainingMessages: baseMsgs.length });
           }
           const detail = getErrorMessage(err, "Не удалось связаться с сервером.");
           deps.showToast(detail, "warn", 3200);
-          if (isActiveChat) {
-            applyChatMsgs(chatId, baseMsgs);
-          }
         }
       } finally {
         cleanupRun(chatId, controller);

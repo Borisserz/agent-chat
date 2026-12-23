@@ -273,8 +273,8 @@ async def test_pptx_embedded_images_dedup_placeholder_and_limit() -> None:
     assert "doc-image://img-1" in doc.pages[0].markdown
     assert "doc-image://img-2" in doc.pages[0].markdown
     assert "doc-image://img-3" in doc.pages[1].markdown
-    # Repeated logo should not be re-emitted on slide 2
-    assert "doc-image://img-1" not in doc.pages[1].markdown
+    # Slide 2 links back to the deduplicated img-1 blob instead of dropping the image reference.
+    assert "doc-image://img-1" in doc.pages[1].markdown
 
     # Cap max_images=2 -> triggers images_limit_reached
     doc_capped = await parse_document(raw, "images.pptx", limits=ParseLimits(max_images=2))
@@ -559,5 +559,103 @@ async def test_pptx_minimal_unrecognized_shape_and_rich_card_slide_not_false_ren
     assert "Metric Card 6" in doc.markdown
     assert called == []
     assert doc.images == ()
+
+
+async def test_pptx_external_rel_skips_render_huge_mediabox_and_zipbomb_prop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from app.services.documents.pptx_render import (
+        SlideRenderCandidate,
+        render_pdf_slides_sync,
+        render_problematic_slides,
+    )
+    from app.services.documents.types import ZipBombError
+
+    prs = Presentation()
+    prs.slides.add_slide(prs.slide_layouts[6])
+    raw = _save_prs(prs)
+    ext_rels = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rExt" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+        b'Target="http://169.254.169.254/latest/meta-data/" TargetMode="External"/>'
+        b"</Relationships>"
+    )
+    pptx_with_ext = _inject_zip_entries(raw, {"ppt/slides/_rels/slide1.xml.rels": ext_rels})
+
+    called: list[str] = []
+
+    async def fail_if_called(*args: Any, **kwargs: Any) -> bytes:
+        called.append("called")
+        return _make_fake_pdf_bytes(num_pages=1)
+
+    monkeypatch.setattr(
+        "app.services.documents.convert_doc.convert_pptx_to_pdf_bytes",
+        fail_if_called,
+    )
+    warnings: list[Any] = []
+    rendered, limit_hit = await render_problematic_slides(
+        pptx_with_ext,
+        [SlideRenderCandidate(1, 0, "diagram")],
+        filename="ext.pptx",
+        total_slides=1,
+        visible_slides=1,
+        limits=ParseLimits(),
+        existing_image_count=0,
+        warnings=warnings,
+    )
+    assert rendered == {} and limit_hit is False
+    assert called == []
+    assert any(w.code == "slide_render_unavailable" for w in warnings)
+
+    # ZipBombError during pre-render scan must propagate instead of being swallowed
+    monkeypatch.setattr(
+        "app.services.documents.pptx_render.has_external_non_hyperlink_rels",
+        MagicMock(side_effect=ZipBombError("bomb")),
+    )
+    with pytest.raises(ZipBombError):
+        await render_problematic_slides(
+            raw,
+            [SlideRenderCandidate(1, 0, "diagram")],
+            filename="bomb.pptx",
+            total_slides=1,
+            visible_slides=1,
+            limits=ParseLimits(),
+            existing_image_count=0,
+            warnings=[],
+        )
+
+    # Huge MediaBox slide must be clamped to _MAX_RENDER_SIDE (no 0.5 floor override)
+    rendered_huge, _ = render_pdf_slides_sync(
+        _make_fake_pdf_bytes(num_pages=1),
+        [SlideRenderCandidate(1, 0, "diagram")],
+        total_slides=1,
+        visible_slides=1,
+        limits=ParseLimits(),
+        existing_image_count=0,
+    )
+    assert 1 in rendered_huge
+    fake_page = MagicMock()
+    fake_page.get_size.return_value = (100_000.0, 100_000.0)
+    fake_bmp = MagicMock()
+    fake_bmp.to_pil.return_value = Image.new("RGB", (64, 64), (255, 255, 255))
+    fake_page.render.return_value = fake_bmp
+    fake_doc = MagicMock()
+    fake_doc.__len__.return_value = 1
+    fake_doc.__getitem__.return_value = fake_page
+    monkeypatch.setattr("app.services.documents.pptx_render.pdfium.PdfDocument", lambda _: fake_doc)
+    render_pdf_slides_sync(
+        b"%PDF-1.4",
+        [SlideRenderCandidate(1, 0, "diagram")],
+        total_slides=1,
+        visible_slides=1,
+        limits=ParseLimits(),
+        existing_image_count=0,
+    )
+    actual_scale = fake_page.render.call_args.kwargs["scale"]
+    assert 100_000.0 * actual_scale <= 1600.0 + 1e-6
 
 

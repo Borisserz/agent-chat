@@ -13,13 +13,14 @@ from .charts import parse_chart_xml, render_chart_markdown
 from .docx_inline import (
     _NS,
     _DocxContext,
-    _OutBlock,
     _iter_effective_children,
     _iter_effective_descendants,
+    _OutBlock,
     _rq,
     _wq,
 )
 from .ooxml import (
+    extract_smartart_lines,
     lookup_zip_target,
     parse_part_rels,
     read_optional_zip_member,
@@ -28,7 +29,6 @@ from .security import safe_read_zip_member, safe_xml_frombytes
 from .types import DocumentCorruptError, ParseWarning
 from .utils import xml_local_name
 
-_SKIP_DIAGRAM_PT_TYPES = frozenset(("pres", "sibTrans", "parTrans"))
 _DIAGRAM_GRAPHIC_URI = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
 _SKIP_NOTE_TYPES = frozenset(("separator", "continuationSeparator", "continuationNotice"))
 _NUM_PART_RE = re.compile(r"(\d+)")
@@ -46,32 +46,7 @@ def _natural_sort_key(name: str) -> tuple[tuple[int, int | str], ...]:
 
 
 def _extract_smartart_lines(xml_bytes: bytes) -> list[str]:
-    """Extract clean non-empty text lines from a SmartArt diagram data*.xml part."""
-    root = safe_xml_frombytes(xml_bytes)
-    lines: list[str] = []
-    for pt in root.findall(".//dgm:pt", _NS):
-        pt_type = (pt.get("type") or "node").strip()
-        if pt_type in _SKIP_DIAGRAM_PT_TYPES:
-            continue
-        for p_el in pt.findall(".//a:p", _NS):
-            text = re.sub(
-                r"\s+", " ", "".join(t.text or "" for t in p_el.findall(".//a:t", _NS))
-            ).strip()
-            if text:
-                lines.append(text)
-    if lines:
-        return lines
-
-    # Fallback: scan all a:p nodes deduplicated in order when pt types are non-standard.
-    seen: set[str] = set()
-    for p_el in root.findall(".//a:p", _NS):
-        text = re.sub(
-            r"\s+", " ", "".join(t.text or "" for t in p_el.findall(".//a:t", _NS))
-        ).strip()
-        if text and text not in seen:
-            seen.add(text)
-            lines.append(text)
-    return lines
+    return extract_smartart_lines(xml_bytes)
 
 
 def _read_chart_embedded_xlsx(
@@ -273,7 +248,7 @@ def _extract_hf_block(
             root = safe_xml_frombytes(part_xml)
         except DocumentCorruptError:
             continue
-        part_rels = parse_part_rels(ctx.zf, ctx.zip_names_lower, part_path) or ctx.rels
+        part_rels = parse_part_rels(ctx.zf, ctx.zip_names_lower, part_path)
         part_ctx = ctx.with_rels(part_rels)
         part_blocks: list[_OutBlock] = []
         walk_body(root, part_ctx, part_blocks)
@@ -332,7 +307,7 @@ def _extract_comments_blocks(
     except DocumentCorruptError:
         return []
 
-    comment_rels = parse_part_rels(zf, zip_names_lower, "word/comments.xml") or ctx.rels
+    comment_rels = parse_part_rels(zf, zip_names_lower, "word/comments.xml")
     comment_ctx = ctx.with_rels(comment_rels)
 
     lines: list[str] = []
@@ -380,7 +355,7 @@ def _extract_notes_blocks(
     except DocumentCorruptError:
         return []
 
-    note_rels = parse_part_rels(zf, zip_names_lower, part_name) or ctx.rels
+    note_rels = parse_part_rels(zf, zip_names_lower, part_name)
     note_ctx = ctx.with_rels(note_rels)
     out: list[_OutBlock] = []
     for note in _iter_effective_children(root):

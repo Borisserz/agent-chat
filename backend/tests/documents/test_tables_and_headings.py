@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.documents.headings import caption_kind, heading_level, split_glued_heading
+from app.services.documents.headings import (
+    caption_kind,
+    heading_level,
+    split_glued_heading,
+)
 from app.services.documents.numbering import Numbering
 from app.services.documents.security import safe_xml_frombytes
 from app.services.documents.tables import TableCell, render_table
@@ -254,3 +258,15 @@ def test_tables_numeric_headers_signature_and_bold_numeric_headings() -> None:
     assert heading_level("2024 год", bold=True, in_list=False) is None
     assert heading_level("100 руб", bold=True, in_list=False) is None
     assert heading_level("2024 Financial Summary", bold=True, in_list=False) == 3
+
+
+def test_render_table_headerless_numeric_grid_preserves_first_row() -> None:
+    from app.services.documents.tables import _header_depth
+
+    numeric = [
+        [TableCell(("10",), origin=(0, 0)), TableCell(("20",), origin=(0, 1))],
+        [TableCell(("30",), origin=(1, 0)), TableCell(("40",), origin=(1, 1))],
+    ]
+    assert _header_depth(numeric) == 0
+    out = render_table(numeric)
+    assert out == ["|  |  |\n|---|---|\n| 10 | 20 |\n| 30 | 40 |"]

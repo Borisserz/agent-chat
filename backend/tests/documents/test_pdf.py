@@ -459,7 +459,11 @@ async def test_pdf_diagonal_watermark_filtered() -> None:
 
 
 def test_pdf_pua_symbols_hyphen_indent_heading_cap_and_biblio() -> None:
-    from app.services.documents.pdf import _PdfLine, _build_pdf_line, _group_column_lines
+    from app.services.documents.pdf import (
+        _build_pdf_line,
+        _group_column_lines,
+        _PdfLine,
+    )
 
     raw_line = {
         "top": 10.0,
@@ -518,12 +522,13 @@ def test_pdf_pua_symbols_hyphen_indent_heading_cap_and_biblio() -> None:
 
 async def test_pdf_p0_p1_fixes() -> None:
     from unittest.mock import MagicMock
+
     from app.services.documents.pdf import (
-        _ImageStore,
-        _TriagePage,
         _clean_pdf_text,
         _collect_page_images,
         _extract_tables,
+        _ImageStore,
+        _TriagePage,
         parse_pdf_sync,
     )
 
@@ -612,3 +617,26 @@ async def test_pdf_p0_p1_fixes() -> None:
     c2.save()
     doc_2col = await parse_document(buf_2col.getvalue(), "two_col_footer.pdf")
     assert doc_2col.markdown.index("LEFT_4") < doc_2col.markdown.index("RIGHT_1")
+
+
+def test_pdf_render_huge_mediabox_respects_max_side() -> None:
+    from unittest.mock import MagicMock
+
+    from app.services.documents.pdf_images import _RENDER_MAX_SIDE, _render_page_image
+
+    fake_page = MagicMock()
+    fake_page.get_size.return_value = (100_000.0, 100_000.0)
+    fake_bmp = MagicMock()
+    fake_bmp.to_pil.return_value = Image.new("RGB", (64, 64), (255, 255, 255))
+    fake_page.render.return_value = fake_bmp
+
+    res = _render_page_image(fake_page, 1, alt="Huge", limits=ParseLimits())
+    assert res is not None
+    actual_scale = fake_page.render.call_args.kwargs["scale"]
+    assert 100_000.0 * actual_scale <= _RENDER_MAX_SIDE + 1e-6
+
+    # Degenerate ultra-thin huge page skips gracefully instead of rendering 0px
+    thin_page = MagicMock()
+    thin_page.get_size.return_value = (100_000.0, 10.0)
+    assert _render_page_image(thin_page, 2, alt="Thin", limits=ParseLimits()) is None
+    thin_page.render.assert_not_called()

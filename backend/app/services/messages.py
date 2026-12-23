@@ -3,10 +3,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import checkpoint_messages_to_public
+from app.agent.graph import checkpoint_messages_to_public, extract_content_text
 from app.core.config import get_settings
 from app.models.chat import Chat
 from app.models.message import Message
@@ -55,12 +55,17 @@ async def upsert_streaming_bot_message(
     reply = text.strip()
     if not reply:
         return None
-    stored = await list_chat_messages(db, chat_id)
-    if stored and stored[-1].role == "bot":
-        stored[-1].text = reply
+    last = await db.scalar(
+        select(Message)
+        .where(Message.chat_id == chat_id)
+        .order_by(Message.seq.desc(), Message.created_at.desc(), Message.id.desc())
+        .limit(1)
+    )
+    if last is not None and last.role == "bot":
+        last.text = reply
         await db.commit()
-        await db.refresh(stored[-1])
-        return stored[-1]
+        await db.refresh(last)
+        return last
     return await add_chat_message(db, chat_id, "bot", reply)
 
 
@@ -167,47 +172,59 @@ async def search_user_messages(
 ) -> list[tuple[Chat, Message | None]]:
     settings = get_settings()
     hit_limit = settings.search_hit_limit if limit is None else limit
+    if hit_limit <= 0:
+        return []
     needle = query.strip()
     pattern = f"%{escape_like(needle)}%"
-    result = await db.execute(
-        select(Chat, Message)
-        .outerjoin(Message, Message.chat_id == Chat.id)
+    ranked_messages = (
+        select(
+            Message.id.label("msg_id"),
+            Message.chat_id.label("msg_chat_id"),
+            func.row_number()
+            .over(
+                partition_by=Message.chat_id,
+                order_by=Message.seq.desc(),
+            )
+            .label("rn"),
+        )
+        .join(Chat, Chat.id == Message.chat_id)
         .where(
             Chat.user_id == user_id,
             Chat.deleted_at.is_(None),
-            or_(
-                Chat.title.ilike(pattern, escape="\\"),
-                Message.text.ilike(pattern, escape="\\"),
-            ),
+            Message.text.ilike(pattern, escape="\\"),
         )
-        .order_by(Chat.updated_at.desc(), Message.seq.desc())
+        .subquery()
     )
-    hits: list[tuple[Chat, Message | None]] = []
-    seen: set[uuid.UUID] = set()
-    title_only: dict[uuid.UUID, Chat] = {}
-    for chat, message in result.all():
-        if chat.id in seen:
-            continue
-        if message is not None and needle.lower() in message.text.lower():
-            seen.add(chat.id)
-            hits.append((chat, message))
-        elif chat.id not in title_only:
-            title_only[chat.id] = chat
-        if len(hits) >= hit_limit:
-            return hits
-    for chat in title_only.values():
-        if chat.id in seen:
-            continue
-        seen.add(chat.id)
-        hits.append((chat, None))
-        if len(hits) >= hit_limit:
-            break
+    msg_stmt = (
+        select(Chat, Message)
+        .join(ranked_messages, ranked_messages.c.msg_chat_id == Chat.id)
+        .join(Message, Message.id == ranked_messages.c.msg_id)
+        .where(ranked_messages.c.rn == 1)
+        .order_by(Chat.updated_at.desc())
+        .limit(hit_limit)
+    )
+    hits: list[tuple[Chat, Message | None]] = list((await db.execute(msg_stmt)).all())
+    remaining = hit_limit - len(hits)
+    if remaining > 0:
+        title_stmt = (
+            select(Chat)
+            .where(
+                Chat.user_id == user_id,
+                Chat.deleted_at.is_(None),
+                Chat.title.ilike(pattern, escape="\\"),
+            )
+            .order_by(Chat.updated_at.desc())
+            .limit(remaining)
+        )
+        if hits:
+            title_stmt = title_stmt.where(~Chat.id.in_([chat.id for chat, _ in hits]))
+        for chat in await db.scalars(title_stmt):
+            hits.append((chat, None))
     return hits
 
 
 def _message_text(message: Any) -> str:
-    content = getattr(message, "content", "")
-    return content if isinstance(content, str) else str(content or "")
+    return extract_content_text(getattr(message, "content", ""))
 
 
 def last_ai_text(messages: list[Any]) -> str:

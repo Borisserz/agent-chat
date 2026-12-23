@@ -93,7 +93,16 @@ export async function apiJson<T = unknown>(
   if (res.status === 204) {
     return undefined as T;
   }
-  return (await res.json().catch(() => null)) as T;
+  try {
+    return (await res.json()) as T;
+  } catch (cause) {
+    throw new ApiError(
+      res.status,
+      "Некорректный JSON-ответ от сервера.",
+      cause,
+      "invalid_json",
+    );
+  }
 }
 
 export async function apiUpload<T = unknown>(

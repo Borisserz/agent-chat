@@ -25,6 +25,7 @@ import {
   parseMarkdownFrontmatter,
   resolveDocumentPreviewMode,
   resolveUploadLimits,
+  summarizeDocumentContext,
   sumDocumentTokens,
   validateUploadFile,
 } from "../src/features/chat/lib/documents.ts";
@@ -183,7 +184,13 @@ describe("document token estimation & ContextEstimate integration", () => {
   });
 
   it("caps image tokens to the active vision window while summing all text documents", () => {
-    const textDoc = makeDoc({ id: "doc-1", kind: "document", ext: ".pdf", token_estimate: 500 });
+    const textDoc = makeDoc({
+      id: "doc-1",
+      kind: "document",
+      ext: ".pdf",
+      token_estimate: 500,
+      image_count: 0,
+    });
     const imgs = [1, 2, 3, 4, 5].map((i) =>
       makeDoc({
         id: `img-${i}`,
@@ -212,6 +219,62 @@ describe("document token estimation & ContextEstimate integration", () => {
     });
     const withPending = getActiveVisionImageIds([pendingImg, ...imgs], 4);
     assert.deepEqual([...withPending].sort(), ["img-3", "img-4", "img-5", "img-pending"]);
+  });
+
+  it("accounts for doc.image_count on non-image documents when computing vision slots", () => {
+    const imgOld = makeDoc({
+      id: "img-old",
+      kind: "image",
+      ext: ".png",
+      mime_type: "image/png",
+      message_seq: 0,
+      token_estimate: 1000,
+      image_count: 0,
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    const imgMid = makeDoc({
+      id: "img-mid",
+      kind: "image",
+      ext: ".png",
+      mime_type: "image/png",
+      message_seq: 1,
+      token_estimate: 1000,
+      image_count: 0,
+      created_at: "2026-01-02T00:00:00Z",
+    });
+    const scannedPdf = makeDoc({
+      id: "pdf-scan",
+      kind: "document",
+      ext: ".pdf",
+      mime_type: "application/pdf",
+      message_seq: 2,
+      token_estimate: 12000,
+      image_count: 3,
+      created_at: "2026-01-03T00:00:00Z",
+    });
+
+    // pdf-scan occupies 3 of 4 slots without draining imageBudget with its text tokens.
+    const summary = summarizeDocumentContext([imgOld, imgMid, scannedPdf], 20_000, 4);
+    assert.deepEqual([...summary.activeVisionIds].sort(), ["img-mid", "pdf-scan"]);
+    assert.equal(summary.activeVisionImageCount, 4);
+    assert.equal(summary.totalVisionImageCount, 5);
+    assert.equal(summary.rawTotal, 13_000);
+
+    // PPTX with 6 rendered slides fills all 4 vision slots by itself.
+    const bigDeck = makeDoc({
+      id: "deck-pptx",
+      kind: "document",
+      ext: ".pptx",
+      message_seq: 3,
+      token_estimate: 800,
+      image_count: 6,
+      created_at: "2026-01-04T00:00:00Z",
+    });
+    const deckSummary = summarizeDocumentContext([imgOld, bigDeck], 20_000, 4);
+    assert.deepEqual([...deckSummary.activeVisionIds], ["deck-pptx"]);
+    assert.equal(deckSummary.activeVisionImageCount, 4);
+    assert.equal(deckSummary.totalVisionImageCount, 7);
+    assert.equal(deckSummary.rawTotal, 800);
   });
 
   it("combines chat tokens and document tokens in buildContextEstimate cleanly", () => {

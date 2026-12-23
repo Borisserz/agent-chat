@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,12 +37,7 @@ async def claim_generation(
     worker_id: str,
 ) -> bool:
     now = _now()
-    existing = await db.get(ChatGeneration, chat_id)
-    if existing is not None and _is_fresh(existing):
-        return False
-    await db.execute(
-        delete(ChatGenerationEvent).where(ChatGenerationEvent.chat_id == chat_id)
-    )
+    stale_cutoff = now - STALE_AFTER
     values = dict(
         chat_id=chat_id,
         user_id=user_id,
@@ -57,24 +52,26 @@ async def claim_generation(
         started_at=now,
         updated_at=now,
     )
-    inserted = await db.execute(
-        insert(ChatGeneration).values(**values).on_conflict_do_nothing(
-            index_elements=[ChatGeneration.chat_id]
+    stmt = (
+        insert(ChatGeneration)
+        .values(**values)
+        .on_conflict_do_update(
+            index_elements=[ChatGeneration.chat_id],
+            set_={key: value for key, value in values.items() if key != "chat_id"},
+            where=or_(
+                ChatGeneration.status != RUNNING,
+                ChatGeneration.updated_at < stale_cutoff,
+            ),
         )
+        .returning(ChatGeneration.worker_id)
     )
-    if inserted.rowcount == 0:
-        current = await db.get(ChatGeneration, chat_id)
-        if current is not None and _is_fresh(current):
-            await db.rollback()
-            return False
-        await db.execute(
-            insert(ChatGeneration)
-            .values(**values)
-            .on_conflict_do_update(
-                index_elements=[ChatGeneration.chat_id],
-                set_={key: value for key, value in values.items() if key != "chat_id"},
-            )
-        )
+    returned_worker = await db.scalar(stmt)
+    if returned_worker != worker_id:
+        await db.rollback()
+        return False
+    await db.execute(
+        delete(ChatGenerationEvent).where(ChatGenerationEvent.chat_id == chat_id)
+    )
     await db.commit()
     return True
 
@@ -106,16 +103,20 @@ async def heartbeat_generation(
     chat_id: uuid.UUID,
     *,
     reply: str | None = None,
+    worker_id: str | None = None,
 ) -> None:
     values: dict[str, object] = {"updated_at": _now()}
     if reply is not None:
         values["reply"] = reply
+    stmt = (
+        update(ChatGeneration)
+        .where(ChatGeneration.chat_id == chat_id, ChatGeneration.status == RUNNING)
+        .values(**values)
+    )
+    if worker_id is not None:
+        stmt = stmt.where(ChatGeneration.worker_id == worker_id)
     async with AsyncSessionLocal() as db:
-        await db.execute(
-            update(ChatGeneration)
-            .where(ChatGeneration.chat_id == chat_id, ChatGeneration.status == RUNNING)
-            .values(**values)
-        )
+        await db.execute(stmt)
         await db.commit()
 
 
@@ -126,24 +127,28 @@ async def finish_generation(
     reply: str = "",
     error: str | None = None,
     usage: tuple[int, int, int] | None = None,
+    worker_id: str | None = None,
 ) -> None:
     prompt = completion = total = None
     if usage is not None:
         prompt, completion, total = usage
-    async with AsyncSessionLocal() as db:
-        await db.execute(
-            update(ChatGeneration)
-            .where(ChatGeneration.chat_id == chat_id)
-            .values(
-                status=status,
-                reply=reply,
-                error=error,
-                prompt_tokens=prompt,
-                completion_tokens=completion,
-                total_tokens=total,
-                updated_at=_now(),
-            )
+    stmt = (
+        update(ChatGeneration)
+        .where(ChatGeneration.chat_id == chat_id)
+        .values(
+            status=status,
+            reply=reply,
+            error=error,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            total_tokens=total,
+            updated_at=_now(),
         )
+    )
+    if worker_id is not None:
+        stmt = stmt.where(ChatGeneration.worker_id == worker_id)
+    async with AsyncSessionLocal() as db:
+        await db.execute(stmt)
         await db.commit()
 
 
@@ -173,8 +178,3 @@ async def list_generation_events(
             .order_by(ChatGenerationEvent.id.asc())
         )
         return list(result)
-
-
-async def get_generation_row(chat_id: uuid.UUID) -> ChatGeneration | None:
-    async with AsyncSessionLocal() as db:
-        return await db.get(ChatGeneration, chat_id)

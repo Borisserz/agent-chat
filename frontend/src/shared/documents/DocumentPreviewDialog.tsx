@@ -42,6 +42,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   const lastDetailRef = useRef<DocumentDetail | null>(null);
   const docIdRef = useRef<string | null>(doc?.id ?? null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   if (doc) {
     lastDocRef.current = doc;
@@ -52,6 +53,11 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
 
   useEffect(() => {
     if (!doc || !docIsImage) return;
+    const img = imgRef.current;
+    if (img && img.complete) {
+      setImgStatus(img.naturalWidth > 0 ? "loaded" : "error");
+      return;
+    }
     setImgStatus("loading");
   }, [doc?.id, docIsImage, reloadNonce]);
 
@@ -216,6 +222,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
                 </div>
               ) : (
                 <img
+                  ref={imgRef}
                   key={`${shown.id}-${reloadNonce}`}
                   className="doc-image-lightbox-img"
                   src={documentApi.previewUrl(shown.id, "full")}

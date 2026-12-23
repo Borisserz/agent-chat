@@ -1,4 +1,22 @@
-/** Pure formatting helpers specific to the Admin Panel. */
+/** Pure formatting and validation helpers specific to the Admin Panel. */
+
+export const MAX_MODEL_CONTEXT_WINDOW = 2_000_000;
+
+export function parseContext(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1 || value > MAX_MODEL_CONTEXT_WINDOW) return null;
+  return value;
+}
+
+export function parseTemperature(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed.replace(",", "."));
+  if (!Number.isFinite(value) || value < 0 || value > 2) return null;
+  return Math.round(value * 100) / 100;
+}
 
 export function chatCountLabel(count: number): string {
   const n10 = count % 10;

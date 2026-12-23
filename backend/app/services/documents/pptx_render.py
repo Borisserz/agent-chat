@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import io
-import re
+import logging
 import zipfile
 from dataclasses import dataclass
 from typing import Any
 
 import pypdfium2 as pdfium
 from lxml import etree
-from PIL import Image
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from . import convert_doc
-from .ooxml import lookup_zip_target
+from .image import MAX_RENDER_PIXELS, compute_render_scale, encode_pil_image
+from .ooxml import extract_smartart_lines, lookup_zip_target, parse_rels_xml
 from .pptx_shapes import safe_shape_type
-from .security import safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
+from .security import open_safe_zip, safe_read_zip_member, validate_image_bytes
 from .types import (
     DocumentCorruptError,
     DocumentParseError,
@@ -27,6 +26,8 @@ from .types import (
     ZipBombError,
 )
 from .utils import xml_local_name
+
+logger = logging.getLogger(__name__)
 
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -78,25 +79,10 @@ def extract_smartart_text(
         return []
     try:
         raw = safe_read_zip_member(zf, member, max_bytes=10 * 1024 * 1024)
-        root = safe_xml_frombytes(raw)
-    except (DocumentCorruptError, ZipBombError):
+        return extract_smartart_lines(raw, dedupe=True)
+    except DocumentCorruptError as exc:
+        logger.debug("Failed to extract SmartArt part '%s': %s", member, exc)
         return []
-
-    lines: list[str] = []
-    seen: set[str] = set()
-    for pt in root.findall(f".//{{{_DGM}}}pt"):
-        if pt.get("type") == "pres":
-            continue
-        tx = pt.find(f"{{{_DGM}}}t")
-        if tx is None:
-            continue
-        for p in tx.findall(f"{{{_A}}}p"):
-            runs = [t.text for t in p.findall(f".//{{{_A}}}t") if t.text]
-            cleaned = re.sub(r"\s+", " ", "".join(runs)).strip()
-            if cleaned and cleaned not in seen:
-                seen.add(cleaned)
-                lines.append(cleaned)
-    return lines
 
 
 def _is_meaningful_diagram_shape(shape: Any) -> bool:
@@ -160,18 +146,25 @@ def is_slide_diagram_like(shapes: Any, slide_text_chars: int) -> bool:
     return False
 
 
-def _encode_slide_image(pil_img: Image.Image, max_bytes: int) -> bytes | None:
-    if pil_img.mode not in ("RGB", "RGBA", "L"):
-        pil_img = pil_img.convert("RGB")
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG")
-    data = buf.getvalue()
-    if len(data) <= max_bytes:
-        return data
-    buf = io.BytesIO()
-    pil_img.convert("RGB").save(buf, format="JPEG", quality=85)
-    data = buf.getvalue()
-    return data if len(data) <= max_bytes else None
+def has_external_non_hyperlink_rels(pptx_bytes: bytes) -> bool:
+    """Return True if any PPTX .rels member contains an External non-hyperlink relationship."""
+    with open_safe_zip(pptx_bytes) as zf:
+        for info in zf.infolist():
+            if not info.filename.lower().endswith(".rels"):
+                continue
+            raw = safe_read_zip_member(zf, info, max_bytes=2 * 1024 * 1024)
+            try:
+                rels = parse_rels_xml(raw)
+            except DocumentCorruptError as exc:
+                logger.debug("Ignoring malformed rels '%s' during pre-render scan: %s", info.filename, exc)
+                continue
+            for _target, mode, rel_type in rels.values():
+                if mode.strip().lower() != "external":
+                    continue
+                if rel_type.strip().lower().endswith("/hyperlink"):
+                    continue
+                return True
+    return False
 
 
 def render_pdf_slides_sync(
@@ -211,12 +204,21 @@ def render_pdf_slides_sync(
             bitmap = None
             try:
                 page_w, page_h = page.get_size()
-                max_dim = max(float(page_w), float(page_h), 1.0)
-                scale = min(_RENDER_SCALE, _MAX_RENDER_SIDE / max_dim)
-                bitmap = page.render(scale=max(scale, 0.5))
+                scale = compute_render_scale(
+                    page_w,
+                    page_h,
+                    target_scale=_RENDER_SCALE,
+                    max_side=_MAX_RENDER_SIDE,
+                    max_pixels=MAX_RENDER_PIXELS,
+                )
+                if scale is None:
+                    continue
+                bitmap = page.render(scale=scale)
                 pil_img = bitmap.to_pil()
                 try:
-                    raw = _encode_slide_image(pil_img, limits.max_image_bytes)
+                    if pil_img.width < 1 or pil_img.height < 1:
+                        continue
+                    raw = encode_pil_image(pil_img, limits.max_image_bytes)
                 finally:
                     pil_img.close()
             finally:
@@ -266,6 +268,19 @@ async def render_problematic_slides(
         return {}, True
 
     try:
+        if await asyncio.to_thread(has_external_non_hyperlink_rels, pptx_bytes):
+            slide_nums = tuple(c.slide_number for c in candidates)
+            warnings.append(
+                ParseWarning(
+                    code="slide_render_unavailable",
+                    message=(
+                        f"Visual slide rendering skipped for slides {list(slide_nums)}: "
+                        "presentation contains external linked resources."
+                    ),
+                    pages=slide_nums,
+                )
+            )
+            return {}, False
         pdf_bytes = await convert_doc.convert_pptx_to_pdf_bytes(
             pptx_bytes, filename=filename, limits=limits
         )
@@ -278,7 +293,10 @@ async def render_problematic_slides(
             limits=limits,
             existing_image_count=existing_image_count,
         )
+    except ZipBombError:
+        raise
     except (DocumentParseError, Exception) as exc:
+        logger.debug("Visual slide rendering unavailable for '%s': %s", filename, exc)
         slide_nums = tuple(c.slide_number for c in candidates)
         warnings.append(
             ParseWarning(

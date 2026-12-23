@@ -8,13 +8,15 @@ import type { AdminSettings, AdminSettingsUpdate } from "../../types/admin";
 
 type Options = {
   errorFallback: string;
+  keepPreviousData?: boolean;
   onError: (value: string | null) => void;
-  onHydrate: (settings: AdminSettings) => void;
+  onHydrate: (settings: AdminSettings, meta?: { fromSave?: boolean }) => void;
   onSaved?: () => void;
 };
 
 export function useAdminSettings({
   errorFallback,
+  keepPreviousData = false,
   onError,
   onHydrate,
   onSaved,
@@ -31,8 +33,9 @@ export function useAdminSettings({
     [],
     {
       errorFallback,
+      keepPreviousData,
       onError,
-      onSuccess: onHydrate,
+      onSuccess: (next) => onHydrate(next, { fromSave: false }),
     },
   );
 
@@ -46,7 +49,7 @@ export function useAdminSettings({
       try {
         const next = await adminApi.saveSettings(payload);
         setSettings(next);
-        onHydrate(next);
+        onHydrate(next, { fromSave: true });
         setSavedNotice(true);
         onSaved?.();
         return next;

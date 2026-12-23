@@ -95,6 +95,7 @@ describe("chat/lib/chatStreamStore", () => {
     const h = makeHarness({
       readStream: async (_res, onEvent) => {
         onEvent({ type: "message", content: "Ответ продолжается" });
+        onEvent({ type: "done" });
       },
     });
     h.setActiveChatId("c1");
@@ -352,6 +353,10 @@ describe("chat/lib/chatStreamStore", () => {
       api: {
         send: () => sendGate.promise,
       },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "готово" });
+        onEvent({ type: "done" });
+      },
     });
     h.setActiveChatId("c-defer");
 
@@ -436,5 +441,82 @@ describe("chat/lib/chatStreamStore", () => {
     assert.equal(createCalls, 0);
     assert.equal(ensureCalls, 1);
     assert.deepEqual(reportedUsage, { chatId: "shared-1", tokens: 1234 });
+  });
+
+  it("treats premature SSE EOF as interrupted: resyncs completed reply or surfaces retryable error", async () => {
+    const hSync = makeHarness({
+      api: {
+        get: async () => ({
+          messages: [
+            { id: "u1", role: "user", text: "Q" },
+            { id: "b1", role: "bot", text: "Полный ответ из БД" },
+          ],
+          generating: false,
+        }),
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "Часть" });
+      },
+    });
+    hSync.setActiveChatId("c-sync");
+    await hSync.store.send("Q");
+    assert.equal(hSync.getActiveMsgs()[1].text, "Полный ответ из БД");
+    assert.equal(hSync.getActiveMsgs()[1].error, undefined);
+    assert.equal(Boolean(hSync.getActiveMsgs()[1].streaming), false);
+
+    const hErr = makeHarness({
+      api: {
+        get: async () => ({
+          messages: [{ id: "u1", role: "user", text: "Q" }],
+          generating: true,
+        }),
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "Обрезано" });
+      },
+    });
+    hErr.setActiveChatId("c-err");
+    await hErr.store.send("Q");
+    assert.equal(hErr.getActiveMsgs()[1].streaming, false);
+    assert.equal(hErr.getActiveMsgs()[1].pending, false);
+    assert.match(hErr.getActiveMsgs()[1].error ?? "", /прервано/i);
+  });
+
+  it("marks isChatBusy synchronously during send and rolls back messages before onSendFailed", async () => {
+    const sendGate = deferred<Response>();
+    let observedBusyDuringSend = false;
+    let msgsInsideOnSendFailed: ChatMsg[] | null = null;
+    let remainingInsideOnSendFailed: number | undefined;
+
+    const h = makeHarness({
+      api: {
+        send: () => {
+          observedBusyDuringSend = h.store.isChatBusy("eph-1");
+          return sendGate.promise;
+        },
+      },
+    });
+
+    const sendPromise = h.store.send("Первый", {
+      ensureChatId: async () => {
+        h.setActiveChatId("eph-1");
+        return "eph-1";
+      },
+      onSendFailed: (_chatId, info) => {
+        msgsInsideOnSendFailed = h.getActiveMsgs();
+        remainingInsideOnSendFailed = info?.remainingMessages;
+      },
+    });
+
+    await Promise.resolve();
+    assert.equal(observedBusyDuringSend, true);
+    assert.equal(h.store.isChatBusy("eph-1"), true);
+
+    sendGate.reject(new Error("boom"));
+    await sendPromise;
+
+    assert.equal(h.store.isChatBusy("eph-1"), false);
+    assert.deepEqual(msgsInsideOnSendFailed, []);
+    assert.equal(remainingInsideOnSendFailed, 0);
   });
 });

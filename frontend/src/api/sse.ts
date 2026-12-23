@@ -1,5 +1,12 @@
 /** Server-Sent Events reader for streaming chat responses. */
 
+export class StreamInterruptedError extends Error {
+  constructor(message = "Соединение прервано до завершения ответа.") {
+    super(message);
+    this.name = "StreamInterruptedError";
+  }
+}
+
 export type ChatStreamEvent =
   | { type: "chat"; chat_id: string }
   | { type: "message"; content: string }
@@ -105,6 +112,7 @@ export async function readChatStream(
         if (emitBlock(part, onEvent)) return;
       }
     }
+    throw new StreamInterruptedError();
   } finally {
     reader.releaseLock();
   }

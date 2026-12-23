@@ -325,7 +325,9 @@ async def build_vision_context_parts(
 
     image_budget = max_tokens
     if max_tokens is not None and max_tokens > 0:
-        has_text_docs = any(doc.kind != "image" for doc in rows)
+        has_text_docs = any(
+            doc.kind != "image" and (doc.token_estimate or 0) > 0 for doc in rows
+        )
         image_budget = _image_token_budget(max_tokens, has_text_docs)
 
     priority_set = set(priority_document_ids or ())

@@ -30,6 +30,7 @@ type Deps = {
   ensureChatId?: () => Promise<string | null>;
   ephemeralChatIdRef?: MutableRefObject<string | null>;
   hasMessages: () => boolean;
+  isChatBusy?: (chatId: string) => boolean;
   config: PublicConfig;
   showToast: ShowToast;
   onDocumentRemoved?: (docId: string) => void;
@@ -42,6 +43,7 @@ export function useChatDocuments({
   ensureChatId: externalEnsureChatId,
   ephemeralChatIdRef: externalEphemeralChatIdRef,
   hasMessages,
+  isChatBusy,
   config,
   showToast,
   onDocumentRemoved,
@@ -77,17 +79,28 @@ export function useChatDocuments({
     setPending(next);
   }, []);
 
+  const updateChatDocuments = useCallback(
+    (updater: (prev: DocumentPublic[]) => DocumentPublic[]) => {
+      const next = updater(chatDocumentsRef.current);
+      chatDocumentsRef.current = next;
+      setChatDocuments(updater);
+      return next;
+    },
+    [],
+  );
+
   const cleanupEphemeralChat = useCallback((resetActive: boolean) => {
     const ephemeralId = ephemeralChatIdRef.current;
     ephemeralChatIdRef.current = null;
     ensureChatPromiseRef.current = null;
     if (!ephemeralId) return;
+    if (isChatBusy?.(ephemeralId)) return;
     if (resetActive && activeChatIdRef.current === ephemeralId) {
       activeChatIdRef.current = null;
       setActiveChatId(null);
     }
     void chatApi.remove(ephemeralId).catch(() => {});
-  }, [activeChatIdRef, ephemeralChatIdRef, setActiveChatId]);
+  }, [activeChatIdRef, ephemeralChatIdRef, isChatBusy, setActiveChatId]);
 
   const abortAllUploads = useCallback(() => {
     for (const ctrl of uploadControllersRef.current.values()) ctrl.abort();
@@ -122,6 +135,7 @@ export function useChatDocuments({
       const docs = await documentApi.list(chatId, controller.signal);
       if (listAbortRef.current === controller) listAbortRef.current = null;
       if (!controller.signal.aborted && loadSeqRef.current === seq && activeChatIdRef.current === chatId) {
+        chatDocumentsRef.current = docs;
         setChatDocuments(docs);
       }
       return docs;
@@ -135,6 +149,7 @@ export function useChatDocuments({
     if (activeChatIdRef.current !== chatId) return;
     abortListRequest();
     loadSeqRef.current += 1;
+    chatDocumentsRef.current = docs;
     setChatDocuments(docs);
   }, [abortListRequest, activeChatIdRef]);
 
@@ -146,6 +161,7 @@ export function useChatDocuments({
     revokeAll();
     cleanupEphemeralChat(false);
     updatePending(() => []);
+    chatDocumentsRef.current = [];
     setChatDocuments([]);
   }, [abortAllUploads, abortListRequest, cleanupEphemeralChat, revokeAll, updatePending]);
 
@@ -212,7 +228,7 @@ export function useChatDocuments({
             localPreviewUrl: undefined,
           }),
         );
-        setChatDocuments((prev) => mergeUniqueDocuments(prev, [doc]));
+        updateChatDocuments((prev) => mergeUniqueDocuments(prev, [doc]));
         if (doc.warnings.length > 0) {
           const extra = doc.warnings.length > 1 ? ` (+${doc.warnings.length - 1})` : "";
           showToast(`${doc.original_filename}: ${doc.warnings[0].message}${extra}`, "warn", 4400);
@@ -368,8 +384,7 @@ export function useChatDocuments({
       try {
         await documentApi.remove(docId);
         if (switchGenRef.current !== gen) return;
-        const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
-        setChatDocuments(nextDocs);
+        const nextDocs = updateChatDocuments((prev) => prev.filter((d) => d.id !== docId));
         onDocumentRemoved?.(docId);
         maybeCleanupEmptyEphemeral(pendingRef.current, nextDocs);
       } catch (err) {
@@ -378,7 +393,14 @@ export function useChatDocuments({
         showToast(getErrorMessage(err, "Не удалось удалить документ"), "warn", 3400);
       }
     },
-    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreview, showToast, updatePending],
+    [
+      maybeCleanupEmptyEphemeral,
+      onDocumentRemoved,
+      revokePreview,
+      showToast,
+      updateChatDocuments,
+      updatePending,
+    ],
   );
 
   const removeDocument = useCallback(
@@ -390,13 +412,11 @@ export function useChatDocuments({
         for (const p of pendingRef.current) {
           if (p.doc?.id === docId) revokePreview(p.localId);
         }
-        const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
-        const nextPending = pendingRef.current.filter((p) => p.doc?.id !== docId);
-        setChatDocuments(nextDocs);
-        updatePending(() => nextPending);
+        const nextDocs = updateChatDocuments((prev) => prev.filter((d) => d.id !== docId));
+        updatePending((prev) => prev.filter((p) => p.doc?.id !== docId));
         onDocumentRemoved?.(docId);
         showToast("Файл удалён", "ok", 2200);
-        maybeCleanupEmptyEphemeral(nextPending, nextDocs);
+        maybeCleanupEmptyEphemeral(pendingRef.current, nextDocs);
         return true;
       } catch (err) {
         if (switchGenRef.current !== gen) return false;
@@ -404,7 +424,14 @@ export function useChatDocuments({
         return false;
       }
     },
-    [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreview, showToast, updatePending],
+    [
+      maybeCleanupEmptyEphemeral,
+      onDocumentRemoved,
+      revokePreview,
+      showToast,
+      updateChatDocuments,
+      updatePending,
+    ],
   );
 
   const markPendingSent = useCallback((docIds: string[]) => {
@@ -417,10 +444,10 @@ export function useChatDocuments({
       if (p.doc && sentSet.has(p.doc.id)) revokePreview(p.localId);
     }
     if (sentDocs.length > 0) {
-      setChatDocuments((prev) => mergeUniqueDocuments(prev, sentDocs));
+      updateChatDocuments((prev) => mergeUniqueDocuments(prev, sentDocs));
     }
     updatePending((prev) => prev.filter((p) => !p.doc || !sentSet.has(p.doc.id)));
-  }, [revokePreview, updatePending]);
+  }, [revokePreview, updateChatDocuments, updatePending]);
 
   const readyPending = useMemo(
     () => pending.filter((p): p is PendingAttachment & { doc: DocumentPublic } => p.status === "ready" && Boolean(p.doc)),

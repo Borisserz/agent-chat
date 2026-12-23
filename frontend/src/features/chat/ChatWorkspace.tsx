@@ -125,6 +125,10 @@ export function ChatWorkspace({
     stickBottom,
     holdPosition: Boolean(workspace.focusMessageId),
   });
+  const handleScrollToBottom = useCallback(() => {
+    workspace.clearFocusMessage();
+    scrollToBottom();
+  }, [workspace.clearFocusMessage, scrollToBottom]);
 
   const lastUserMessage = useMemo(() => {
     for (let i = workspace.msgs.length - 1; i >= 0; i -= 1) {
@@ -398,6 +402,7 @@ export function ChatWorkspace({
                 msgs={workspace.msgs}
                 messagesRef={messagesRef}
                 focusMessageId={workspace.focusMessageId}
+                onFocusComplete={workspace.clearFocusMessage}
                 onReusePrompt={handleReusePrompt}
                 onRetry={handleReusePrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
@@ -408,7 +413,7 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     className={`scroll-bottom-btn${workspace.composerBusy ? " is-streaming-below" : ""}`}
-                    onClick={scrollToBottom}
+                    onClick={handleScrollToBottom}
                     aria-label="Прокрутить вниз"
                     title="Прокрутить вниз"
                   >

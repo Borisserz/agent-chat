@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,7 +33,12 @@ from .pptx_shapes import (
     safe_shape_type,
     sorted_shapes,
 )
-from .security import open_safe_zip, safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
+from .security import (
+    open_safe_zip,
+    safe_read_zip_member,
+    safe_xml_frombytes,
+    validate_image_bytes,
+)
 from .types import (
     DocumentCorruptError,
     EmptyDocumentError,
@@ -42,9 +48,12 @@ from .types import (
     ParseLimits,
     ParseWarning,
     TooManyPagesError,
+    ZipBombError,
     truncate_markdown,
 )
 from .utils import xml_local_name
+
+logger = logging.getLogger(__name__)
 
 _C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -80,7 +89,7 @@ class _ExtractContext:
     zip_names_lower: dict[str, str]
     limits: ParseLimits
     images: list[ExtractedImage] = field(default_factory=list)
-    seen_image_digests: set[str] = field(default_factory=set)
+    image_id_by_digest: dict[str, str] = field(default_factory=dict)
     warnings: list[ParseWarning] = field(default_factory=list)
     image_limit_warned: bool = False
     chart_truncated_slides: list[int] = field(default_factory=list)
@@ -132,7 +141,10 @@ def _extract_chart_shape(
 
     try:
         chart_xml = safe_read_zip_member(ctx.zf, chart_member, max_bytes=10 * 1024 * 1024)
-    except Exception:
+    except ZipBombError:
+        raise
+    except Exception as exc:
+        logger.debug("Failed to read PPTX chart '%s': %s", chart_member, exc)
         return None, True
 
     embedded_xlsx: bytes | None = None
@@ -148,7 +160,10 @@ def _extract_chart_shape(
                 embedded_xlsx = safe_read_zip_member(
                     ctx.zf, xlsx_member, max_bytes=ctx.limits.max_file_bytes
                 )
-            except Exception:
+            except ZipBombError:
+                raise
+            except Exception as exc:
+                logger.debug("Failed to read PPTX embedded workbook '%s': %s", xlsx_member, exc)
                 embedded_xlsx = None
             break
 
@@ -167,11 +182,24 @@ def _extract_chart_shape(
     return (rendered, False) if rendered else (None, True)
 
 
+def _picture_alt_hint(shape: Any) -> str:
+    nv_pr = shape._element.find(f".//{_P_CNVPR}")
+    alt_hint = ""
+    if nv_pr is not None:
+        alt_hint = (nv_pr.get("descr") or nv_pr.get("title") or "").strip()
+    if not alt_hint:
+        alt_hint = (getattr(shape, "name", "") or "").strip()
+    return alt_hint
+
+
 def _extract_picture_shape(shape: Any, slide_num: int, ctx: _ExtractContext) -> str | None:
     """Validate, sha256-deduplicate, and store an embedded slide picture."""
     try:
         raw = shape.image.blob
-    except Exception:
+    except ZipBombError:
+        raise
+    except Exception as exc:
+        logger.debug("Failed to read PPTX picture blob on slide %d: %s", slide_num, exc)
         return None
     if not raw or len(raw) > ctx.limits.max_image_bytes:
         return None
@@ -180,8 +208,13 @@ def _extract_picture_shape(shape: Any, slide_num: int, ctx: _ExtractContext) -> 
         return None
 
     digest = hashlib.sha256(raw).hexdigest()
-    if digest in ctx.seen_image_digests:
-        return None
+    existing_id = ctx.image_id_by_digest.get(digest)
+    if existing_id is not None:
+        alt = sanitize_alt(
+            _picture_alt_hint(shape),
+            f"Слайд {slide_num}, изображение {existing_id.removeprefix('img-')}",
+        )
+        return f"![{alt}](doc-image://{existing_id})"
     if len(ctx.images) >= ctx.limits.max_images:
         ctx.warn_image_limit()
         return None
@@ -189,15 +222,9 @@ def _extract_picture_shape(shape: Any, slide_num: int, ctx: _ExtractContext) -> 
     mime_type, ext, width, height = validated
     idx = len(ctx.images) + 1
     img_id = f"img-{idx}"
-    nv_pr = shape._element.find(f".//{_P_CNVPR}")
-    alt_hint = ""
-    if nv_pr is not None:
-        alt_hint = (nv_pr.get("descr") or nv_pr.get("title") or "").strip()
-    if not alt_hint:
-        alt_hint = (getattr(shape, "name", "") or "").strip()
-    alt = sanitize_alt(alt_hint, f"Слайд {slide_num}, изображение {idx}")
+    alt = sanitize_alt(_picture_alt_hint(shape), f"Слайд {slide_num}, изображение {idx}")
 
-    ctx.seen_image_digests.add(digest)
+    ctx.image_id_by_digest[digest] = img_id
     ctx.images.append(
         ExtractedImage(
             id=img_id,

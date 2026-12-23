@@ -162,4 +162,30 @@ describe("api/client", () => {
       );
     }
   });
+
+  it("throws ApiError on invalid or non-JSON 200 responses in apiJson", async () => {
+    globalThis.fetch = (async () =>
+      new Response("<html>SPA fallback</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => apiJson("/api/chats"),
+      (err: unknown) =>
+        err instanceof ApiError && err.status === 200 && err.errorCode === "invalid_json",
+    );
+
+    globalThis.fetch = (async () =>
+      new Response("{broken", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => apiJson("/api/config"),
+      (err: unknown) =>
+        err instanceof ApiError && err.status === 200 && err.errorCode === "invalid_json",
+    );
+  });
 });

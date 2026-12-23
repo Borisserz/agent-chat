@@ -41,20 +41,26 @@ from app.services.documents.context import (
     select_vision_images,
 )
 from app.services.documents.errors import (
+    _ERROR_MESSAGES_RU,
     MIME_BY_EXT,
     DocumentServiceError,
-    _ERROR_MESSAGES_RU,
     derive_title_from_filename,
     is_image_filename,
     localize_parse_error,
     localize_warning,
     sanitize_display_filename,
 )
-from app.services.documents.image import build_llm_jpeg_derivative, process_uploaded_image
+from app.services.documents.image import (
+    build_llm_jpeg_derivative,
+    process_uploaded_image,
+)
 from app.services.documents.parser import parse_document
 from app.services.documents.security import MACRO_EXTENSIONS
 from app.services.documents.storage import DocumentStorage
-from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+from app.services.documents.tokens import (
+    clean_markdown_for_llm,
+    estimate_document_tokens,
+)
 from app.services.documents.types import ParseLimits
 from app.services.usage import context_tokens_for_messages
 
@@ -167,7 +173,14 @@ async def _persist_chat_artifact(
             return doc
     except BaseException:
         if not committed:
-            _rollback_stored_files_sync(storage, written_keys, rollback_prefix)
+            try:
+                await asyncio.shield(
+                    asyncio.to_thread(
+                        _rollback_stored_files_sync, storage, written_keys, rollback_prefix
+                    )
+                )
+            except BaseException:
+                pass
             try:
                 await asyncio.shield(db.rollback())
             except BaseException:
@@ -426,10 +439,13 @@ async def list_chat_documents(db: AsyncSession, chat_id: uuid.UUID) -> list[Docu
 
 
 async def get_user_document(
-    db: AsyncSession, user_id: uuid.UUID, document_id: uuid.UUID
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    document_id: uuid.UUID,
+    include_markdown: bool = True,
 ) -> Document | None:
     """Return a document owned by user_id whose chat is not soft-deleted."""
-    return await db.scalar(
+    stmt = (
         select(Document)
         .join(Chat, Chat.id == Document.chat_id)
         .where(
@@ -438,15 +454,26 @@ async def get_user_document(
             Chat.deleted_at.is_(None),
         )
     )
+    if not include_markdown:
+        stmt = stmt.options(defer(Document.parsed_markdown))
+    return await db.scalar(stmt)
 
 
 async def get_accessible_document(
-    db: AsyncSession, user: User, document_id: uuid.UUID
+    db: AsyncSession,
+    user: User,
+    document_id: uuid.UUID,
+    include_markdown: bool = True,
 ) -> Document | None:
     """Return a document visible to user: any document for admins, owner-only live chats otherwise."""
     if user.role == "admin":
-        return await db.scalar(select(Document).where(Document.id == document_id))
-    return await get_user_document(db, user.id, document_id)
+        stmt = select(Document).where(Document.id == document_id)
+        if not include_markdown:
+            stmt = stmt.options(defer(Document.parsed_markdown))
+        return await db.scalar(stmt)
+    return await get_user_document(
+        db, user.id, document_id, include_markdown=include_markdown
+    )
 
 
 async def count_documents_by_chat_ids(

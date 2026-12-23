@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.runtime import get_runtime
@@ -16,6 +16,9 @@ from app.models.token_usage import TokenUsage
 from app.models.user import User
 from app.schemas.admin import AdminUsagePublic, AdminUsageUser
 from app.services.documents.tokens import estimate_document_tokens
+
+_BACKFILL_LOCK_KEY = 42_017_001
+_BACKFILL_BATCH_SIZE = 500
 
 
 def estimate_tokens(text: str) -> int:
@@ -104,28 +107,6 @@ def _empty_bucket() -> dict[str, int]:
     }
 
 
-def _add_usage(
-    bucket: dict[str, int],
-    *,
-    prompt: int,
-    completion: int,
-    total: int,
-    archived: bool,
-    estimated: bool,
-) -> None:
-    bucket["prompt_tokens"] += prompt
-    bucket["completion_tokens"] += completion
-    bucket["total_tokens"] += total
-    if archived:
-        bucket["archived_tokens"] += total
-    else:
-        bucket["live_tokens"] += total
-    if estimated:
-        bucket["estimated_tokens"] += total
-    else:
-        bucket["provider_tokens"] += total
-
-
 async def collect_usage_for_admin(
     db: AsyncSession,
     *,
@@ -212,25 +193,42 @@ async def collect_usage_for_admin(
 
 async def backfill_estimated_usage(db: AsyncSession) -> int:
     """Create estimated token_usage rows for chats that predate live accounting."""
-    recorded = {
-        chat_id
-        for chat_id in await db.scalars(
-            select(TokenUsage.chat_id).where(TokenUsage.chat_id.is_not(None))
-        )
-        if chat_id is not None
-    }
-    chats = list(await db.scalars(select(Chat)))
-    created = 0
-    for chat in chats:
-        if chat.id in recorded:
-            continue
-        messages = list(
-            await db.scalars(
-                select(Message).where(Message.chat_id == chat.id).order_by(Message.seq.asc())
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_key)"),
+        {"lock_key": _BACKFILL_LOCK_KEY},
+    )
+    missing_chats = list(
+        await db.scalars(
+            select(Chat).where(
+                ~exists(select(TokenUsage.id).where(TokenUsage.chat_id == Chat.id))
             )
         )
-        prompt = sum(estimate_tokens(item.text) for item in messages if item.role == "user")
-        completion = sum(estimate_tokens(item.text) for item in messages if item.role == "bot")
+    )
+    if not missing_chats:
+        await db.commit()
+        return 0
+
+    totals_by_chat: dict[uuid.UUID, list[int]] = {}
+    missing_ids = [chat.id for chat in missing_chats]
+    for offset in range(0, len(missing_ids), _BACKFILL_BATCH_SIZE):
+        batch = missing_ids[offset : offset + _BACKFILL_BATCH_SIZE]
+        rows = await db.execute(
+            select(Message.chat_id, Message.role, Message.text).where(
+                Message.chat_id.in_(batch),
+                Message.role.in_(("user", "bot")),
+            )
+        )
+        for chat_id, role, msg_text in rows.all():
+            acc = totals_by_chat.setdefault(chat_id, [0, 0])
+            tokens = estimate_tokens(msg_text)
+            if role == "user":
+                acc[0] += tokens
+            else:
+                acc[1] += tokens
+
+    created = 0
+    for chat in missing_chats:
+        prompt, completion = totals_by_chat.get(chat.id, (0, 0))
         total = prompt + completion
         if total <= 0:
             continue
@@ -248,6 +246,5 @@ async def backfill_estimated_usage(db: AsyncSession) -> int:
             )
         )
         created += 1
-    if created:
-        await db.commit()
+    await db.commit()
     return created

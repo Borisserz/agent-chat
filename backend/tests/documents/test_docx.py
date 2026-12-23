@@ -371,6 +371,7 @@ def test_omml_and_symbols_p1_fixes() -> None:
 
 async def test_docx_p1_altcontent_txbx_case_url_footnotes_and_styles_once() -> None:
     from unittest.mock import patch
+
     from app.services.documents.docx import parse_docx_sync
 
     png = _png_bytes((24, 24))
@@ -713,3 +714,87 @@ async def test_docx_chart_truncation_and_spanned_vmerge_table() -> None:
     raw_xxe = _wrap_docx(doc_xml, rels_xml=rels_xml, media={"word/charts/chart1.xml": xxe_chart})
     with pytest.raises(ZipBombError):
         await parse_document(raw_xxe, "xxe_chart.docx")
+
+
+async def test_docx_part_rels_isolation_page_break_nested_table_and_numbering() -> None:
+    from unittest.mock import MagicMock, patch
+
+    from app.services.documents.docx_inline import _DocxContext, _StyleIndex
+    from app.services.documents.numbering import Numbering
+
+    # 1) Part-local rels must NOT fall back to document.xml.rels (rId collision prevention)
+    # 2) Header list numbering must NOT shift body list numbering
+    # 3) Page break inside a numbered paragraph must NOT duplicate the marker on chunk 2
+    # 4) Nested table row with identical cell values must preserve both cells
+    numbering_xml = (
+        f'<w:numbering xmlns:w="{_W}">'
+        '<w:abstractNum w:abstractNumId="0">'
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>'
+        "</w:abstractNum>"
+        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+        "</w:numbering>"
+    ).encode("utf-8")
+    header_xml = (
+        f'<w:hdr xmlns:w="{_W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>'
+        "<w:r><w:t>HdrItem1</w:t></w:r></w:p>"
+        '<w:p><w:hyperlink r:id="rId1"><w:r><w:t>HdrLink</w:t></w:r></w:hyperlink></w:p>'
+        "</w:hdr>"
+    ).encode("utf-8")
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        "<w:body>"
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>'
+        '<w:r><w:t>FirstPart</w:t><w:br w:type="page"/><w:t>SecondPart</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>'
+        "<w:r><w:t>BodyItem2</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>HeaderA</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>HeaderB</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr><w:tc><w:p><w:r><w:t>Outer</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:tbl><w:tr>"
+        "<w:tc><w:p><w:r><w:t>100</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>100</w:t></w:r></w:p></w:tc>"
+        "</w:tr></w:tbl></w:tc></w:tr></w:tbl>"
+        '<w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/></w:sectPr>'
+        "</w:body></w:document>"
+    ).encode("utf-8")
+    rels_xml = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        b'Target="https://body-collision.example" TargetMode="External"/>'
+        b'<Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+        b'Target="header1.xml"/>'
+        b"</Relationships>"
+    )
+    raw = _wrap_docx(
+        doc_xml,
+        rels_xml=rels_xml,
+        media={"word/numbering.xml": numbering_xml, "word/header1.xml": header_xml},
+    )
+    doc = await parse_document(raw, "isolated.docx")
+    # Header hyperlink must NOT pull body's rId1 URL
+    assert "body-collision.example" not in doc.markdown
+    # Header list item starts at 1. and body list item ALSO starts at 1., then 2.
+    assert "1. HdrItem1" in doc.markdown
+    assert "1. FirstPart" in doc.markdown
+    assert "SecondPart" in doc.markdown
+    assert "1. SecondPart" not in doc.markdown
+    assert "2. BodyItem2" in doc.markdown
+    # Nested table preserves duplicate values in the same row
+    assert "100; 100" in doc.markdown
+
+    # ZipBombError raised while reading a DOCX image must propagate
+    zf_mock = MagicMock()
+    zf_mock.getinfo.return_value = MagicMock(file_size=10)
+    ctx = _DocxContext(
+        zf=zf_mock,
+        zip_names={"word/media/img1.png"},
+        zip_names_lower={"word/media/img1.png": "word/media/img1.png"},
+        rels={"rId1": ("media/img1.png", "Internal", "image")},
+        styles=_StyleIndex(None),
+        numbering=Numbering(None, None),
+        limits=ParseLimits(),
+    )
+    with patch("app.services.documents.docx_inline.safe_read_zip_member", side_effect=ZipBombError("boom")):
+        with pytest.raises(ZipBombError):
+            ctx.resolve_and_extract_image("rId1", "alt")

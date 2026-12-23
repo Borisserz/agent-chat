@@ -6,6 +6,7 @@ import io
 import zipfile
 
 import openpyxl
+import pytest
 
 from app.services.documents.charts import (
     ChartData,
@@ -331,6 +332,8 @@ def test_truncation_limits_series_and_points() -> None:
 
 
 def test_security_rejects_xxe_dtd_and_malicious_embedded_xlsx() -> None:
+    from app.services.documents.types import ZipBombError
+
     xxe_xml = (
         b'<?xml version="1.0"?>'
         b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
@@ -338,9 +341,10 @@ def test_security_rejects_xxe_dtd_and_malicious_embedded_xlsx() -> None:
         b"<c:chart><c:plotArea><c:barChart/></c:plotArea></c:chart>"
         b"</c:chartSpace>"
     )
-    assert parse_chart_xml(xxe_xml) is None
+    with pytest.raises(ZipBombError):
+        parse_chart_xml(xxe_xml)
 
-    # Malicious embedded xlsx containing DOCTYPE in workbook.xml must be ignored safely
+    # Malicious embedded xlsx containing DOCTYPE in workbook.xml must raise ZipBombError
     bad_xlsx_buf = io.BytesIO()
     with zipfile.ZipFile(bad_xlsx_buf, "w") as zf:
         zf.writestr("xl/workbook.xml", b"<!DOCTYPE foo><workbook/>")
@@ -353,7 +357,8 @@ def test_security_rejects_xxe_dtd_and_malicious_embedded_xlsx() -> None:
         </c:barChart>
         """
     )
-    assert parse_chart_xml(xml, embedded_xlsx=bad_xlsx_buf.getvalue()) is None
+    with pytest.raises(ZipBombError):
+        parse_chart_xml(xml, embedded_xlsx=bad_xlsx_buf.getvalue())
 
 
 def test_unsupported_or_empty_chart_returns_none_and_markdown_escapes_pipes() -> None:
