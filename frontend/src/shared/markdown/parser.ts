@@ -1,7 +1,7 @@
 /** Marked-based GFM Markdown parser with code-block extraction and streaming stabilization. */
 
 import { Marked, type Token, type Tokens } from "marked";
-import { escapeHtml } from "../../core/sanitize";
+import { escapeHtml, isSafeDocumentImageSrc } from "../../core/sanitize";
 
 export type MarkdownBlock =
   | {
@@ -23,101 +23,118 @@ function alignClass(align: Tokens.TableCell["align"]): string {
   return "";
 }
 
+const SAFE_DOC_INLINE_TAG_RE = /^(?:<br\s*\/?>|<\/?(?:sup|sub)>)$/i;
+
 function isSafeHttpUrl(href: string | null | undefined): href is string {
   return typeof href === "string" && /^https?:\/\//i.test(href.trim());
 }
 
-const markedInstance = new Marked({ gfm: true, breaks: true });
-
-markedInstance.use({
-  renderer: {
-    heading(this, { tokens, depth }: Tokens.Heading) {
-      const level = Math.min(depth + 1, 6);
-      return `<h${level} class="src-h">${this.parser.parseInline(tokens)}</h${level}>`;
-    },
-    paragraph(this, { tokens }: Tokens.Paragraph) {
-      return `<p class="src-p">${this.parser.parseInline(tokens)}</p>`;
-    },
-    blockquote(this, { tokens }: Tokens.Blockquote) {
-      return `<blockquote class="md-quote">${this.parser.parse(tokens)}</blockquote>`;
-    },
-    hr() {
-      return '<hr class="md-hr" />';
-    },
-    list(this, token: Tokens.List) {
-      const tag = token.ordered ? "ol" : "ul";
-      const cls = token.ordered ? "src-ol" : "src-ul";
-      const body = token.items.map((item) => this.listitem(item)).join("");
-      return `<${tag} class="${cls}">${body}</${tag}>`;
-    },
-    listitem(this, item: Tokens.ListItem) {
-      // Split nested lists out so task-list text wraps cleanly next to its checkbox.
-      let inlineHtml = "";
-      let nestedHtml = "";
-      for (const t of item.tokens) {
-        if (t.type === "list") {
-          nestedHtml += this.parser.parse([t]);
-        } else if (t.type === "text") {
-          inlineHtml +=
-            "tokens" in t && t.tokens
-              ? this.parser.parseInline(t.tokens)
-              : escapeHtml(t.text);
-        } else if (t.type === "paragraph") {
-          inlineHtml += this.parser.parseInline((t as Tokens.Paragraph).tokens);
-        } else if (t.type !== "checkbox") {
-          inlineHtml += this.parser.parse([t]);
+function createMarkedInstance(allowDocumentImages: boolean): Marked {
+  const instance = new Marked({ gfm: true, breaks: true });
+  instance.use({
+    renderer: {
+      heading(this, { tokens, depth }: Tokens.Heading) {
+        const level = Math.min(depth + 1, 6);
+        return `<h${level} class="src-h">${this.parser.parseInline(tokens)}</h${level}>`;
+      },
+      paragraph(this, { tokens }: Tokens.Paragraph) {
+        return `<p class="src-p">${this.parser.parseInline(tokens)}</p>`;
+      },
+      blockquote(this, { tokens }: Tokens.Blockquote) {
+        return `<blockquote class="md-quote">${this.parser.parse(tokens)}</blockquote>`;
+      },
+      hr() {
+        return '<hr class="md-hr" />';
+      },
+      list(this, token: Tokens.List) {
+        const tag = token.ordered ? "ol" : "ul";
+        const cls = token.ordered ? "src-ol" : "src-ul";
+        const body = token.items.map((item) => this.listitem(item)).join("");
+        return `<${tag} class="${cls}">${body}</${tag}>`;
+      },
+      listitem(this, item: Tokens.ListItem) {
+        // Split nested lists out so task-list text wraps cleanly next to its checkbox.
+        let inlineHtml = "";
+        let nestedHtml = "";
+        for (const t of item.tokens) {
+          if (t.type === "list") {
+            nestedHtml += this.parser.parse([t]);
+          } else if (t.type === "text") {
+            inlineHtml +=
+              "tokens" in t && t.tokens
+                ? this.parser.parseInline(t.tokens)
+                : escapeHtml(t.text);
+          } else if (t.type === "paragraph") {
+            inlineHtml += this.parser.parseInline((t as Tokens.Paragraph).tokens);
+          } else if (t.type !== "checkbox") {
+            inlineHtml += this.parser.parse([t]);
+          }
         }
-      }
-      if (item.task) {
-        const boxCls = item.checked ? "md-task-box is-checked" : "md-task-box";
-        return `<li class="src-li is-task"><span class="${boxCls}" aria-hidden="true"></span><span>${inlineHtml}</span>${nestedHtml}</li>`;
-      }
-      return `<li class="src-li">${inlineHtml}${nestedHtml}</li>`;
+        if (item.task) {
+          const boxCls = item.checked ? "md-task-box is-checked" : "md-task-box";
+          return `<li class="src-li is-task"><span class="${boxCls}" aria-hidden="true"></span><span>${inlineHtml}</span>${nestedHtml}</li>`;
+        }
+        return `<li class="src-li">${inlineHtml}${nestedHtml}</li>`;
+      },
+      table(this, token: Tokens.Table) {
+        const head = token.header
+          .map(
+            (cell, idx) =>
+              `<th${alignClass(token.align[idx])}>${this.parser.parseInline(cell.tokens)}</th>`,
+          )
+          .join("");
+        const body = token.rows
+          .map((row) => {
+            const cells = token.header
+              .map(
+                (_, idx) =>
+                  `<td${alignClass(token.align[idx])}>${
+                    row[idx] ? this.parser.parseInline(row[idx].tokens) : ""
+                  }</td>`,
+              )
+              .join("");
+            return `<tr>${cells}</tr>`;
+          })
+          .join("");
+        return `<div class="msg-table-wrap"><table class="msg-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+      },
+      codespan({ text }: Tokens.Codespan) {
+        return `<code class="md-inline-code">${escapeHtml(text)}</code>`;
+      },
+      del(this, { tokens }: Tokens.Del) {
+        return `<s>${this.parser.parseInline(tokens)}</s>`;
+      },
+      link(this, { href, title, tokens }: Tokens.Link) {
+        const label = this.parser.parseInline(tokens);
+        if (!isSafeHttpUrl(href)) {
+          return escapeHtml(`[${tokens.map((t) => t.raw).join("")}](${href || ""})`);
+        }
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        return `<a class="md-link" href="${escapeHtml(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`;
+      },
+      image({ href, text, title }: Tokens.Image) {
+        if (allowDocumentImages && isSafeDocumentImageSrc(href)) {
+          const safeSrc = escapeHtml(href.trim());
+          const safeAlt = escapeHtml(text || "");
+          const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+          const caption = safeAlt ? `<figcaption class="md-doc-caption">${safeAlt}</figcaption>` : "";
+          return `<figure class="md-doc-figure"><img class="md-doc-img" src="${safeSrc}" alt="${safeAlt}" loading="lazy"${titleAttr} />${caption}</figure>`;
+        }
+        return escapeHtml(text || "");
+      },
+      html({ text }: Tokens.HTML | Tokens.Tag) {
+        if (allowDocumentImages && SAFE_DOC_INLINE_TAG_RE.test(text.trim())) {
+          return text;
+        }
+        return escapeHtml(text);
+      },
     },
-    table(this, token: Tokens.Table) {
-      const head = token.header
-        .map(
-          (cell, idx) =>
-            `<th${alignClass(token.align[idx])}>${this.parser.parseInline(cell.tokens)}</th>`,
-        )
-        .join("");
-      const body = token.rows
-        .map((row) => {
-          const cells = token.header
-            .map(
-              (_, idx) =>
-                `<td${alignClass(token.align[idx])}>${
-                  row[idx] ? this.parser.parseInline(row[idx].tokens) : ""
-                }</td>`,
-            )
-            .join("");
-          return `<tr>${cells}</tr>`;
-        })
-        .join("");
-      return `<div class="msg-table-wrap"><table class="msg-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-    },
-    codespan({ text }: Tokens.Codespan) {
-      return `<code class="md-inline-code">${escapeHtml(text)}</code>`;
-    },
-    del(this, { tokens }: Tokens.Del) {
-      return `<s>${this.parser.parseInline(tokens)}</s>`;
-    },
-    link(this, { href, title, tokens }: Tokens.Link) {
-      const label = this.parser.parseInline(tokens);
-      if (!isSafeHttpUrl(href)) {
-        return escapeHtml(`[${tokens.map((t) => t.raw).join("")}](${href || ""})`);
-      }
-      const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-      return `<a class="md-link" href="${escapeHtml(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`;
-    },
-    image({ text }: Tokens.Image) {
-      return escapeHtml(text || "");
-    },
-    html({ text }: Tokens.HTML | Tokens.Tag) {
-      return escapeHtml(text);
-    },
-  },
-});
+  });
+  return instance;
+}
+
+const markedInstance = createMarkedInstance(false);
+const documentMarkedInstance = createMarkedInstance(true);
 
 function escapeInlineCodePipes(line: string): string {
   let out = "";
@@ -292,14 +309,15 @@ function stabilizeTrailingProse(normalized: string): string {
 
 export function parseMarkdownBlocks(
   raw: string,
-  opts: { streaming?: boolean } = {},
+  opts: { streaming?: boolean; allowDocumentImages?: boolean } = {},
 ): MarkdownBlock[] {
   const normalized = (raw || "").replace(/\r\n/g, "\n");
   if (!normalized.trim()) return [];
 
+  const renderer = opts.allowDocumentImages ? documentMarkedInstance : markedInstance;
   const stabilized = opts.streaming ? stabilizeTrailingProse(normalized) : normalized;
   const input = normalizeTableCodePipes(stabilized);
-  const tokens: Token[] = markedInstance.lexer(input);
+  const tokens: Token[] = renderer.lexer(input);
   const blocks: MarkdownBlock[] = [];
   let tableOrdinal = 0;
   let codeOrdinal = 0;
@@ -318,7 +336,7 @@ export function parseMarkdownBlocks(
       });
       continue;
     }
-    const html = markedInstance.parser([token]).trim();
+    const html = renderer.parser([token]).trim();
     if (!html) continue;
     blocks.push({
       kind: "html",

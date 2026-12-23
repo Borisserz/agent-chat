@@ -6,6 +6,17 @@ export function formatNumber(value: number): string {
   return numberFormatter.format(value);
 }
 
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 Б";
+  if (bytes < 1024) return `${Math.round(bytes)} Б`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1).replace(".", ",") : Math.round(kb)} КБ`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1).replace(".", ",") : Math.round(mb)} МБ`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(1).replace(".", ",")} ГБ`;
+}
+
 export function formatDateTime(value: string | number | null | undefined): string {
   if (value == null || value === "") return "—";
   const date = new Date(value);

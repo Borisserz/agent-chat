@@ -4,13 +4,15 @@ export class ApiError extends Error {
   status: number;
   detail: string;
   payload: unknown;
+  errorCode?: string;
 
-  constructor(status: number, detail: string, payload?: unknown) {
+  constructor(status: number, detail: string, payload?: unknown, errorCode?: string) {
     super(detail || `HTTP ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail || `HTTP ${status}`;
     this.payload = payload;
+    this.errorCode = errorCode;
   }
 }
 

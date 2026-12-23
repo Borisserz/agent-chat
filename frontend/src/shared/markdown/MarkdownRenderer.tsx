@@ -1,12 +1,21 @@
 /** Modular Markdown renderer with syntax-highlighted CodeBlock cards and streaming stability. */
 
 import { memo, useMemo } from "react";
-import { sanitizeHtml } from "../../core/sanitize";
+import { sanitizeDocumentHtml, sanitizeHtml } from "../../core/sanitize";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdownBlocks } from "./parser";
 
-const MdHtmlBlock = memo(function MdHtmlBlock({ html }: { html: string }) {
-  const safeHtml = useMemo(() => sanitizeHtml(html), [html]);
+const MdHtmlBlock = memo(function MdHtmlBlock({
+  html,
+  allowDocumentImages,
+}: {
+  html: string;
+  allowDocumentImages: boolean;
+}) {
+  const safeHtml = useMemo(
+    () => (allowDocumentImages ? sanitizeDocumentHtml(html) : sanitizeHtml(html)),
+    [html, allowDocumentImages],
+  );
   return (
     <div
       className="msg-md-block"
@@ -18,6 +27,7 @@ const MdHtmlBlock = memo(function MdHtmlBlock({ html }: { html: string }) {
 type Props = {
   text: string;
   streaming?: boolean;
+  allowDocumentImages?: boolean;
   className?: string;
   onCopied?: () => void;
 };
@@ -25,12 +35,13 @@ type Props = {
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   text,
   streaming = false,
+  allowDocumentImages = false,
   className = "",
   onCopied,
 }: Props) {
   const blocks = useMemo(
-    () => parseMarkdownBlocks(text || "", { streaming }),
-    [text, streaming],
+    () => parseMarkdownBlocks(text || "", { streaming, allowDocumentImages }),
+    [text, streaming, allowDocumentImages],
   );
 
   return (
@@ -48,7 +59,11 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             />
           </div>
         ) : (
-          <MdHtmlBlock key={block.key} html={block.html} />
+          <MdHtmlBlock
+            key={block.key}
+            html={block.html}
+            allowDocumentImages={allowDocumentImages}
+          />
         ),
       )}
     </div>

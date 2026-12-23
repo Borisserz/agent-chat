@@ -19,6 +19,10 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
   signup_enabled: true,
   model_name: "",
   model_context_window: 40000,
+  upload_max_file_bytes: 20 * 1024 * 1024,
+  upload_max_files_per_chat: 10,
+  upload_allowed_extensions: [".pdf", ".docx", ".doc", ".txt", ".md"],
+  document_context_max_tokens: 24_000,
 };
 
 export type AppConfigContextValue = {
@@ -37,7 +41,7 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
     void systemApi
       .config()
       .then((next) => {
-        if (!cancelled) setConfig(next);
+        if (!cancelled) setConfig({ ...DEFAULT_APP_CONFIG, ...next });
       })
       .catch(() => {
         if (!cancelled) {

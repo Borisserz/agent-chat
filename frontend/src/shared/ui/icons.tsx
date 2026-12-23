@@ -344,6 +344,54 @@ export function IconAlertCircle(p: IconProps) {
   );
 }
 
+export function IconPaperclip(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path
+        {...s}
+        d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.67 3.67 0 1 1 5.19 5.19l-8.49 8.49a1.83 1.83 0 0 1-2.59-2.59l7.78-7.78"
+      />
+    </svg>
+  );
+}
+
+export function IconFileText(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path
+        {...s}
+        d="M14 2H6.5A1.5 1.5 0 0 0 5 3.5v17A1.5 1.5 0 0 0 6.5 22h11a1.5 1.5 0 0 0 1.5-1.5V7l-5-5Z"
+      />
+      <path {...s} d="M14 2v5h5M8.5 12.5h7M8.5 16h7M8.5 9h2.5" />
+    </svg>
+  );
+}
+
+export function IconDownload(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M12 3v12M7.5 10.5L12 15l4.5-4.5M4 19h16" />
+    </svg>
+  );
+}
+
+export function IconAlertTriangle(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path
+        {...s}
+        d="M10.3 4.2 2.4 18a1.9 1.9 0 0 0 1.7 2.8h15.8a1.9 1.9 0 0 0 1.7-2.8L13.7 4.2a1.9 1.9 0 0 0-3.4 0Z"
+      />
+      <path {...s} d="M12 9.5v4.2" />
+      <circle cx="12" cy="16.9" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function IconBrandMark({
   size = 28,
   className,

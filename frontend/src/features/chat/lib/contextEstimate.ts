@@ -8,6 +8,8 @@ type ContextTone = "empty" | "calm" | "mid" | "high";
 
 export type ContextEstimate = {
   tokens: number;
+  chatTokens: number;
+  documentTokens: number;
   maxTokens: number;
   ratio: number;
   percent: number;
@@ -35,9 +37,13 @@ export function estimateMessagesTokens(msgs: ChatMsg[]): number {
 }
 
 export function buildContextEstimate(
-  tokens: number,
+  chatTokens: number,
   maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+  documentTokens = 0,
 ): ContextEstimate {
+  const safeChat = Math.max(0, Math.round(chatTokens));
+  const safeDocs = Math.max(0, Math.round(documentTokens));
+  const tokens = safeChat + safeDocs;
   const safeMax = Math.max(1, maxTokens);
   const ratio = Math.min(1, tokens / safeMax);
   const percent = Math.min(100, Math.round(ratio * 100));
@@ -47,7 +53,15 @@ export function buildContextEstimate(
     else if (ratio >= 0.65) tone = "mid";
     else tone = "calm";
   }
-  return { tokens, maxTokens: safeMax, ratio, percent, tone };
+  return {
+    tokens,
+    chatTokens: safeChat,
+    documentTokens: safeDocs,
+    maxTokens: safeMax,
+    ratio,
+    percent,
+    tone,
+  };
 }
 
 export function estimateChatContext(

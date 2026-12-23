@@ -13,6 +13,7 @@ import "./styles/sidebar.css";
 import "./styles/chat.css";
 import "./styles/code.css";
 import "./styles/composer.css";
+import "./styles/documents.css";
 import "./styles/modals.css";
 import "./styles/settings.css";
 

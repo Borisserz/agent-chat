@@ -41,7 +41,12 @@ function toApiError(res: Response, payload: unknown): ApiError {
     payload && typeof payload === "object" && "detail" in payload
       ? (payload as { detail?: unknown }).detail
       : null;
-  return new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload);
+  const rawCode =
+    payload && typeof payload === "object" && "error_code" in payload
+      ? (payload as { error_code?: unknown }).error_code
+      : null;
+  const errorCode = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : undefined;
+  return new ApiError(res.status, formatErrorDetail(rawDetail, fallback), payload, errorCode);
 }
 
 export async function apiFetch(
@@ -82,6 +87,20 @@ export async function apiJson<T = unknown>(
     return undefined as T;
   }
   return (await res.json().catch(() => null)) as T;
+}
+
+export async function apiUpload<T = unknown>(
+  path: string,
+  formData: FormData,
+  signal?: AbortSignal,
+): Promise<T> {
+  // Never set Content-Type manually so fetch attaches the multipart boundary.
+  const res = await apiChecked(path, {
+    method: "POST",
+    body: formData,
+    ...(signal ? { signal } : {}),
+  });
+  return (await res.json()) as T;
 }
 
 export async function apiStream(

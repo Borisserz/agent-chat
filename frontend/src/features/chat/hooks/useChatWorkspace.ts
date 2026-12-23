@@ -4,14 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, folderApi } from "../../../api";
 import { useAppConfig } from "../../../shared/providers/AppConfigProvider";
 import { useToast } from "../../../shared/providers/ToastProvider";
-import type { HistoryItem } from "../../../types/chat";
+import { useConfirm } from "../../../shared/ui/ConfirmModal";
+import type { DocumentPublic, HistoryItem } from "../../../types/chat";
 import { sortFolders, toHistoryFolder, toHistoryItem } from "../lib/chatMappers";
 import {
   buildContextEstimate,
   estimateMessagesTokens,
   estimateTextTokens,
 } from "../lib/contextEstimate";
+import { sumDocumentTokens } from "../lib/documents";
 import { loadOpenChat } from "../lib/openChatStorage";
+import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
 import { useChatHistory } from "./useChatHistory";
 import { useChatSession } from "./useChatSession";
@@ -19,18 +22,48 @@ import { useChatSession } from "./useChatSession";
 export function useChatWorkspace(userId: string | null) {
   const { config } = useAppConfig();
   const showToast = useToast();
+  const confirm = useConfirm();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 1024,
   );
   const [draft, setDraft] = useState("");
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [contextTokens, setContextTokens] = useState<number | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
+  const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
+  const prevComposerBusyRef = useRef(false);
 
   const history = useChatHistory({ userId, showToast });
+  const msgsRef = useRef(history.msgs);
+  msgsRef.current = history.msgs;
+
   const folders = useChatFolders({
     showToast,
     onFolderDeleted: history.clearFolderFromHistory,
+  });
+
+  const handleDocumentRemovedFromMsgs = useCallback(
+    (docId: string) => {
+      history.setMsgs((prev) =>
+        prev.map((msg) =>
+          msg.attachments && msg.attachments.some((a) => a.id === docId)
+            ? { ...msg, attachments: msg.attachments.filter((a) => a.id !== docId) }
+            : msg,
+        ),
+      );
+      setPreviewDoc((prev) => (prev?.id === docId ? null : prev));
+    },
+    [history.setMsgs],
+  );
+
+  const documents = useChatDocuments({
+    activeChatId: history.activeChatId,
+    setActiveChatId: history.setActiveChatId,
+    hasMessages: () => msgsRef.current.length > 0,
+    config,
+    showToast,
+    onDocumentRemoved: handleDocumentRemovedFromMsgs,
   });
 
   const session = useChatSession({
@@ -50,15 +83,31 @@ export function useChatWorkspace(userId: string | null) {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
         setSidebarCollapsed(true);
       }
+      documents.clearForChatSwitch();
+      setPreviewDoc(null);
+      setDocsDrawerOpen(false);
       setFocusMessageId(target?.messageId ?? null);
       void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
-        if (result?.contextTokens != null) setContextTokens(result.contextTokens);
-        if (result?.generating) {
+        if (!result) return;
+        setContextTokens(result.contextTokens);
+        if (result.needsDocumentsFetch) {
+          void documents.refreshDocuments(result.chatId);
+        } else {
+          documents.replaceChatDocuments(result.chatId, result.documents);
+        }
+        if (result.generating) {
           void session.attach(result.chatId, result.messages);
         }
       });
     },
-    [history.openChat, session.attach, session.getLiveChat],
+    [
+      documents.clearForChatSwitch,
+      documents.refreshDocuments,
+      documents.replaceChatDocuments,
+      history.openChat,
+      session.attach,
+      session.getLiveChat,
+    ],
   );
 
   const openHistoryItemRef = useRef(openHistoryItem);
@@ -67,6 +116,8 @@ export function useChatWorkspace(userId: string | null) {
   resetAllRef.current = session.resetAll;
   const startNewChatRef = useRef(history.startNewChat);
   startNewChatRef.current = history.startNewChat;
+  const clearDocsRef = useRef(documents.clearForChatSwitch);
+  clearDocsRef.current = documents.clearForChatSwitch;
 
   const { setHistory } = history;
   const { setFolders } = folders;
@@ -77,10 +128,13 @@ export function useChatWorkspace(userId: string | null) {
     lastUserIdRef.current = userId;
     if (switchedUser) {
       resetAllRef.current();
+      clearDocsRef.current();
       startNewChatRef.current();
       setHistory([]);
       setFolders([]);
       setDraft("");
+      setPreviewDoc(null);
+      setDocsDrawerOpen(false);
     }
 
     void Promise.all([chatApi.list(), folderApi.list()])
@@ -108,9 +162,16 @@ export function useChatWorkspace(userId: string | null) {
 
   const deleteChat = useCallback(
     (chatId: string) => {
-      history.deleteChat(chatId, () => session.detach(chatId));
+      history.deleteChat(chatId, () => {
+        session.detach(chatId);
+        if (history.activeChatId === chatId) {
+          documents.clearForChatSwitch();
+          setPreviewDoc(null);
+          setDocsDrawerOpen(false);
+        }
+      });
     },
-    [history.deleteChat, session.detach],
+    [documents.clearForChatSwitch, history.activeChatId, history.deleteChat, session.detach],
   );
 
   const composerBusy = Boolean(
@@ -119,25 +180,73 @@ export function useChatWorkspace(userId: string | null) {
         session.busyChatIds.length > 0 &&
         history.msgs.some((msg) => msg.pending)),
   );
+
+  // Sync message_seq / updated document list once a turn finishes streaming.
+  useEffect(() => {
+    if (prevComposerBusyRef.current && !composerBusy && history.activeChatId) {
+      void documents.refreshDocuments(history.activeChatId);
+    }
+    prevComposerBusyRef.current = composerBusy;
+  }, [composerBusy, documents.refreshDocuments, history.activeChatId]);
+
+  // Auto-close drawer when last document is removed.
+  useEffect(() => {
+    if (docsDrawerOpen && documents.allDocuments.length === 0) {
+      setDocsDrawerOpen(false);
+    }
+  }, [docsDrawerOpen, documents.allDocuments.length]);
+
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
+  const documentTokens = useMemo(
+    () => sumDocumentTokens(documents.allDocuments, documents.limits.maxContextTokens),
+    [documents.allDocuments, documents.limits.maxContextTokens],
+  );
   const contextEstimate = useMemo(() => {
-    const estimated = historyTokens + (draft ? estimateTextTokens(draft) : 0);
-    const tokens = !draft && contextTokens != null ? Math.max(contextTokens, estimated) : estimated;
-    return buildContextEstimate(tokens, config.model_context_window ?? 40_000);
-  }, [historyTokens, draft, contextTokens, config.model_context_window]);
+    const draftTokens = draft ? estimateTextTokens(draft) : 0;
+    const localChatTokens = historyTokens + draftTokens;
+    // Avoid double-counting server context_tokens when documents are present in context.
+    const chatTokens =
+      !draft && contextTokens != null && documentTokens === 0
+        ? Math.max(contextTokens, historyTokens)
+        : localChatTokens;
+    return buildContextEstimate(chatTokens, config.model_context_window ?? 40_000, documentTokens);
+  }, [historyTokens, draft, contextTokens, config.model_context_window, documentTokens]);
+
   const overLimit = draft.trim().length > config.message_max_length;
-  const canSend = !composerBusy && draft.trim().length > 0 && !overLimit;
+  const canSend =
+    !composerBusy &&
+    !documents.hasUploading &&
+    !overLimit &&
+    (draft.trim().length > 0 || documents.readyPending.length > 0);
 
   const startNewChat = useCallback(() => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setSidebarCollapsed(true);
     }
+    documents.clearForChatSwitch();
     history.startNewChat();
     setDraft("");
     setFocusMessageId(null);
     setContextTokens(null);
-  }, [history.startNewChat]);
+    setPreviewDoc(null);
+    setDocsDrawerOpen(false);
+  }, [documents.clearForChatSwitch, history.startNewChat]);
+
+  const requestDeleteDocument = useCallback(
+    async (doc: DocumentPublic) => {
+      const ok = await confirm({
+        title: "Удалить документ?",
+        eyebrow: "Документы чата",
+        message: `«${doc.original_filename}» будет удалён из контекста этого чата.`,
+        confirmLabel: "Удалить",
+        danger: true,
+      });
+      if (!ok) return false;
+      return documents.removeDocument(doc.id);
+    },
+    [confirm, documents.removeDocument],
+  );
 
   const chatHandlers = useMemo(
     () => ({
@@ -168,7 +277,18 @@ export function useChatWorkspace(userId: string | null) {
   );
 
   const toggleSidebar = useCallback(() => setSidebarCollapsed((c) => !c), []);
-  const send = useCallback(() => void session.send(draft), [draft, session.send]);
+  const send = useCallback(() => {
+    const readyDocs = documents.readyPending.map((item) => item.doc);
+    const docIds = readyDocs.map((doc) => doc.id);
+    void session.send(draft, {
+      documentIds: docIds,
+      attachments: readyDocs,
+      onSent: (chatId) => {
+        documents.promoteEphemeralChat(chatId);
+        if (docIds.length > 0) documents.markPendingSent(docIds);
+      },
+    });
+  }, [documents.markPendingSent, documents.promoteEphemeralChat, documents.readyPending, draft, session.send]);
   const stopActive = useCallback(
     () => session.stop(history.activeChatId),
     [history.activeChatId, session.stop],
@@ -193,6 +313,12 @@ export function useChatWorkspace(userId: string | null) {
     focusMessageId,
     overLimit,
     canSend,
+    documents,
+    previewDoc,
+    setPreviewDoc,
+    docsDrawerOpen,
+    setDocsDrawerOpen,
+    requestDeleteDocument,
     startNewChat,
     send,
     stopActive,

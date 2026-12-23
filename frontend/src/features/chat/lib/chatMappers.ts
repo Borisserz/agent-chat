@@ -17,7 +17,11 @@ export function uid(prefix = "m"): string {
 }
 
 export function toChatMsgs(messages: ChatMessagePublic[]): ChatMsg[] {
-  return messages.map((m) => ({ id: m.id, role: m.role, text: m.text }));
+  return messages.map((m) =>
+    m.attachments && m.attachments.length > 0
+      ? { id: m.id, role: m.role, text: m.text, attachments: m.attachments }
+      : { id: m.id, role: m.role, text: m.text },
+  );
 }
 
 export function withGeneratingState(messages: ChatMsg[], generating: boolean): ChatMsg[] {

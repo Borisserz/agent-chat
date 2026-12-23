@@ -14,7 +14,11 @@ export function ContextRing({ estimate }: Props) {
   if (estimate.tokens === 0) return null;
 
   const offset = CIRCUMFERENCE * (1 - estimate.ratio);
-  const label = `~${formatNumber(estimate.tokens)} / ${formatNumber(estimate.maxTokens)} токенов (${estimate.percent}%)`;
+  const baseLabel = `~${formatNumber(estimate.tokens)} / ${formatNumber(estimate.maxTokens)} токенов (${estimate.percent}%)`;
+  const label =
+    estimate.documentTokens > 0
+      ? `${baseLabel} · доки: ~${formatNumber(estimate.documentTokens)}`
+      : baseLabel;
   const showInlinePct = estimate.percent >= 70;
 
   return (

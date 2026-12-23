@@ -1,10 +1,50 @@
 /** Chat domain types and API contracts (mirrors backend/app/schemas/chat.py). */
 
+export type DocumentWarning = {
+  code: string;
+  message: string;
+  pages: number[];
+};
+
+export type DocumentImagePublic = {
+  id: string;
+  filename: string;
+  mime_type: string;
+  width?: number | null;
+  height?: number | null;
+  page?: number | null;
+  alt: string;
+  url: string;
+};
+
+export type DocumentPublic = {
+  id: string;
+  chat_id: string;
+  message_seq: number | null;
+  original_filename: string;
+  ext: string;
+  mime_type: string;
+  size_bytes: number;
+  status: "ready" | "parsing" | "failed";
+  char_count: number;
+  token_estimate: number;
+  page_count: number | null;
+  image_count: number;
+  warnings: DocumentWarning[];
+  created_at: string;
+};
+
+export type DocumentDetail = DocumentPublic & {
+  parsed_markdown: string;
+  images: DocumentImagePublic[];
+};
+
 export type ChatMessagePublic = {
   id: string;
   role: "user" | "bot";
   text: string;
   seq?: number | null;
+  attachments?: DocumentPublic[];
 };
 
 export type ChatMsg = ChatMessagePublic & {
@@ -28,6 +68,7 @@ export type ChatSearchHit = {
 export type ChatSendRequest = {
   message: string;
   chat_id: string;
+  document_ids?: string[];
 };
 
 export type ChatUpdateRequest = {
@@ -59,6 +100,7 @@ export type ChatDetail = ChatPublic & {
   last_total_tokens?: number | null;
   context_tokens?: number | null;
   next_message_cursor?: number | null;
+  documents?: DocumentPublic[];
 };
 
 export type HistoryItem = {

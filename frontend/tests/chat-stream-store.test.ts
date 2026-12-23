@@ -5,7 +5,7 @@ import {
   createChatStreamStore,
   type ChatStreamApi,
 } from "../src/features/chat/lib/chatStreamStore.ts";
-import type { ChatMsg } from "../src/types/chat.ts";
+import type { ChatMsg, ChatSendRequest, DocumentPublic } from "../src/types/chat.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -237,5 +237,53 @@ describe("chat/lib/chatStreamStore", () => {
     secondGate.resolve(new Response(""));
     await run2;
     assert.deepEqual(h.store.getBusyChatIds(), []);
+  });
+
+  it("sends attachments with empty prompt and omits document_ids when none are attached", async () => {
+    const payloads: ChatSendRequest[] = [];
+    const h = makeHarness({
+      api: {
+        send: async (payload) => {
+          payloads.push(payload);
+          return new Response("");
+        },
+      },
+    });
+    h.setActiveChatId("c-docs");
+
+    const doc: DocumentPublic = {
+      id: "doc-42",
+      chat_id: "c-docs",
+      message_seq: null,
+      original_filename: "spec.pdf",
+      ext: ".pdf",
+      mime_type: "application/pdf",
+      size_bytes: 2048,
+      status: "ready",
+      char_count: 1000,
+      token_estimate: 320,
+      page_count: 2,
+      image_count: 0,
+      warnings: [],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+
+    await h.store.send("", { documentIds: ["doc-42"], attachments: [doc] });
+    assert.equal(payloads.length, 1);
+    assert.deepEqual(payloads[0], {
+      message: "",
+      chat_id: "c-docs",
+      document_ids: ["doc-42"],
+    });
+    assert.equal(h.getActiveMsgs()[0].attachments?.[0].id, "doc-42");
+    assert.equal(h.persisted[0].titleSource, "spec.pdf");
+
+    await h.store.send("Обычный вопрос");
+    assert.equal(payloads.length, 2);
+    assert.equal("document_ids" in payloads[1], false);
+    assert.deepEqual(payloads[1], {
+      message: "Обычный вопрос",
+      chat_id: "c-docs",
+    });
   });
 });

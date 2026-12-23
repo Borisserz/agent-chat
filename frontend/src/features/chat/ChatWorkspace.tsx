@@ -1,14 +1,32 @@
 /** Single-entry ChatWorkspace shell owning sidebar, transcript, scroll, composer, and shortcuts. */
 
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { IconArrowDown, IconHelp, IconPanelLeft, IconPlus } from "../../shared/ui/icons";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+} from "react";
+import { useToast } from "../../shared/providers/ToastProvider";
+import {
+  IconArrowDown,
+  IconFileText,
+  IconHelp,
+  IconPanelLeft,
+  IconPlus,
+} from "../../shared/ui/icons";
 import type { AuthUser } from "../../types/auth";
 import { ChatComposer } from "./components/ChatComposer";
+import { ChatDocumentsDrawer } from "./components/ChatDocumentsDrawer";
 import { ChatMessages } from "./components/ChatMessages";
+import { DocumentPreviewDialog } from "./components/DocumentPreviewDialog";
 import { GenerationBanner } from "./components/GenerationBanner";
 import { useAutoResize } from "./hooks/useAutoResize";
 import { useChatScroll } from "./hooks/useChatScroll";
 import { useChatWorkspace } from "./hooks/useChatWorkspace";
+import { formatAllowedExtensionsLabel } from "./lib/documents";
 import { Sidebar, type SidebarFooterConfig } from "./sidebar/Sidebar";
 import { SidebarActionsProvider } from "./sidebar/SidebarActionsContext";
 
@@ -34,12 +52,16 @@ export function ChatWorkspace({
   onSignOut,
 }: ChatWorkspaceProps) {
   const chatRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
   const reuseRafRef = useRef<number | null>(null);
+  const dragDepthRef = useRef(0);
+  const [dragActive, setDragActive] = useState(false);
 
+  const showToast = useToast();
   const workspace = useChatWorkspace(currentUser?.id ?? null);
-  const { config } = workspace;
+  const { config, documents } = workspace;
 
   useEffect(() => {
     document.title = workspace.chatTitle
@@ -160,6 +182,78 @@ export function ChatWorkspace({
   );
 
   const isEmptyHome = workspace.msgs.length === 0;
+  const acceptExtensions = documents.limits.allowedExtensions.join(",");
+  const formatsLabel = useMemo(
+    () => formatAllowedExtensionsLabel(documents.limits.allowedExtensions),
+    [documents.limits.allowedExtensions],
+  );
+  const docCount = documents.allDocuments.length;
+  const anyDocHasWarnings = useMemo(
+    () => documents.allDocuments.some((doc) => doc.warnings.length > 0),
+    [documents.allDocuments],
+  );
+
+  const hasFiles = (event: DragEvent<HTMLElement>) =>
+    Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+  const handleDragEnter = useCallback((event: DragEvent<HTMLElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  }, []);
+
+  const handleDragOver = useCallback((event: DragEvent<HTMLElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }, []);
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDragActive(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+        void documents.attachFiles(event.dataTransfer.files);
+      }
+    },
+    [documents.attachFiles],
+  );
+
+  const handleAttachFiles = useCallback(
+    (files: FileList) => {
+      void documents.attachFiles(files);
+    },
+    [documents.attachFiles],
+  );
+
+  const handleRetryAttachment = useCallback(
+    (localId: string) => {
+      void documents.retryAttachment(localId);
+    },
+    [documents.retryAttachment],
+  );
+
+  const handleRemoveAttachment = useCallback(
+    (localId: string) => {
+      void documents.removePending(localId);
+    },
+    [documents.removePending],
+  );
+
+  const triggerFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
 
   return (
     <div className="app-shell">
@@ -184,7 +278,21 @@ export function ChatWorkspace({
         <main
           className="main chat-main"
           style={{ "--chat-fill": String(workspace.contextEstimate.ratio) } as CSSProperties}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
         >
+          {dragActive ? (
+            <div className="chat-drop-overlay" aria-hidden="true">
+              <div className="chat-drop-card">
+                <IconFileText size={26} />
+                <p className="chat-drop-title">Отпустите файлы, чтобы прикрепить</p>
+                <p className="chat-drop-sub">{formatsLabel}</p>
+              </div>
+            </div>
+          ) : null}
+
           <div className={`desk chat-desk${isEmptyHome ? " is-empty-home" : ""}`}>
             <header className="chat-topbar">
               <div className="chat-topbar-left">
@@ -222,6 +330,21 @@ export function ChatWorkspace({
                 ) : null}
               </div>
               <div className="chat-topbar-right">
+                {docCount > 0 ? (
+                  <button
+                    type="button"
+                    className={`topbar-docs-btn${workspace.docsDrawerOpen ? " is-active" : ""}`}
+                    onClick={() => workspace.setDocsDrawerOpen((open) => !open)}
+                    aria-expanded={workspace.docsDrawerOpen}
+                    title="Документы чата"
+                  >
+                    <IconFileText size={14} />
+                    <span>Документы · {docCount}</span>
+                    {anyDocHasWarnings ? (
+                      <span className="topbar-docs-dot" aria-label="Есть предупреждения" />
+                    ) : null}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="topbar-icon-btn"
@@ -241,6 +364,7 @@ export function ChatWorkspace({
                 focusMessageId={workspace.focusMessageId}
                 onReusePrompt={handleReusePrompt}
                 onRetry={handleReusePrompt}
+                onPreviewDocument={workspace.setPreviewDoc}
               />
 
               {showScrollBottom ? (
@@ -278,6 +402,9 @@ export function ChatWorkspace({
                 canSend={workspace.canSend}
                 chat={workspace.draft}
                 chatRef={chatRef}
+                fileInputRef={fileInputRef}
+                acceptExtensions={acceptExtensions}
+                pendingAttachments={documents.pending}
                 multiline={composerMultiline}
                 maxLength={config.message_max_length}
                 overLimit={workspace.overLimit}
@@ -285,6 +412,10 @@ export function ChatWorkspace({
                 showEmptyStage={isEmptyHome && !workspace.composerBusy}
                 lastUserMessage={lastUserMessage}
                 onChatChange={workspace.setDraft}
+                onAttachFiles={handleAttachFiles}
+                onPreviewDocument={workspace.setPreviewDoc}
+                onRetryAttachment={handleRetryAttachment}
+                onRemoveAttachment={handleRemoveAttachment}
                 onSend={workspace.send}
                 onStop={workspace.stopActive}
               />
@@ -292,6 +423,23 @@ export function ChatWorkspace({
           </div>
         </main>
       </div>
+
+      <ChatDocumentsDrawer
+        open={workspace.docsDrawerOpen}
+        documents={documents.allDocuments}
+        maxContextTokens={documents.limits.maxContextTokens}
+        onClose={() => workspace.setDocsDrawerOpen(false)}
+        onPreview={workspace.setPreviewDoc}
+        onDelete={workspace.requestDeleteDocument}
+        onAddFiles={triggerFilePicker}
+      />
+
+      <DocumentPreviewDialog
+        doc={workspace.previewDoc}
+        onClose={() => workspace.setPreviewDoc(null)}
+        onDelete={workspace.requestDeleteDocument}
+        showToast={showToast}
+      />
     </div>
   );
 }

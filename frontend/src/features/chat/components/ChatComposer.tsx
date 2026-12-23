@@ -1,16 +1,22 @@
 /** Chat composer: unlocked textarea, shortcuts (Enter/Esc/ArrowUp), ContextRing, and morphing Send/Stop button. */
 
 import { memo, useRef, type RefObject } from "react";
-import { useFlipVertical } from "./useFlipVertical";
-import { IconSend, IconStop } from "../../../shared/ui/icons";
+import { IconPaperclip, IconSend, IconStop } from "../../../shared/ui/icons";
+import type { DocumentPublic } from "../../../types/chat";
+import type { PendingAttachment } from "../hooks/useChatDocuments";
 import type { ContextEstimate } from "../lib/contextEstimate";
+import { AttachmentChip } from "./AttachmentChip";
 import { ContextRing } from "./ContextRing";
+import { useFlipVertical } from "./useFlipVertical";
 
 type Props = {
   busy: boolean;
   canSend: boolean;
   chat: string;
   chatRef: RefObject<HTMLTextAreaElement | null>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
+  acceptExtensions: string;
+  pendingAttachments: PendingAttachment[];
   showEmptyStage: boolean;
   multiline?: boolean;
   maxLength: number;
@@ -18,6 +24,10 @@ type Props = {
   contextEstimate: ContextEstimate;
   lastUserMessage?: string;
   onChatChange: (value: string) => void;
+  onAttachFiles: (files: FileList) => void;
+  onPreviewDocument: (doc: DocumentPublic) => void;
+  onRetryAttachment: (localId: string) => void;
+  onRemoveAttachment: (localId: string) => void;
   onSend: () => void;
   onStop?: () => void;
 };
@@ -27,6 +37,9 @@ export const ChatComposer = memo(function ChatComposer({
   canSend,
   chat,
   chatRef,
+  fileInputRef,
+  acceptExtensions,
+  pendingAttachments,
   showEmptyStage,
   multiline = false,
   maxLength,
@@ -34,6 +47,10 @@ export const ChatComposer = memo(function ChatComposer({
   contextEstimate,
   lastUserMessage,
   onChatChange,
+  onAttachFiles,
+  onPreviewDocument,
+  onRetryAttachment,
+  onRemoveAttachment,
   onSend,
   onStop,
 }: Props) {
@@ -50,6 +67,25 @@ export const ChatComposer = memo(function ChatComposer({
       className={`composer-wrap${showEmptyStage ? " is-empty-stage" : ""}`}
     >
       <div className="composer-stack">
+        {pendingAttachments.length > 0 ? (
+          <div className="composer-attachments" aria-label="Прикреплённые документы">
+            {pendingAttachments.map((item) => (
+              <AttachmentChip
+                key={item.localId}
+                filename={item.doc?.original_filename ?? item.file.name}
+                extOrName={item.doc?.ext ?? item.file.name}
+                sizeBytes={item.doc?.size_bytes ?? item.file.size}
+                status={item.status}
+                doc={item.doc}
+                error={item.error}
+                variant="composer"
+                onPreview={onPreviewDocument}
+                onRetry={() => onRetryAttachment(item.localId)}
+                onRemove={() => onRemoveAttachment(item.localId)}
+              />
+            ))}
+          </div>
+        ) : null}
         {showCount ? (
           <p className={`composer-limit${overLimit ? " is-over" : ""}`}>
             {overLimit
@@ -58,11 +94,42 @@ export const ChatComposer = memo(function ChatComposer({
           </p>
         ) : null}
         <div className={`composer${multiline ? " is-multiline" : ""}`}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={acceptExtensions}
+            className="composer-file-input"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onAttachFiles(e.target.files);
+              }
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="composer-attach-btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Прикрепить документ"
+            title="Прикрепить документ"
+          >
+            <IconPaperclip size={17} />
+          </button>
           <textarea
             ref={chatRef}
             className="composer-input"
             rows={1}
-            placeholder={busy ? "Можно набрать следующий вопрос…" : "Напишите сообщение…"}
+            placeholder={
+              busy
+                ? "Можно набрать следующий вопрос…"
+                : pendingAttachments.length > 0
+                  ? "Спросите про документ или отправьте…"
+                  : "Напишите сообщение…"
+            }
             aria-label="Сообщение"
             value={chat}
             onChange={(e) => onChatChange(e.target.value)}

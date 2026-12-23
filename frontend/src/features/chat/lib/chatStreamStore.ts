@@ -2,17 +2,23 @@
 
 import type { ChatStreamEvent } from "../../../api/sse";
 import { getErrorMessage, isAbortError } from "../../../core/errors";
-import type { ChatMessagePublic, ChatMsg } from "../../../types/chat";
+import type { ChatMessagePublic, ChatMsg, ChatSendRequest, DocumentPublic } from "../../../types/chat";
 import { toChatMsgs, uid, withGeneratingState } from "./chatMappers";
 import { createStreamPacer } from "./streamPacer";
 
 export type ChatStreamApi = {
   create: () => Promise<{ id: string }>;
   get: (chatId: string) => Promise<{ messages: ChatMessagePublic[]; generating?: boolean }>;
-  send: (payload: { message: string; chat_id: string }, signal?: AbortSignal) => Promise<Response>;
+  send: (payload: ChatSendRequest, signal?: AbortSignal) => Promise<Response>;
   stream: (chatId: string, signal?: AbortSignal) => Promise<Response | null>;
   stop: (chatId: string) => Promise<unknown>;
   remove: (chatId: string) => Promise<unknown>;
+};
+
+export type SendMessageOptions = {
+  documentIds?: string[];
+  attachments?: DocumentPublic[];
+  onSent?: (chatId: string) => void;
 };
 
 export type ChatStreamStoreDeps = {
@@ -257,9 +263,11 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         cleanupRun(chatId, controller);
       }
     },
-    async send(rawText: string) {
+    async send(rawText: string, options?: SendMessageOptions) {
       const text = rawText.trim();
-      if (!text || sending) return;
+      const documentIds = options?.documentIds?.filter(Boolean) ?? [];
+      const attachments = options?.attachments?.filter(Boolean) ?? [];
+      if ((!text && documentIds.length === 0) || sending) return;
       const currentId = deps.getActiveChatId();
       if (currentId && abortMap.has(currentId)) return;
       const maxLen = deps.getMessageMaxLength();
@@ -288,7 +296,13 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       }
 
       markBusy(chatId, true);
-      const userMsg: ChatMsg = { id: uid("u"), role: "user", text, createdAt: Date.now() };
+      const userMsg: ChatMsg = {
+        id: uid("u"),
+        role: "user",
+        text,
+        createdAt: Date.now(),
+        ...(attachments.length > 0 ? { attachments } : {}),
+      };
       const botPending: ChatMsg = {
         id: uid("b"),
         role: "bot",
@@ -302,14 +316,24 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       if (deps.getActiveChatId() === chatId) {
         deps.clearDraft();
       }
-      deps.persistChatTurn(chatId, baseMsgs.length === 0 ? text : undefined);
+      const titleSource =
+        baseMsgs.length === 0
+          ? text || attachments[0]?.original_filename || undefined
+          : undefined;
+      options?.onSent?.(chatId);
+      deps.persistChatTurn(chatId, titleSource);
 
       const controller = new AbortController();
       abortMap.set(chatId, controller);
       sending = false;
 
+      const payload: ChatSendRequest =
+        documentIds.length > 0
+          ? { message: text, chat_id: chatId, document_ids: documentIds }
+          : { message: text, chat_id: chatId };
+
       try {
-        const response = await deps.api.send({ message: text, chat_id: chatId }, controller.signal);
+        const response = await deps.api.send(payload, controller.signal);
         await followStream(chatId, response, controller);
       } catch (err) {
         const aborted = isAbortError(err);

@@ -4,7 +4,8 @@ import { memo, useEffect, useRef, type CSSProperties, type RefObject } from "rea
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
-import type { ChatMsg } from "../../../types/chat";
+import type { ChatMsg, DocumentPublic } from "../../../types/chat";
+import { AttachmentChip } from "./AttachmentChip";
 
 type Props = {
   msgs: ChatMsg[];
@@ -13,6 +14,7 @@ type Props = {
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
+  onPreviewDocument?: (doc: DocumentPublic) => void;
 };
 
 type RowProps = {
@@ -24,6 +26,7 @@ type RowProps = {
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
+  onPreviewDocument?: (doc: DocumentPublic) => void;
 };
 
 const USER_COLLAPSE_LIMIT = 600;
@@ -37,9 +40,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onCopied,
   onReusePrompt,
   onRetry,
+  onPreviewDocument,
 }: RowProps) {
   const userCollapseIntent = msg.role === "user" && msg.text.length > USER_COLLAPSE_LIMIT;
   const hasText = msg.text.trim().length > 0;
+  const attachments = msg.attachments ?? [];
 
   return (
     <div
@@ -50,43 +55,63 @@ const ChatMessageRow = memo(function ChatMessageRow({
     >
       {msg.role === "user" ? (
         <div className="msg-user-stack">
-          {userCollapseIntent ? (
-            <details className="msg-intent-fold">
-              <summary className="msg-intent-summary">
-                <span className="msg-intent-head">
-                  <IconChevron size={13} className="msg-intent-chev" />
-                  <span className="msg-intent-label">
-                    Длинный запрос ({msg.text.length} симв.) · Показать полностью
+          {attachments.length > 0 ? (
+            <div className="msg-attachments">
+              {attachments.map((doc) => (
+                <AttachmentChip
+                  key={doc.id}
+                  filename={doc.original_filename}
+                  extOrName={doc.ext || doc.original_filename}
+                  sizeBytes={doc.size_bytes}
+                  status="ready"
+                  doc={doc}
+                  variant="message"
+                  onPreview={onPreviewDocument}
+                />
+              ))}
+            </div>
+          ) : null}
+          {hasText ? (
+            userCollapseIntent ? (
+              <details className="msg-intent-fold">
+                <summary className="msg-intent-summary">
+                  <span className="msg-intent-head">
+                    <IconChevron size={13} className="msg-intent-chev" />
+                    <span className="msg-intent-label">
+                      Длинный запрос ({msg.text.length} симв.) · Показать полностью
+                    </span>
                   </span>
-                </span>
-                <span className="msg-intent-preview">{msg.text.slice(0, 140).trim()}…</span>
-              </summary>
+                  <span className="msg-intent-preview">{msg.text.slice(0, 140).trim()}…</span>
+                </summary>
+                <div className="msg-body msg-pre">{msg.text}</div>
+              </details>
+            ) : (
               <div className="msg-body msg-pre">{msg.text}</div>
-            </details>
-          ) : (
-            <div className="msg-body msg-pre">{msg.text}</div>
-          )}
-          <div className="msg-actions msg-actions-user">
-            <CopyButton
-              text={msg.text}
-              label="Копировать"
-              copiedLabel="Скопировано"
-              revealLabel
-              title="Копировать запрос"
-              onCopied={onCopied}
-            />
-            {onReusePrompt ? (
-              <button
-                type="button"
-                className="copy-btn is-compact"
-                title="Вставить в черновик"
-                aria-label="Вставить запрос в черновик"
-                onClick={() => onReusePrompt(msg.text)}
-              >
-                <IconRotateCcw size={13} />
-              </button>
-            ) : null}
-          </div>
+            )
+          ) : null}
+          {hasText ? (
+            <div className="msg-actions msg-actions-user">
+              <CopyButton
+                text={msg.text}
+                label="Копировать"
+                copiedLabel="Скопировано"
+                revealLabel
+                title="Копировать запрос"
+                onCopied={onCopied}
+              />
+              {onReusePrompt ? (
+                <button
+                  type="button"
+                  className="copy-btn is-compact"
+                  title="Вставить в черновик"
+                  aria-label="Вставить запрос в черновик"
+                  onClick={() => onReusePrompt(msg.text)}
+                >
+                  <IconRotateCcw size={13} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="msg-bot-stack">
@@ -142,6 +167,7 @@ export const ChatMessages = memo(function ChatMessages({
   onCopied,
   onReusePrompt,
   onRetry,
+  onPreviewDocument,
 }: Props) {
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
@@ -207,6 +233,7 @@ export const ChatMessages = memo(function ChatMessages({
             onCopied={onCopied}
             onReusePrompt={onReusePrompt}
             onRetry={onRetry}
+            onPreviewDocument={onPreviewDocument}
           />
         );
       })}

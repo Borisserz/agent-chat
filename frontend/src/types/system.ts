@@ -17,4 +17,8 @@ export type PublicConfig = {
   generation_poll_interval_ms?: number;
   model_name?: string;
   model_context_window?: number;
+  upload_max_file_bytes?: number;
+  upload_max_files_per_chat?: number;
+  upload_allowed_extensions?: string[];
+  document_context_max_tokens?: number;
 };

@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { chatApi } from "../../../api";
 import { getErrorMessage } from "../../../core/errors";
-import type { ChatMsg, HistoryItem } from "../../../types/chat";
+import type { ChatMsg, DocumentPublic, HistoryItem } from "../../../types/chat";
 import {
   deriveChatTitle,
   toChatMsgs,
@@ -50,6 +50,8 @@ export function useChatHistory({ userId, showToast }: Deps) {
       generating: boolean;
       messages: ChatMsg[];
       contextTokens: number | null;
+      documents: DocumentPublic[];
+      needsDocumentsFetch: boolean;
     } | null> => {
       const seq = openSeqRef.current + 1;
       openSeqRef.current = seq;
@@ -59,7 +61,14 @@ export function useChatHistory({ userId, showToast }: Deps) {
           setChatTitle(item.title);
           setMsgs(liveMsgs);
           rememberOpenChat(item.id, userId);
-          return { chatId: item.id, generating: false, messages: liveMsgs, contextTokens: null };
+          return {
+            chatId: item.id,
+            generating: false,
+            messages: liveMsgs,
+            contextTokens: null,
+            documents: [],
+            needsDocumentsFetch: true,
+          };
         }
         const detail = await chatApi.get(item.id);
         if (openSeqRef.current !== seq) return null;
@@ -73,6 +82,8 @@ export function useChatHistory({ userId, showToast }: Deps) {
           generating: Boolean(detail.generating),
           messages: loaded,
           contextTokens: detail.context_tokens ?? null,
+          documents: detail.documents ?? [],
+          needsDocumentsFetch: detail.documents === undefined,
         };
       } catch (err) {
         if (openSeqRef.current !== seq) return null;

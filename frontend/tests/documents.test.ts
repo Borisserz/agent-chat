@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { apiUpload } from "../src/api/client.ts";
+import { documentApi } from "../src/api/documents.ts";
+import { ApiError } from "../src/core/errors.ts";
+import { formatBytes } from "../src/core/format.ts";
+import { isSafeDocumentImageSrc } from "../src/core/sanitize.ts";
+import {
+  buildContextEstimate,
+  estimateChatContext,
+} from "../src/features/chat/lib/contextEstimate.ts";
+import {
+  estimateDocTokens,
+  estimateTextTokensFromChars,
+  mergeUniqueDocuments,
+  resolveUploadLimits,
+  sumDocumentTokens,
+  validateUploadFile,
+} from "../src/features/chat/lib/documents.ts";
+import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
+import type { DocumentPublic } from "../src/types/chat.ts";
+
+const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+function makeDoc(overrides: Partial<DocumentPublic> = {}): DocumentPublic {
+  return {
+    id: "doc-1",
+    chat_id: "chat-1",
+    message_seq: null,
+    original_filename: "report.pdf",
+    ext: ".pdf",
+    mime_type: "application/pdf",
+    size_bytes: 12_345,
+    status: "ready",
+    char_count: 3_200,
+    token_estimate: 1_000,
+    page_count: 4,
+    image_count: 1,
+    warnings: [],
+    created_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("core/format & documents validation", () => {
+  it("formats byte sizes in Russian units cleanly", () => {
+    assert.equal(formatBytes(0), "0 Б");
+    assert.equal(formatBytes(512), "512 Б");
+    assert.equal(formatBytes(1536), "1,5 КБ");
+    assert.equal(formatBytes(20 * 1024), "20 КБ");
+    assert.equal(formatBytes(2.5 * 1024 * 1024), "2,5 МБ");
+    assert.equal(formatBytes(12 * 1024 * 1024), "12 МБ");
+  });
+
+  it("validates file extension, empty files, max size, and per-chat limit", () => {
+    const limits = resolveUploadLimits({
+      upload_max_file_bytes: 10 * 1024 * 1024,
+      upload_max_files_per_chat: 2,
+      upload_allowed_extensions: [".pdf", ".docx", ".md"],
+    });
+
+    assert.equal(validateUploadFile({ name: "notes.md", size: 200 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "notes.markdown", size: 200 }, 0, limits), null);
+    assert.equal(validateUploadFile({ name: "REPORT.PDF", size: 500 }, 1, limits), null);
+    assert.match(
+      validateUploadFile({ name: "notes.md", size: 200 }, 2, limits) ?? "",
+      /Лимит файлов/,
+    );
+    assert.match(
+      validateUploadFile({ name: "macro.docm", size: 200 }, 0, limits) ?? "",
+      /Неподдерживаемый формат/,
+    );
+    assert.match(
+      validateUploadFile({ name: "empty.pdf", size: 0 }, 0, limits) ?? "",
+      /пустой/,
+    );
+    assert.match(
+      validateUploadFile({ name: "huge.pdf", size: 11 * 1024 * 1024 }, 0, limits) ?? "",
+      /больше 10 МБ/,
+    );
+  });
+});
+
+describe("document token estimation & ContextEstimate integration", () => {
+  it("estimates tokens from char_count when token_estimate is absent and deduplicates by id", () => {
+    assert.equal(estimateTextTokensFromChars(0), 0);
+    assert.equal(estimateTextTokensFromChars(3200), 1000);
+    assert.equal(estimateDocTokens({ char_count: 1600, token_estimate: 0 }), 500);
+    assert.equal(estimateDocTokens({ char_count: 1600, token_estimate: 720 }), 720);
+
+    const d1 = makeDoc({ id: "a", token_estimate: 600, char_count: 1800 });
+    const d1Dup = makeDoc({ id: "a", token_estimate: 600, char_count: 1800 });
+    const d2 = makeDoc({ id: "b", token_estimate: 0, char_count: 3200 });
+
+    assert.equal(sumDocumentTokens([d1, d1Dup, d2]), 1600);
+    assert.equal(sumDocumentTokens([d1, d2], 1200), 1200);
+    assert.deepEqual(
+      mergeUniqueDocuments([d1], [d1Dup, d2]).map((d) => d.id),
+      ["a", "b"],
+    );
+  });
+
+  it("combines chat tokens and document tokens in buildContextEstimate cleanly", () => {
+    const empty = estimateChatContext([], 40_000);
+    assert.equal(empty.documentTokens, 0);
+    assert.equal(empty.chatTokens, 0);
+
+    const withDocs = buildContextEstimate(4_000, 40_000, 24_000);
+    assert.equal(withDocs.chatTokens, 4_000);
+    assert.equal(withDocs.documentTokens, 24_000);
+    assert.equal(withDocs.tokens, 28_000);
+    assert.equal(withDocs.percent, 70);
+    assert.equal(withDocs.tone, "mid");
+  });
+});
+
+describe("apiUpload & documentApi", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("uploads FormData without manual Content-Type, includes credentials, and maps error_code", async () => {
+    let seenInit: RequestInit | undefined;
+    let seenUrl = "";
+    const uploadedDoc = makeDoc({ id: "u-1" });
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenUrl = String(input);
+      seenInit = init;
+      return new Response(JSON.stringify(uploadedDoc), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const fd = new FormData();
+    fd.append("file", new Blob(["hello"], { type: "text/plain" }), "hello.txt");
+    const result = await apiUpload<DocumentPublic>("/api/chats/c1/documents", fd);
+
+    assert.equal(seenUrl, "/api/chats/c1/documents");
+    assert.equal(seenInit?.method, "POST");
+    assert.equal(seenInit?.credentials, "include");
+    assert.equal(seenInit?.body, fd);
+    assert.equal(seenInit?.headers, undefined);
+    assert.equal(result.id, "u-1");
+
+    assert.equal(documentApi.downloadUrl("doc 1/a"), "/api/documents/doc%201%2Fa/download");
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ detail: "PDF зашифрован паролем", error_code: "pdf_encrypted" }),
+        { status: 422, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+
+    await assert.rejects(
+      () => apiUpload("/api/chats/c1/documents", fd),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 422 &&
+        err.detail === "PDF зашифрован паролем" &&
+        err.errorCode === "pdf_encrypted",
+    );
+  });
+});
+
+describe("document preview image sanitization", () => {
+  it("allows only clean same-origin /api/documents/ image paths", () => {
+    assert.equal(isSafeDocumentImageSrc("/api/documents/abc-123/images/img-1"), true);
+    assert.equal(isSafeDocumentImageSrc("  /api/documents/abc/images/1.png  "), true);
+
+    assert.equal(isSafeDocumentImageSrc("https://evil.com/x.png"), false);
+    assert.equal(isSafeDocumentImageSrc("http://evil.com/x.png"), false);
+    assert.equal(isSafeDocumentImageSrc("//evil.com/x.png"), false);
+    assert.equal(isSafeDocumentImageSrc("javascript:alert(1)"), false);
+    assert.equal(isSafeDocumentImageSrc("data:image/svg+xml,<svg/>"), false);
+    assert.equal(isSafeDocumentImageSrc("/api/documents/../secret"), false);
+    assert.equal(isSafeDocumentImageSrc("/api/documents/"), false);
+    assert.equal(isSafeDocumentImageSrc("/api/documents/a\\b"), false);
+  });
+
+  it("renders safe document images only when allowDocumentImages is true", () => {
+    const md = [
+      "![Схема](/api/documents/doc-1/images/fig-1)",
+      "![Внешнее](https://evil.com/x.png)",
+      "![JS](javascript:alert(1))",
+    ].join("\n\n");
+
+    const chatBlocks = parseMarkdownBlocks(md);
+    const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.equal(chatHtml.includes("<img"), false);
+
+    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true });
+    const docHtml = docBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.equal(docHtml.includes('<img class="md-doc-img" src="/api/documents/doc-1/images/fig-1"'), true);
+    assert.equal(docHtml.includes("https://evil.com/x.png"), false);
+    assert.equal(docHtml.includes("javascript:"), false);
+  });
+
+  it("allows safe sup/sub/br tags only in document mode and escapes script tags", () => {
+    const md = "E = mc<sup>2</sup><br>H<sub>2</sub>O<script>alert(1)</script>";
+
+    const chatBlocks = parseMarkdownBlocks(md);
+    const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.equal(chatHtml.includes("<sup>"), false);
+    assert.equal(chatHtml.includes("<br>"), false);
+    assert.equal(chatHtml.includes("<script>"), false);
+    assert.equal(chatHtml.includes("&lt;sup&gt;2&lt;/sup&gt;"), true);
+
+    const docBlocks = parseMarkdownBlocks(md, { allowDocumentImages: true });
+    const docHtml = docBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
+    assert.equal(docHtml.includes("<sup>2</sup>"), true);
+    assert.equal(docHtml.includes("<sub>2</sub>"), true);
+    assert.equal(docHtml.includes("<br>"), true);
+    assert.equal(docHtml.includes("<script>"), false);
+    assert.equal(docHtml.includes("&lt;script&gt;"), true);
+  });
+
+  it("never allows inline style attributes in DOC_ALLOWED_ATTR", () => {
+    const source = readFileSync(resolve(FRONTEND_ROOT, "src/core/sanitize.ts"), "utf8");
+    const docAttrMatch = source.match(/const DOC_ALLOWED_ATTR\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(docAttrMatch, "DOC_ALLOWED_ATTR must exist in core/sanitize.ts");
+    assert.equal(/"style"/.test(docAttrMatch[1]), false, "DOC_ALLOWED_ATTR must not allow style");
+  });
+});
