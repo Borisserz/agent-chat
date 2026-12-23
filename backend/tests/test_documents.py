@@ -25,7 +25,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Table, TableStyle
 from sqlalchemy import create_engine, text
 
-from app.agent.graph import active_document_context, build_graph
+from app.agent.graph import active_document_context, active_vision_parts, build_graph
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.main import create_app
@@ -48,6 +48,7 @@ class CapturingFakeGraph:
     def __init__(self, *, fail_before_checkpoint: bool = False) -> None:
         self.threads: dict[str, list[Any]] = {}
         self.captured_contexts: list[str] = []
+        self.captured_vision_parts: list[tuple[dict[str, Any], ...]] = []
         self.captured_messages: list[str] = []
         self.fail_before_checkpoint = fail_before_checkpoint
 
@@ -62,6 +63,7 @@ class CapturingFakeGraph:
         stream_mode: list[str] | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         self.captured_contexts.append(active_document_context.get())
+        self.captured_vision_parts.append(active_vision_parts.get())
         user_text = payload["messages"][0]["content"]
         self.captured_messages.append(user_text)
         if self.fail_before_checkpoint:
@@ -822,3 +824,238 @@ def test_get_chat_reports_pre_turn_document_context_tokens(
     detail = client.get(f"/api/chats/{chat_id}").json()
     assert detail["messages"] == []
     assert detail["context_tokens"] == expected_tokens
+
+
+def test_public_config_includes_vision_limits(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+    res = client.get("/api/config")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["upload_max_image_bytes"] == get_settings().upload_max_image_bytes
+    assert body["vision_max_images_per_turn"] == get_settings().vision_max_images_per_turn
+    assert ".png" in body["upload_allowed_image_extensions"]
+    assert ".webp" in body["upload_allowed_image_extensions"]
+
+
+def test_image_upload_preview_isolation_chat_overflow_and_delete(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, upload_dir = doc_client
+    _signup(client, "vision-owner")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    # Upload PNG image
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("архитектура.png", _png_bytes((200, 120), (20, 100, 200)), "image/png")},
+    )
+    assert up.status_code == 201, up.text
+    meta = up.json()
+    img_id = meta["id"]
+    assert meta["kind"] == "image"
+    assert meta["width"] == 200
+    assert meta["height"] == 120
+    assert meta["image_count"] == 0
+    assert meta["token_estimate"] >= 256
+
+    # Detail also hides internal llm/thumb derivatives, and /images/{id} refuses uploaded images
+    detail_res = client.get(f"/api/documents/{img_id}")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["images"] == []
+    assert detail_res.json()["image_count"] == 0
+    assert client.get(f"/api/documents/{img_id}/images/llm").status_code == 404
+    assert client.get(f"/api/documents/{img_id}/images/thumb").status_code == 404
+
+    # Unsupported .svg reports image formats in localized detail
+    svg_res = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("icon.svg", b"<svg/>", "image/svg+xml")},
+    )
+    assert svg_res.status_code == 415
+    assert svg_res.json()["error_code"] == "unsupported_format"
+    assert "PNG" in svg_res.json()["detail"]
+
+    # Pre-turn context tokens includes image estimate
+    chat_before = client.get(f"/api/chats/{chat_id}").json()
+    assert chat_before["context_tokens"] == meta["token_estimate"]
+
+    # Preview thumb & full
+    thumb = client.get(f"/api/documents/{img_id}/preview?size=thumb")
+    assert thumb.status_code == 200
+    assert thumb.headers["content-type"] == "image/webp"
+    assert thumb.headers["x-content-type-options"] == "nosniff"
+    assert thumb.headers["content-disposition"] == "inline"
+
+    full = client.get(f"/api/documents/{img_id}/preview?size=full")
+    assert full.status_code == 200
+    assert full.headers["content-type"] == "image/png"
+    assert full.headers["x-content-type-options"] == "nosniff"
+    assert full.headers["content-disposition"] == "inline"
+
+    # Text doc preview returns 404
+    txt = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("plain.txt", b"just text", "text/plain")},
+    )
+    assert txt.status_code == 201
+    assert client.get(f"/api/documents/{txt.json()['id']}/preview").status_code == 404
+
+    # Image-only turn (empty message -> natural Russian prompt + filename title)
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "", "document_ids": [img_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+
+    assert fake_graph.captured_messages[0] == "Опиши и проанализируй прикреплённое изображение."
+    chat_after = client.get(f"/api/chats/{chat_id}").json()
+    assert chat_after["title"] == "архитектура"
+    parts0 = fake_graph.captured_vision_parts[0]
+    assert len(parts0) == 2
+    assert parts0[0]["type"] == "text"
+    assert "[Изображение: архитектура.png (текущее сообщение)]" == parts0[0]["text"]
+    assert parts0[1]["type"] == "image_url"
+    assert parts0[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert "detail" not in parts0[1]["image_url"]
+    # Image rows must NOT appear as empty <document> blocks in text context
+    assert "архитектура.png" not in fake_graph.captured_contexts[0]
+    assert '<document name="plain.txt"' in fake_graph.captured_contexts[0]
+
+    # Follow-up turn WITHOUT document_ids STILL receives the image
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Какой цвет преобладает?"},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    parts1 = fake_graph.captured_vision_parts[1]
+    assert len(parts1) == 2
+    assert parts1[0]["text"] == "[Изображение: архитектура.png]"
+    assert parts1[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+    # Upload 4 more images (total 5) -> cap at 4, prioritizing current turn + overflow note
+    extra_ids: list[str] = []
+    for idx in range(4):
+        r = client.post(
+            f"/api/chats/{chat_id}/documents",
+            files={"file": (f"img_{idx}.png", _png_bytes((100, 100), (idx * 50, 50, 100)), "image/png")},
+        )
+        assert r.status_code == 201, r.text
+        extra_ids.append(r.json()["id"])
+
+    # Send message prioritizing the OLDEST image (img_id) -> img_id must be included + 3 most recent (img_1..3), img_0 omitted
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Сравни с первым", "document_ids": [img_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    parts2 = fake_graph.captured_vision_parts[2]
+    assert len(parts2) == 8  # 4 images * (text + image_url)
+    labels = [p["text"] for p in parts2 if p["type"] == "text"]
+    assert any("архитектура.png (текущее сообщение)" in lbl for lbl in labels)
+    assert any("img_3.png" in lbl for lbl in labels)
+    assert not any("img_0.png" in lbl for lbl in labels)
+    assert "img_0.png" in fake_graph.captured_contexts[2]
+    assert "вне окна последних 4" in fake_graph.captured_contexts[2]
+
+    # Cross-user isolation on /preview
+    client.post("/api/auth/signout")
+    _signup(client, "vision-intruder")
+    assert client.get(f"/api/documents/{img_id}/preview?size=thumb").status_code == 404
+    assert client.get(f"/api/documents/{img_id}/preview?size=full").status_code == 404
+
+    # Delete removes DB row AND original + llm.jpg + thumb.webp AND removes from next turn
+    client.post("/api/auth/signout")
+    _signup(client, "vision-deleter")
+    chat2 = client.post("/api/chats", json={}).json()
+    up2 = client.post(
+        f"/api/chats/{chat2['id']}/documents",
+        files={"file": ("gone.png", _png_bytes((120, 90)), "image/png")},
+    )
+    assert up2.status_code == 201
+    del_id = up2.json()["id"]
+    chat2_dir = upload_dir / chat2["id"]
+    assert (chat2_dir / f"{del_id}.png").is_file()
+    assert (chat2_dir / del_id / "llm.jpg").is_file()
+    assert (chat2_dir / del_id / "thumb.webp").is_file()
+
+    assert client.delete(f"/api/documents/{del_id}").status_code == 204
+    assert _count_docs_in_db(chat2["id"]) == 0
+    assert not (chat2_dir / f"{del_id}.png").exists()
+    assert not (chat2_dir / del_id).exists()
+
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat2["id"], "message": "проверка"},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+    assert fake_graph.captured_vision_parts[-1] == ()
+
+
+async def test_build_graph_injects_vision_parts_without_checkpointing_base64() -> None:
+    received_prompts: list[list[Any]] = []
+
+    class FakeModel:
+        def astream(self, messages: list[Any]):
+            received_prompts.append(list(messages))
+
+            async def _gen():
+                yield AIMessageChunk(content="На изображении синий квадрат")
+
+            return _gen()
+
+    runtime = MagicMock()
+    runtime.model_name = "test-vision-model"
+    runtime.model_api_key = "test-key"
+    runtime.model_path = "http://127.0.0.1:1234/v1"
+    runtime.system_prompt = ""
+
+    saver = InMemorySaver()
+    with patch("app.agent.graph.get_runtime", return_value=runtime), patch(
+        "app.agent.graph.ChatOpenAI", return_value=FakeModel()
+    ):
+        graph = build_graph(saver)
+
+    vision_parts = (
+        {"type": "text", "text": "[Изображение: square.png]"},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,ZmFrZS1iYXNlNjQ="}},
+    )
+    config = {"configurable": {"thread_id": "unit-vision-thread"}}
+    v_token = active_vision_parts.set(vision_parts)
+    try:
+        async for _ in graph.astream(
+            {"messages": [{"role": "user", "content": "Что на картинке?"}]},
+            config,
+            stream_mode=["messages"],
+        ):
+            pass
+    finally:
+        active_vision_parts.reset(v_token)
+
+    assert len(received_prompts) == 1
+    sent_human = received_prompts[0][-1]
+    assert isinstance(sent_human, HumanMessage)
+    assert isinstance(sent_human.content, list)
+    assert sent_human.content == [
+        *vision_parts,
+        {"type": "text", "text": "Что на картинке?"},
+    ]
+
+    # Checkpoint MUST store plain string HumanMessage content with zero base64
+    snapshot = await graph.aget_state(config)
+    stored = snapshot.values.get("messages") or []
+    stored_human = [m for m in stored if isinstance(m, HumanMessage)]
+    assert len(stored_human) == 1
+    assert stored_human[0].content == "Что на картинке?"
+    assert "base64" not in str(stored)
+    assert "ZmFrZS1iYXNlNjQ=" not in str(stored)

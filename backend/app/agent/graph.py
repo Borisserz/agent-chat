@@ -2,7 +2,7 @@ import asyncio
 from contextvars import ContextVar
 from typing import Annotated, Any, TypedDict
 
-from langchain_core.messages import AnyMessage, BaseMessage, SystemMessage
+from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
@@ -18,6 +18,10 @@ cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
 active_document_context: ContextVar[str] = ContextVar(
     "active_document_context",
     default="",
+)
+active_vision_parts: ContextVar[tuple[dict[str, Any], ...]] = ContextVar(
+    "active_vision_parts",
+    default=(),
 )
 
 
@@ -46,6 +50,15 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         ]
         if system_parts:
             prompt_messages = [SystemMessage(content="\n\n".join(system_parts)), *prompt_messages]
+        vision_parts = active_vision_parts.get()
+        if vision_parts and prompt_messages and prompt_messages[-1].type == "human":
+            last_human = prompt_messages[-1]
+            prompt_messages = [
+                *prompt_messages[:-1],
+                HumanMessage(
+                    content=[*vision_parts, {"type": "text", "text": str(last_human.content)}]
+                ),
+            ]
         stream = model.astream(prompt_messages)
         iterator = stream.__aiter__()
         cancelled = False

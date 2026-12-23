@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import io
+import struct
+
+import pytest
+from PIL import Image
+
+from app.services.documents.image import process_uploaded_image
+from app.services.documents.types import (
+    DocumentCorruptError,
+    DocumentTooLargeError,
+    EmptyDocumentError,
+    UnsupportedFormatError,
+)
+
+
+def _make_png(size: tuple[int, int] = (200, 100), mode: str = "RGB", color=(10, 20, 200)) -> bytes:
+    buf = io.BytesIO()
+    Image.new(mode, size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _make_jpeg_with_exif_orientation(size: tuple[int, int] = (120, 80), orientation: int = 6) -> bytes:
+    img = Image.new("RGB", size, (220, 40, 40))
+    exif = Image.Exif()
+    exif[0x0112] = orientation  # Orientation
+    exif[0x010F] = "TestCamera"  # Make
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    return buf.getvalue()
+
+
+def _make_webp(size: tuple[int, int] = (160, 120)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, (30, 180, 90)).save(buf, format="WEBP")
+    return buf.getvalue()
+
+
+def _make_animated_gif() -> bytes:
+    frame1 = Image.new("RGB", (80, 60), (255, 0, 0))
+    frame2 = Image.new("RGB", (80, 60), (0, 255, 0))
+    buf = io.BytesIO()
+    frame1.save(buf, format="GIF", save_all=True, append_images=[frame2], duration=100, loop=0)
+    return buf.getvalue()
+
+
+def _make_pixel_bomb_png() -> bytes:
+    # Minimal valid PNG header advertising 9000x9000 dimensions (side > 8192)
+    ihdr_data = struct.pack(">IIBBBBB", 9000, 9000, 8, 2, 0, 0, 0)
+    import zlib
+
+    def chunk(ctype: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr_data) + chunk(b"IEND", b"")
+
+
+def test_process_rgba_png_composites_transparency_on_white_for_llm() -> None:
+    # Fully transparent pixel -> should become white (255, 255, 255) in llm.jpg
+    raw = _make_png(size=(2400, 1200), mode="RGBA", color=(0, 0, 255, 0))
+    processed = process_uploaded_image(raw, "diagram.png", max_bytes=10 * 1024 * 1024)
+
+    assert processed.ext == ".png"
+    assert processed.mime_type == "image/png"
+    assert processed.width == 2400
+    assert processed.height == 1200
+    assert max(processed.llm_width, processed.llm_height) == 1568
+    assert processed.llm_width == 1568
+    assert processed.llm_height == 784
+    assert 256 <= processed.token_estimate <= 1600
+    assert processed.warnings == ()
+
+    with Image.open(io.BytesIO(processed.clean_bytes)) as clean_img:
+        assert clean_img.format == "PNG"
+        assert clean_img.mode == "RGBA"
+
+    with Image.open(io.BytesIO(processed.llm_jpeg_bytes)) as llm_img:
+        assert llm_img.format == "JPEG"
+        assert llm_img.mode == "RGB"
+        r, g, b = llm_img.getpixel((10, 10))
+        assert r >= 250 and g >= 250 and b >= 250
+
+    with Image.open(io.BytesIO(processed.thumb_webp_bytes)) as thumb_img:
+        assert thumb_img.format == "WEBP"
+        assert max(thumb_img.size) == 320
+
+
+def test_process_jpeg_exif_transposes_and_strips_metadata() -> None:
+    raw = _make_jpeg_with_exif_orientation(size=(120, 80), orientation=6)
+    processed = process_uploaded_image(raw, "photo.jpeg", max_bytes=10 * 1024 * 1024)
+
+    assert processed.ext == ".jpg"
+    assert processed.mime_type == "image/jpeg"
+    # Orientation 6 rotates 90 degrees -> dimensions swap to (80, 120)
+    assert processed.width == 80
+    assert processed.height == 120
+    assert processed.token_estimate == 256  # minimum clamp for small image
+
+    with Image.open(io.BytesIO(processed.clean_bytes)) as clean_img:
+        assert clean_img.size == (80, 120)
+        assert len(clean_img.getexif()) == 0
+
+    with Image.open(io.BytesIO(processed.llm_jpeg_bytes)) as llm_img:
+        assert llm_img.size == (80, 120)
+        assert len(llm_img.getexif()) == 0
+
+
+def test_process_webp_clean() -> None:
+    raw = _make_webp((160, 120))
+    processed = process_uploaded_image(raw, "shot.webp", max_bytes=10 * 1024 * 1024)
+
+    assert processed.ext == ".webp"
+    assert processed.mime_type == "image/webp"
+    assert processed.width == 160
+    assert processed.height == 120
+    with Image.open(io.BytesIO(processed.clean_bytes)) as clean_img:
+        assert clean_img.format == "WEBP"
+    with Image.open(io.BytesIO(processed.thumb_webp_bytes)) as thumb_img:
+        assert thumb_img.format == "WEBP"
+        assert thumb_img.size == (160, 120)
+
+
+def test_process_animated_gif_extracts_first_frame_with_warning() -> None:
+    raw = _make_animated_gif()
+    processed = process_uploaded_image(raw, "anim.gif", max_bytes=10 * 1024 * 1024)
+
+    assert processed.ext == ".gif"
+    assert processed.mime_type == "image/gif"
+    assert len(processed.warnings) == 1
+    assert processed.warnings[0].code == "animated_gif_first_frame"
+
+    with Image.open(io.BytesIO(processed.clean_bytes)) as clean_img:
+        assert getattr(clean_img, "n_frames", 1) == 1
+
+    # Frame 0 was red (255, 0, 0)
+    with Image.open(io.BytesIO(processed.llm_jpeg_bytes)) as llm_img:
+        r, g, b = llm_img.getpixel((10, 10))
+        assert r > 220 and g < 40 and b < 40
+
+
+def test_process_image_rejects_invalid_cases() -> None:
+    with pytest.raises(EmptyDocumentError):
+        process_uploaded_image(b"", "empty.png", max_bytes=1024)
+
+    tiny_png = _make_png((16, 16))
+    with pytest.raises(DocumentTooLargeError):
+        process_uploaded_image(tiny_png, "big.png", max_bytes=10)
+
+    with pytest.raises(UnsupportedFormatError):
+        process_uploaded_image(tiny_png, "vector.svg", max_bytes=1024 * 1024)
+
+    with pytest.raises(DocumentCorruptError):
+        process_uploaded_image(b"not a real png file", "fake.png", max_bytes=1024 * 1024)
+
+    # Valid JPEG bytes renamed to .png -> mismatch rejected
+    jpeg = _make_jpeg_with_exif_orientation((32, 32), orientation=1)
+    with pytest.raises(DocumentCorruptError):
+        process_uploaded_image(jpeg, "mismatch.png", max_bytes=1024 * 1024)
+
+    # Pixel bomb (>8192 side) rejected
+    with pytest.raises(DocumentCorruptError):
+        process_uploaded_image(_make_pixel_bomb_png(), "bomb.png", max_bytes=1024 * 1024)

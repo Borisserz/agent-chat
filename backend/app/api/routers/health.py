@@ -48,5 +48,8 @@ async def public_config() -> PublicConfig:
         upload_max_file_bytes=base.upload_max_file_bytes,
         upload_max_files_per_chat=base.upload_max_files_per_chat,
         upload_allowed_extensions=base.allowed_document_extensions,
+        upload_allowed_image_extensions=base.allowed_image_extensions,
+        upload_max_image_bytes=base.upload_max_image_bytes,
+        vision_max_images_per_turn=base.vision_max_images_per_turn,
         document_context_max_tokens=base.document_context_max_tokens,
     )

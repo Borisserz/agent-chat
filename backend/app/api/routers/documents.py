@@ -1,9 +1,10 @@
 import asyncio
 import re
 import uuid
+from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,8 @@ from app.services.documents.service import (
     delete_user_document,
     get_user_document,
     ingest_chat_document,
+    ingest_chat_image,
+    is_image_filename,
     list_chat_documents,
     localize_parse_error,
     sanitize_display_filename,
@@ -93,17 +96,30 @@ async def upload_document(
         if chat is None:
             raise HTTPException(status_code=404, detail="Чат не найден")
 
-        data = await _read_upload_capped(file, settings.upload_max_file_bytes)
+        raw_filename = file.filename or "document"
+        is_image = is_image_filename(raw_filename, settings.allowed_image_extensions)
+        max_bytes = settings.upload_max_image_bytes if is_image else settings.upload_max_file_bytes
+        data = await _read_upload_capped(file, max_bytes)
         storage = get_document_storage()
-        doc = await ingest_chat_document(
-            db,
-            user=user,
-            chat=chat,
-            filename=file.filename or "document",
-            content_type=file.content_type,
-            data=data,
-            storage=storage,
-        )
+        if is_image:
+            doc = await ingest_chat_image(
+                db,
+                user=user,
+                chat=chat,
+                filename=raw_filename,
+                data=data,
+                storage=storage,
+            )
+        else:
+            doc = await ingest_chat_document(
+                db,
+                user=user,
+                chat=chat,
+                filename=raw_filename,
+                content_type=file.content_type,
+                data=data,
+                storage=storage,
+            )
         return document_to_public(doc)
     except DocumentParseError as exc:
         return _error_response(
@@ -168,6 +184,55 @@ async def download_document(
     )
 
 
+@router.get("/documents/{document_id}/preview")
+async def preview_image_document(
+    document_id: uuid.UUID,
+    size: Literal["thumb", "full"] = Query(default="thumb"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    doc = await get_user_document(db, user.id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    if doc.kind != "image":
+        raise HTTPException(
+            status_code=404,
+            detail="Предпросмотр доступен только для изображений.",
+        )
+    if size == "thumb":
+        thumb_meta = next(
+            (
+                entry
+                for entry in (doc.images or [])
+                if isinstance(entry, dict) and str(entry.get("id")) == "thumb"
+            ),
+            None,
+        )
+        storage_key = str(thumb_meta.get("storage_key") or "") if thumb_meta else ""
+        media_type = "image/webp"
+    else:
+        storage_key = doc.storage_key
+        media_type = doc.mime_type
+    if not storage_key:
+        raise HTTPException(status_code=404, detail="Файл изображения не найден")
+    storage = get_document_storage()
+    try:
+        file_path = storage.resolve_path(storage_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Файл изображения не найден") from exc
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Файл изображения не найден")
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": "inline",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
 @router.get("/documents/{document_id}/images/{image_id}")
 async def get_document_image(
     document_id: uuid.UUID,
@@ -178,6 +243,8 @@ async def get_document_image(
     doc = await get_user_document(db, user.id, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
+    if doc.kind == "image":
+        raise HTTPException(status_code=404, detail="Изображение не найдено")
     image_meta = next(
         (
             entry

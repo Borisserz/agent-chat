@@ -65,6 +65,17 @@ def sse_response(iterator: AsyncIterator[str]) -> StreamingResponse:
     )
 
 
+def _default_attachment_prompt(docs: list[Any]) -> str:
+    kinds = {doc.kind for doc in docs}
+    if kinds == {"image"}:
+        if len(docs) == 1:
+            return "Опиши и проанализируй прикреплённое изображение."
+        return "Опиши и проанализируй прикреплённые изображения."
+    if kinds == {"document", "image"}:
+        return "Проанализируй прикреплённые файлы."
+    return "Проанализируй прикреплённые документы."
+
+
 @router.post("/chat")
 async def chat(
     payload: ChatRequest,
@@ -109,7 +120,7 @@ async def chat(
         except DocumentServiceError as exc:
             raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
 
-    message = raw_message or "Проанализируй прикреплённые документы."
+    message = raw_message or _default_attachment_prompt(validated_docs)
     title_override = (
         derive_title_from_filename(validated_docs[0].original_filename)
         if not raw_message and validated_docs

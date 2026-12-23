@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     deleted_chat_purge_interval_seconds: int = 3600
     upload_dir: str = str(REPO_ROOT / "data" / "uploads")
     upload_max_file_bytes: int = 20 * 1024 * 1024
+    upload_max_image_bytes: int = 10 * 1024 * 1024
     upload_max_files_per_chat: int = 10
     upload_max_pages: int = 150
     upload_rate_limit: int = 20
@@ -64,6 +65,8 @@ class Settings(BaseSettings):
     document_parse_timeout_seconds: float = Field(default=60.0, gt=0)
     document_libreoffice_concurrency: int = 2
     document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md"
+    document_allowed_image_extensions: str = ".png,.jpg,.jpeg,.webp,.gif"
+    vision_max_images_per_turn: int = 4
 
     @field_validator("jwt_secret")
     @classmethod
@@ -99,6 +102,7 @@ class Settings(BaseSettings):
         "deleted_chat_purge_interval_seconds",
         "model_context_window",
         "upload_max_file_bytes",
+        "upload_max_image_bytes",
         "upload_max_files_per_chat",
         "upload_max_pages",
         "upload_rate_limit",
@@ -106,6 +110,7 @@ class Settings(BaseSettings):
         "document_max_parsed_chars",
         "document_context_max_tokens",
         "document_libreoffice_concurrency",
+        "vision_max_images_per_turn",
     )
     @classmethod
     def validate_positive_int(cls, value: int) -> int:
@@ -123,11 +128,10 @@ class Settings(BaseSettings):
         """Return a psycopg DSN for the LangGraph Postgres saver."""
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
-    @property
-    def allowed_document_extensions(self) -> list[str]:
-        """Return normalized lowercase allowed document extensions."""
+    @staticmethod
+    def _normalize_extensions(raw_value: str) -> list[str]:
         extensions: list[str] = []
-        for raw in self.document_allowed_extensions.split(","):
+        for raw in raw_value.split(","):
             ext = raw.strip().lower()
             if not ext:
                 continue
@@ -135,6 +139,23 @@ class Settings(BaseSettings):
                 ext = f".{ext}"
             extensions.append(ext)
         return extensions
+
+    @property
+    def allowed_document_extensions(self) -> list[str]:
+        """Return normalized lowercase allowed document extensions."""
+        return self._normalize_extensions(self.document_allowed_extensions)
+
+    @property
+    def allowed_image_extensions(self) -> list[str]:
+        """Return normalized lowercase allowed image extensions."""
+        return self._normalize_extensions(self.document_allowed_image_extensions)
+
+    @property
+    def all_allowed_upload_extensions(self) -> list[str]:
+        """Return deduplicated allowed document and image extensions preserving order."""
+        return list(
+            dict.fromkeys([*self.allowed_document_extensions, *self.allowed_image_extensions])
+        )
 
 
 @lru_cache

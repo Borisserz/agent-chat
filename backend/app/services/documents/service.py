@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import html
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from app.models.chat import Chat
 from app.models.document import Document
 from app.models.user import User
 from app.schemas.document import materialize_document_image_urls
+from app.services.documents.image import process_uploaded_image
 from app.services.documents.parser import parse_document
 from app.services.documents.storage import DocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
@@ -57,7 +60,7 @@ _IMAGE_EXT_BY_MIME: dict[str, str] = {
 
 _ERROR_MESSAGES_RU: dict[str, str] = {
     "file_too_large": "Файл превышает допустимый размер.",
-    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, TXT и MD.",
+    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, TXT, MD, PNG, JPG, WEBP и GIF.",
     "macro_blocked": "Документы с макросами (.docm или VBA) запрещены из соображений безопасности.",
     "too_many_pages": "В документе слишком много страниц.",
     "scanned_pdf": "PDF содержит только сканы без текстового слоя. Загрузите PDF с текстом или DOCX.",
@@ -120,9 +123,19 @@ def localize_warning(warning: ParseWarning) -> dict[str, Any]:
             message = "Документ содержит векторную графику, текст из неё не извлекался."
     elif warning.code == "images_limit_reached":
         message = "Достигнут лимит извлечённых изображений; лишние изображения пропущены."
+    elif warning.code == "animated_gif_first_frame":
+        message = "Анимированный GIF: сохранён и анализируется только первый кадр."
     else:
         message = warning.message
     return {"code": warning.code, "message": message, "pages": pages}
+
+
+def is_image_filename(filename: str, allowed_image_exts: Sequence[str]) -> bool:
+    """Return True if filename suffix is one of the configured image extensions."""
+    suffix = Path(sanitize_display_filename(filename)).suffix.lower()
+    if not suffix:
+        return False
+    return suffix in {ext.lower() for ext in allowed_image_exts}
 
 
 def sanitize_display_filename(name: str) -> str:
@@ -150,6 +163,35 @@ def derive_title_from_filename(filename: str) -> str:
     return stem or clean
 
 
+async def _assert_chat_file_limit(
+    db: AsyncSession, chat_id: uuid.UUID, max_files: int
+) -> None:
+    existing_count = await db.scalar(
+        select(func.count(Document.id)).where(Document.chat_id == chat_id)
+    )
+    if (existing_count or 0) >= max_files:
+        raise DocumentServiceError(
+            409,
+            "chat_file_limit",
+            f"Достигнут лимит файлов для чата ({max_files}).",
+        )
+
+
+async def _rollback_stored_files(
+    storage: DocumentStorage, written_keys: list[str], doc_dir_prefix: str | None = None
+) -> None:
+    for key in written_keys:
+        try:
+            await asyncio.to_thread(storage.delete, key)
+        except Exception:
+            logger.exception("Failed to roll back stored file %s", key)
+    if doc_dir_prefix:
+        try:
+            await asyncio.to_thread(storage.delete_prefix, doc_dir_prefix)
+        except Exception:
+            logger.exception("Failed to roll back stored directory %s", doc_dir_prefix)
+
+
 async def ingest_chat_document(
     db: AsyncSession,
     *,
@@ -166,15 +208,7 @@ async def ingest_chat_document(
     display_name = sanitize_display_filename(filename)
     suffix = Path(display_name).suffix.lower()
 
-    existing_count = await db.scalar(
-        select(func.count(Document.id)).where(Document.chat_id == chat.id)
-    )
-    if (existing_count or 0) >= settings.upload_max_files_per_chat:
-        raise DocumentServiceError(
-            409,
-            "chat_file_limit",
-            f"Достигнут лимит файлов для чата ({settings.upload_max_files_per_chat}).",
-        )
+    await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
 
     allowed_exts = set(settings.allowed_document_extensions)
     if ".md" in allowed_exts:
@@ -243,15 +277,7 @@ async def ingest_chat_document(
                     "chat_not_found",
                     "Чат не найден.",
                 )
-            current_count = await db.scalar(
-                select(func.count(Document.id)).where(Document.chat_id == chat.id)
-            )
-            if (current_count or 0) >= settings.upload_max_files_per_chat:
-                raise DocumentServiceError(
-                    409,
-                    "chat_file_limit",
-                    f"Достигнут лимит файлов для чата ({settings.upload_max_files_per_chat}).",
-                )
+            await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
             doc = Document(
                 id=doc_id,
                 chat_id=chat.id,
@@ -264,6 +290,9 @@ async def ingest_chat_document(
                 sha256=sha256_hex,
                 storage_key=storage_key,
                 status="ready",
+                kind="document",
+                width=None,
+                height=None,
                 parsed_markdown=final_markdown,
                 char_count=parsed.char_count,
                 token_estimate=token_estimate,
@@ -278,16 +307,111 @@ async def ingest_chat_document(
             return doc
     except Exception:
         await db.rollback()
-        for key in written_keys:
-            try:
-                await asyncio.to_thread(storage.delete, key)
-            except Exception:
-                logger.exception("Failed to roll back stored file %s", key)
-        if parsed.images:
-            try:
-                await asyncio.to_thread(storage.delete_prefix, doc_dir_prefix)
-            except Exception:
-                logger.exception("Failed to roll back stored directory %s", doc_dir_prefix)
+        await _rollback_stored_files(
+            storage,
+            written_keys,
+            doc_dir_prefix if parsed.images else None,
+        )
+        raise
+
+
+async def ingest_chat_image(
+    db: AsyncSession,
+    *,
+    user: User,
+    chat: Chat,
+    filename: str,
+    data: bytes,
+    storage: DocumentStorage,
+) -> Document:
+    """Validate, strip metadata, generate LLM/thumb derivatives, and save an image Document."""
+    settings = get_settings()
+    display_name = sanitize_display_filename(filename)
+
+    await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
+
+    processed = await asyncio.to_thread(
+        process_uploaded_image,
+        data,
+        display_name,
+        max_bytes=settings.upload_max_image_bytes,
+    )
+
+    doc_id = uuid.uuid4()
+    storage_key = f"{chat.id}/{doc_id}{processed.ext}"
+    doc_dir_prefix = f"{chat.id}/{doc_id}"
+    llm_key = f"{doc_dir_prefix}/llm.jpg"
+    thumb_key = f"{doc_dir_prefix}/thumb.webp"
+    sha256_hex = hashlib.sha256(data).hexdigest()
+    warnings_payload = [localize_warning(w) for w in processed.warnings]
+
+    images_payload: list[dict[str, Any]] = [
+        {
+            "id": "llm",
+            "storage_key": llm_key,
+            "mime_type": "image/jpeg",
+            "width": processed.llm_width,
+            "height": processed.llm_height,
+        },
+        {
+            "id": "thumb",
+            "storage_key": thumb_key,
+            "mime_type": "image/webp",
+        },
+    ]
+    files_to_write: list[tuple[str, bytes]] = [
+        (storage_key, processed.clean_bytes),
+        (llm_key, processed.llm_jpeg_bytes),
+        (thumb_key, processed.thumb_webp_bytes),
+    ]
+
+    written_keys: list[str] = []
+    try:
+        for key, payload in files_to_write:
+            await asyncio.to_thread(storage.put, key, payload)
+            written_keys.append(key)
+
+        async with chat_advisory_lock(chat.id):
+            live_chat_id = await db.scalar(
+                select(Chat.id).where(Chat.id == chat.id, Chat.deleted_at.is_(None))
+            )
+            if live_chat_id is None:
+                raise DocumentServiceError(
+                    404,
+                    "chat_not_found",
+                    "Чат не найден.",
+                )
+            await _assert_chat_file_limit(db, chat.id, settings.upload_max_files_per_chat)
+            doc = Document(
+                id=doc_id,
+                chat_id=chat.id,
+                user_id=user.id,
+                message_seq=None,
+                original_filename=display_name,
+                ext=processed.ext,
+                mime_type=processed.mime_type,
+                size_bytes=len(processed.clean_bytes),
+                sha256=sha256_hex,
+                storage_key=storage_key,
+                status="ready",
+                kind="image",
+                width=processed.width,
+                height=processed.height,
+                parsed_markdown="",
+                char_count=0,
+                token_estimate=processed.token_estimate,
+                page_count=None,
+                warnings=warnings_payload,
+                images=images_payload,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(doc)
+            await db.commit()
+            await db.refresh(doc)
+            return doc
+    except Exception:
+        await db.rollback()
+        await _rollback_stored_files(storage, written_keys, doc_dir_prefix)
         raise
 
 
@@ -504,7 +628,11 @@ async def build_document_context_block(
     rows = list(
         await db.scalars(
             select(Document)
-            .where(Document.chat_id == chat_id, Document.status == "ready")
+            .where(
+                Document.chat_id == chat_id,
+                Document.status == "ready",
+                Document.kind == "document",
+            )
             .order_by(Document.created_at.asc(), Document.id.asc())
         )
     )
@@ -590,3 +718,92 @@ async def build_document_context_block(
         return "", 0
     combined = "\n\n".join([_CONTEXT_HEADER, *blocks])
     return combined, estimate_document_tokens(combined)
+
+
+def select_vision_images(
+    docs: Sequence[Document],
+    max_images: int,
+    priority_document_ids: Sequence[uuid.UUID] | set[uuid.UUID] | None = None,
+) -> tuple[list[Document], list[Document]]:
+    """Select up to max_images (priority first, then most recent), returned chronologically."""
+    if not docs or max_images <= 0:
+        return [], list(docs)
+    priority_set = set(priority_document_ids or ())
+    priority_docs = [doc for doc in docs if doc.id in priority_set]
+    other_docs = [doc for doc in docs if doc.id not in priority_set]
+
+    selected_ids: set[uuid.UUID] = set()
+    for doc in priority_docs[:max_images]:
+        selected_ids.add(doc.id)
+    remaining_slots = max_images - len(selected_ids)
+    if remaining_slots > 0:
+        for doc in reversed(other_docs):
+            selected_ids.add(doc.id)
+            remaining_slots -= 1
+            if remaining_slots == 0:
+                break
+
+    selected = [doc for doc in docs if doc.id in selected_ids]
+    omitted = [doc for doc in docs if doc.id not in selected_ids]
+    return selected, omitted
+
+
+async def build_vision_context_parts(
+    db: AsyncSession,
+    chat_id: uuid.UUID,
+    storage: DocumentStorage,
+    *,
+    max_images: int = 4,
+    priority_document_ids: Sequence[uuid.UUID] | None = None,
+) -> tuple[tuple[dict[str, Any], ...], int, str]:
+    """Load cached LLM JPEG derivatives and build OpenAI-compatible multimodal content parts."""
+    rows = list(
+        await db.scalars(
+            select(Document)
+            .where(
+                Document.chat_id == chat_id,
+                Document.status == "ready",
+                Document.kind == "image",
+            )
+            .order_by(Document.created_at.asc(), Document.id.asc())
+        )
+    )
+    if not rows:
+        return (), 0, ""
+
+    priority_set = set(priority_document_ids or ())
+    selected, omitted = select_vision_images(rows, max_images, priority_set)
+    overflow_note = ""
+    if omitted:
+        names = ", ".join(doc.original_filename for doc in omitted)
+        overflow_note = (
+            f"В чате есть более ранние изображения вне окна последних {max_images}: {names}."
+        )
+
+    parts: list[dict[str, Any]] = []
+    total_tokens = 0
+    for doc in selected:
+        llm_meta = next(
+            (
+                entry
+                for entry in (doc.images or [])
+                if isinstance(entry, dict) and str(entry.get("id")) == "llm"
+            ),
+            None,
+        )
+        llm_key = str(llm_meta.get("storage_key") or "") if llm_meta else ""
+        if not llm_key:
+            logger.warning("Missing llm derivative metadata for image document %s", doc.id)
+            continue
+        try:
+            raw_bytes = await asyncio.to_thread(storage.get, llm_key)
+        except (FileNotFoundError, OSError, ValueError):
+            logger.warning("Failed to read llm derivative %s for image document %s", llm_key, doc.id)
+            continue
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        turn_suffix = " (текущее сообщение)" if doc.id in priority_set else ""
+        parts.append({"type": "text", "text": f"[Изображение: {doc.original_filename}{turn_suffix}]"})
+        parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+        total_tokens += max(0, doc.token_estimate)
+
+    return tuple(parts), total_tokens, overflow_note

@@ -94,4 +94,9 @@ class PublicConfig(BaseModel):
     upload_allowed_extensions: list[str] = Field(
         default_factory=lambda: [".pdf", ".docx", ".doc", ".txt", ".md"]
     )
+    upload_allowed_image_extensions: list[str] = Field(
+        default_factory=lambda: [".png", ".jpg", ".jpeg", ".webp", ".gif"]
+    )
+    upload_max_image_bytes: int = 10 * 1024 * 1024
+    vision_max_images_per_turn: int = 4
     document_context_max_tokens: int = 24_000

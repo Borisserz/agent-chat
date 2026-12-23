@@ -12,7 +12,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessageChunk
 
-from app.agent.graph import active_document_context, cancel_generation
+from app.agent.graph import active_document_context, active_vision_parts, cancel_generation
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
@@ -20,10 +20,12 @@ from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
 from app.services.documents.service import (
     build_document_context_block,
+    build_vision_context_parts,
     effective_document_context_budget,
     unbind_documents_from_seq,
     validate_and_bind_documents,
 )
+from app.services.documents.storage import get_document_storage
 from app.services.generation_store import (
     DONE,
     ERROR,
@@ -212,6 +214,7 @@ class GenerationHub:
         doc_prompt_tokens = 0
         token = cancel_generation.set(generation.cancel_event)
         doc_token = active_document_context.set("")
+        vision_token = active_vision_parts.set(())
         try:
             async with chat_advisory_lock(chat_id):
                 async with AsyncSessionLocal() as stream_db:
@@ -245,16 +248,34 @@ class GenerationHub:
                         live_chat,
                         title=derive_chat_title(title_source),
                     )
+                    base_settings = get_settings()
                     doc_budget = effective_document_context_budget(
-                        get_settings().document_context_max_tokens,
+                        base_settings.document_context_max_tokens,
                         settings.model_context_window,
                     )
-                    doc_ctx_text, doc_prompt_tokens = await build_document_context_block(
+                    vision_parts, vision_tokens, vision_overflow_note = (
+                        await build_vision_context_parts(
+                            stream_db,
+                            chat_id,
+                            get_document_storage(),
+                            max_images=base_settings.vision_max_images_per_turn,
+                            priority_document_ids=generation.document_ids,
+                        )
+                    )
+                    text_doc_budget = max(0, doc_budget - vision_tokens)
+                    doc_ctx_text, text_doc_prompt_tokens = await build_document_context_block(
                         stream_db,
                         chat_id,
-                        doc_budget,
+                        text_doc_budget,
                         priority_document_ids=generation.document_ids,
                     )
+                    if vision_overflow_note:
+                        doc_ctx_text = (
+                            f"{doc_ctx_text}\n\n{vision_overflow_note}"
+                            if doc_ctx_text
+                            else vision_overflow_note
+                        )
+                    doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
                     generation.ready.set()
                     await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
 
@@ -267,6 +288,7 @@ class GenerationHub:
                             queue,
                             generation.cancel_event,
                             doc_ctx_text,
+                            vision_parts,
                         )
                     )
                     last_persist_at = 0.0
@@ -436,6 +458,7 @@ class GenerationHub:
             )
             await self._publish(generation, sse({"type": "error", "detail": generation.error}))
         finally:
+            active_vision_parts.reset(vision_token)
             active_document_context.reset(doc_token)
             cancel_generation.reset(token)
             generation.finished.set()
@@ -452,9 +475,11 @@ async def _run_graph_stream(
     queue: asyncio.Queue,
     cancel_event: asyncio.Event,
     document_context: str = "",
+    vision_parts: tuple[dict[str, Any], ...] = (),
 ) -> None:
     token = cancel_generation.set(cancel_event)
     doc_token = active_document_context.set(document_context)
+    vision_token = active_vision_parts.set(vision_parts)
     try:
         async for mode, data in graph.astream(
             {"messages": [{"role": "user", "content": message}]},
@@ -466,5 +491,6 @@ async def _run_graph_stream(
     except Exception as exc:
         await queue.put(exc)
     finally:
+        active_vision_parts.reset(vision_token)
         active_document_context.reset(doc_token)
         cancel_generation.reset(token)
