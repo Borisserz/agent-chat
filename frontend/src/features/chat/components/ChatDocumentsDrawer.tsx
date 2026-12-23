@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 import { documentApi } from "../../../api";
-import { formatNumber } from "../../../core/format";
 import { usePresence } from "../../../shared/hooks/usePresence";
 import {
   IconDownload,
@@ -61,7 +60,10 @@ export function ChatDocumentsDrawer({
 
   const totalTokens = sumDocumentTokens(documents, maxContextTokens);
   const rawTotalTokens = sumDocumentTokens(documents);
-  const fillPct = Math.min(100, Math.round((totalTokens / Math.max(1, maxContextTokens)) * 100));
+  const fillPct =
+    totalTokens === 0
+      ? 0
+      : Math.min(100, Math.max(1, Math.round((totalTokens / Math.max(1, maxContextTokens)) * 100)));
   const meterTone = fillPct >= 90 ? "high" : fillPct >= 70 ? "mid" : "calm";
   const isTruncated = rawTotalTokens > maxContextTokens;
 
@@ -85,10 +87,6 @@ export function ChatDocumentsDrawer({
               Документы
               <span className="docs-drawer-count">{documents.length}</span>
             </h2>
-            <p className="docs-drawer-sub">
-              ~{formatNumber(totalTokens)} / {formatNumber(maxContextTokens)} токенов в контексте
-              {isTruncated ? " (лимит)" : ""}
-            </p>
           </div>
           <button
             ref={closeBtnRef}
@@ -102,11 +100,26 @@ export function ChatDocumentsDrawer({
           </button>
         </header>
 
-        <div className="docs-drawer-meter" aria-hidden="true">
+        <div className="docs-drawer-meter-section">
+          <div className="docs-drawer-meter-head">
+            <span>Заполнение контекста</span>
+            <span className={`docs-drawer-meter-pct is-${meterTone}`}>
+              {fillPct}% из 100%{isTruncated ? " · лимит" : ""}
+            </span>
+          </div>
           <div
-            className={`docs-drawer-meter-fill is-${meterTone}`}
-            style={{ width: `${fillPct}%` }}
-          />
+            className="docs-drawer-meter"
+            role="progressbar"
+            aria-label="Заполнение контекста документов"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={fillPct}
+          >
+            <div
+              className={`docs-drawer-meter-fill is-${meterTone}`}
+              style={{ width: `${fillPct}%` }}
+            />
+          </div>
         </div>
 
         <div className="docs-drawer-list">

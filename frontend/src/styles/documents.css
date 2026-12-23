@@ -358,10 +358,10 @@ button.doc-chip-main:focus-visible {
 
 .docs-drawer-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 1rem 1.1rem 0.75rem;
+  padding: 0.95rem 1.1rem 0.65rem;
 }
 
 .docs-drawer-head-copy {
@@ -390,20 +390,44 @@ button.doc-chip-main:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.docs-drawer-sub {
-  margin: 0.25rem 0 0;
+.docs-drawer-meter-section {
+  padding: 0 1.1rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.docs-drawer-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
   font-size: 0.76rem;
-  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
+.docs-drawer-meter-pct {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.docs-drawer-meter-pct.is-mid {
+  color: var(--warn);
+}
+
+.docs-drawer-meter-pct.is-high {
+  color: var(--danger);
+}
+
 .docs-drawer-meter {
-  height: 3px;
-  margin: 0 1.1rem 0.75rem;
+  height: 6px;
   border-radius: 999px;
   background: var(--surface-2);
   overflow: hidden;
-  flex-shrink: 0;
 }
 
 .docs-drawer-meter-fill {
