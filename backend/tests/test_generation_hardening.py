@@ -269,6 +269,69 @@ async def test_stop_all_drains_active_tasks() -> None:
     assert generation.task.done()
 
 
+async def test_fail_start_and_start_wait_for_finish_and_unlock() -> None:
+    events: list[str] = []
+    hub = GenerationHub()
+    chat_id = uuid4()
+    user_id = uuid4()
+    release_lock_exit = asyncio.Event()
+
+    class FakeSessionCM:
+        async def __aenter__(self):
+            return MagicMock()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class TrackingLockCM:
+        async def __aenter__(self):
+            events.append("lock_enter")
+
+        async def __aexit__(self, *_args):
+            await release_lock_exit.wait()
+            events.append("lock_exit")
+
+    async def _fake_finish(cid: Any, *, status: str, worker_id: str | None = None, **_kw: Any):
+        assert cid == chat_id
+        assert status == ERROR
+        assert worker_id == hub.worker_id
+        events.append("finish_generation")
+
+    async def _fake_prepare(gen: ChatGeneration, *_args: Any) -> bool:
+        await hub._fail_start(gen, 404, "Чат не найден")
+        assert events == ["lock_enter", "finish_generation"]
+        assert gen.ready.is_set()
+        events.append("ready_observed")
+        return False
+
+    with (
+        patch("app.services.generation.AsyncSessionLocal", return_value=FakeSessionCM()),
+        patch("app.services.generation.claim_generation", new=AsyncMock(return_value=True)),
+        patch("app.services.generation.chat_advisory_lock", return_value=TrackingLockCM()),
+        patch("app.services.generation.finish_generation", side_effect=_fake_finish),
+        patch.object(hub, "_prepare_turn", side_effect=_fake_prepare),
+    ):
+        start_task = asyncio.create_task(
+            hub.start(
+                chat_id=chat_id,
+                user_id=user_id,
+                message="hi",
+                graph=MagicMock(),
+                checkpointer=None,
+            )
+        )
+        await asyncio.sleep(0.05)
+        # start() must still wait for lock_exit / generation.finished before raising.
+        assert not start_task.done()
+        assert chat_id in hub._items
+        release_lock_exit.set()
+        with pytest.raises(Exception, match="Чат не найден"):
+            await start_task
+
+    assert chat_id not in hub._items
+    assert events == ["lock_enter", "finish_generation", "ready_observed", "lock_exit"]
+
+
 async def test_db_atomic_claim_and_worker_id_guards() -> None:
     user_id = uuid4()
     chat_id = uuid4()
