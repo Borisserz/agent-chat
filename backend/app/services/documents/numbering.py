@@ -151,7 +151,8 @@ class Numbering:
 
         if styles_xml:
             for style in safe_xml_frombytes(styles_xml).findall("w:style", _NS):
-                if style.get(_q("type")) != "paragraph":
+                style_type = style.get(_q("type"))
+                if style_type not in ("paragraph", "numbering"):
                     continue
                 sid = style.get(_q("styleId"))
                 if sid is None:
@@ -162,7 +163,7 @@ class Numbering:
                     _val(num_pr, "ilvl"),
                     _val(style, "basedOn"),
                 )
-                if style.get(_q("default")) in ("1", "true"):
+                if style_type == "paragraph" and style.get(_q("default")) in ("1", "true"):
                     self.default_style = sid
 
     def _style_num(self, sid: str | None) -> tuple[str | None, str | None]:

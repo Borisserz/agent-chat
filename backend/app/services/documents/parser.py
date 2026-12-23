@@ -31,7 +31,7 @@ async def parse_document(
 ) -> ParsedDocument:
     """Validate and parse a document into clean Markdown, page metadata, warnings, and images."""
     effective_limits = limits or ParseLimits()
-    fmt = detect_and_validate(data, filename, effective_limits)
+    fmt = await asyncio.to_thread(detect_and_validate, data, filename, effective_limits)
     extractor = EXTRACTORS[fmt]
     try:
         return await asyncio.wait_for(

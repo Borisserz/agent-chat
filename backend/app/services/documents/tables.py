@@ -98,7 +98,15 @@ def _is_signature(grid: list[list[TableCell]]) -> bool:
     return len(labels) >= 2 and all(t.endswith(":") for t in labels)
 
 
-def _is_layout(grid: list[list[TableCell]]) -> bool:
+_INLINE_BREAK = re.compile(r"\s*<br\s*/?>\s*|\s*\n\s*", re.IGNORECASE)
+
+
+def _strip_bold_markers(text: str) -> str:
+    """Strip inline Markdown bold delimiters so headers and section titles never double-wrap."""
+    return text.replace("**", "").strip()
+
+
+def _is_layout(grid: list[list[TableCell]], *, bordered: bool = True) -> bool:
     rows, cols = len(grid), len(grid[0])
     if cols == 1:
         return True
@@ -106,10 +114,16 @@ def _is_layout(grid: list[list[TableCell]]) -> bool:
         return not (cols >= 3 and _short_row(grid[0]))
     if _is_signature(grid):
         return True
-    if cols >= 3 and all(not cell.empty for cell in grid[0]):
-        return False
+    if cols >= 3:
+        header_filled = [c for c in grid[0] if not c.empty]
+        if len(header_filled) >= 2 and all(len(c.text) <= MAX_SHORT_CELL for c in header_filled):
+            # Genuine cross-tab / matrix tables often leave corner cell (0,0) empty or have sparse data cells.
+            return False
+        if all(not cell.empty for cell in grid[0]):
+            return False
     origins = _origins(grid)
-    return sum(cell.empty for cell in origins) / len(origins) >= 0.5
+    empty_ratio = sum(cell.empty for cell in origins) / len(origins)
+    return empty_ratio >= (0.65 if bordered else 0.5)
 
 
 def _is_key_value(grid: list[list[TableCell]]) -> bool:
@@ -197,7 +211,7 @@ def _render_grid(grid: list[list[TableCell]]) -> str:
     for c in range(cols):
         parts: list[str] = []
         for r in range(depth):
-            text = grid[r][c].text
+            text = _strip_bold_markers(grid[r][c].text)
             if text and (not parts or parts[-1] != text):
                 parts.append(text)
         header.append(" / ".join(parts))
@@ -205,10 +219,10 @@ def _render_grid(grid: list[list[TableCell]]) -> str:
     body: list[list[str]] = []
     for row in grid[depth:]:
         if _full_width(row):
-            body.append([f"**{row[0].text}**"] + [""] * (cols - 1))
+            body.append([f"**{_strip_bold_markers(row[0].text)}**"] + [""] * (cols - 1))
             continue
         cells = ["" if cell.h_cont else "<br>".join(cell.lines) for cell in row]
-        if [cell.text for cell in row] == header:
+        if [_strip_bold_markers(cell.text) for cell in row] == header:
             continue
         body.append(cells)
 
@@ -228,10 +242,11 @@ def _render_key_value(grid: list[list[TableCell]]) -> list[str]:
             if items:
                 blocks.append("\n".join(items))
                 items = []
-            blocks.append(f"**{row[0].text}**")
+            blocks.append(f"**{_strip_bold_markers(row[0].text)}**")
             continue
-        key = row[0].text.rstrip(":").strip()
-        value = "<br>".join(row[1].lines)
+        key = _strip_bold_markers(row[0].text).rstrip(":").strip()
+        raw_parts = [_INLINE_BREAK.sub("; ", part).strip() for part in row[1].lines]
+        value = "; ".join(p for p in raw_parts if p)
         if key and value:
             items.append(f"- **{key}:** {value}")
         elif key:
@@ -258,18 +273,18 @@ def _render_layout(grid: list[list[TableCell]]) -> list[str]:
     return blocks
 
 
-def render_table(grid: list[list[TableCell]]) -> list[str]:
+def render_table(grid: list[list[TableCell]], *, bordered: bool = True) -> list[str]:
     """Render a normalized TableCell grid to Markdown blocks."""
     grid = _drop_empty(grid)
     if not grid:
         return []
     caption: list[str] = []
     if len(grid) >= 3 and _full_width(grid[0]):
-        caption = [f"**{grid[0][0].text}**"]
+        caption = [f"**{_strip_bold_markers(grid[0][0].text)}**"]
         grid = _drop_empty(grid[1:])
         if not grid:
             return caption
-    if _is_layout(grid):
+    if _is_layout(grid, bordered=bordered):
         return caption + _render_layout(grid)
     if _is_key_value(grid):
         return caption + _render_key_value(grid)

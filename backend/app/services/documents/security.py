@@ -50,7 +50,6 @@ _BINARY_MAGICS: tuple[bytes, ...] = (
     b"\xce\xfa\xed\xfe",
     b"\xcf\xfa\xed\xfe",
     b"\xca\xfe\xba\xbe",
-    b"MZ",
 )
 
 _EXT_MAP: dict[str, DocumentFormat] = {
@@ -213,7 +212,7 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
         _validate_docx(data)
     elif fmt == "doc":
         is_ole2 = data.startswith(_OLE2_MAGIC)
-        is_rtf = data.lstrip()[:5].lower() == b"{\\rtf"
+        is_rtf = data[:64].lstrip()[:5].lower() == b"{\\rtf"
         if not (is_ole2 or is_rtf):
             raise UnsupportedFormatError("File content does not match DOC (OLE2/RTF) format.")
     elif fmt in ("txt", "md"):
@@ -231,6 +230,8 @@ _ALLOWED_IMAGE_FORMATS: tuple[tuple[str, str, str], ...] = (
     ("GIF", "image/gif", ".gif"),
     ("WEBP", "image/webp", ".webp"),
 )
+_MAX_IMAGE_SIDE = 8192
+_MAX_IMAGE_PIXELS = 25_000_000
 
 
 def _sniff_image_format(raw: bytes) -> tuple[str, str, str] | None:
@@ -260,7 +261,12 @@ def validate_image_bytes(
             if (img.format or "").upper() != expected_fmt:
                 return None
             width, height = img.size
-            if width <= 0 or height <= 0:
+            if (
+                width <= 0
+                or height <= 0
+                or max(width, height) > _MAX_IMAGE_SIDE
+                or width * height > _MAX_IMAGE_PIXELS
+            ):
                 return None
             img.verify()
         return mime_type, ext, width, height

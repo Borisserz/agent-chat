@@ -73,6 +73,7 @@ async def test_convert_doc_timeout_kills_process_group() -> None:
     proc.returncode = None
     proc.pid = 424242
     proc.communicate = AsyncMock(side_effect=slow_communicate)
+    proc.wait = AsyncMock(side_effect=killed.wait)
 
     kill_calls: list[tuple[int, int]] = []
 
@@ -93,6 +94,8 @@ async def test_convert_doc_timeout_kills_process_group() -> None:
             )
         assert exc_info.value.http_status == 504
     assert kill_calls == [(424242, signal.SIGKILL)]
+    proc.wait.assert_awaited_once()
+    assert proc.communicate.await_count == 1
 
 
 async def test_convert_doc_nonzero_exit_raises_corrupt() -> None:

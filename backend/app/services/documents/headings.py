@@ -53,11 +53,13 @@ def heading_level(
     caps = all(c.isupper() for c in letters)
     number = section_number(text)
     if in_list:
-        return 1 if caps else None
+        return 2 if caps else None
     continues = number is not None and _parent_number(number) in known
     if not (bold or continues or (number and caps)):
         return None
-    return _level(number) if number else 1
+    if number:
+        return _level(number)
+    return 2 if caps else 3
 
 
 def split_glued_heading(text: str, *, known: Set[str]) -> tuple[int, str, str] | None:

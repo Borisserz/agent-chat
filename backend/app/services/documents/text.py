@@ -17,17 +17,23 @@ from .types import (
     truncate_markdown,
 )
 
+_UTF32_LE_BOM = b"\xff\xfe\x00\x00"
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 _UTF8_BOM = b"\xef\xbb\xbf"
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
 
 
 def decode_text(raw: bytes) -> str:
-    """Decode bytes in strict order: UTF-16 BOM -> UTF-8 BOM -> UTF-8 -> charset-normalizer."""
+    """Decode bytes in strict order: UTF-32-LE BOM -> UTF-16 BOM -> UTF-8 BOM -> UTF-8 -> charset-normalizer."""
     if not raw:
         raise EmptyDocumentError("Text document is empty.")
 
-    if raw.startswith(_UTF16_BOMS):
+    if raw.startswith(_UTF32_LE_BOM):
+        try:
+            text = raw.decode("utf-32")
+        except UnicodeDecodeError as exc:
+            raise DocumentEncodingError(f"Invalid UTF-32 encoding: {exc}") from exc
+    elif raw.startswith(_UTF16_BOMS):
         try:
             text = raw.decode("utf-16")
         except UnicodeDecodeError as exc:
@@ -63,7 +69,53 @@ def _normalize_txt(text: str) -> str:
 
 
 def _normalize_md(text: str) -> str:
-    return text.strip("\n")
+    """Trim trailing spaces and collapse 4+ consecutive newlines to \\n\\n outside fenced code blocks."""
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    blank_run = 0
+
+    for line in text.split("\n"):
+        if fence_char is not None:
+            out.append(line)
+            stripped = line.lstrip(" ")
+            if (
+                len(line) - len(stripped) <= 3
+                and stripped.startswith(fence_char * fence_len)
+                and stripped.strip(fence_char).strip() == ""
+            ):
+                fence_char = None
+                fence_len = 0
+            blank_run = 0
+            continue
+
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if indent <= 3 and stripped.startswith(("```", "~~~")):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if run >= 3 and (ch == "~" or "`" not in stripped[run:]):
+                if blank_run >= 3:
+                    del out[-(blank_run - 1) :]
+                blank_run = 0
+                fence_char = ch
+                fence_len = run
+                out.append(line)
+                continue
+
+        trimmed = line.rstrip(" \t")
+        if trimmed == "":
+            blank_run += 1
+            out.append("")
+        else:
+            if blank_run >= 3:
+                del out[-(blank_run - 1) :]
+            blank_run = 0
+            out.append(trimmed)
+
+    if blank_run >= 3:
+        del out[-(blank_run - 1) :]
+    return "\n".join(out).strip("\n")
 
 
 def parse_text_sync(

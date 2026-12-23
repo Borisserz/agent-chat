@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 from unittest.mock import patch
 
 import pypdfium2 as pdfium
@@ -187,3 +188,191 @@ async def test_pdf_corrupt_and_encrypted_errors() -> None:
         with pytest.raises(DocumentEncryptedError) as exc_info:
             await parse_document(b"%PDF-1.7\nencrypted", "secret.pdf")
         assert exc_info.value.code == "encrypted_pdf"
+
+
+def _unicode_font_path() -> str:
+    for candidate in (
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    pytest.skip("No Unicode TTF font available on this host")
+
+
+async def test_pdf_headings_code_blocks_lists_xelatex_and_page_markers() -> None:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    pdfmetrics.registerFont(TTFont("TestArialUni", _unicode_font_path()))
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(500, 600))
+
+    # Page 1: large heading, bold subheading, XeLaTeX \u037e, tight bullet & ordered lists, mono code block
+    c.setFont("Helvetica-Bold", 22)
+    c.drawString(40, 560, "System Design")
+    c.setFont("TestArialUni", 11)
+    c.drawString(40, 530, "Introduction line with semicolon\u037e and body copy here.")
+    c.drawString(40, 514, "Second line of normal body prose for median sizing.")
+    c.setFont("Helvetica-Bold", 11)
+    c.drawString(40, 485, "Key Points")
+    c.setFont("TestArialUni", 11)
+    c.drawString(40, 465, "• First bullet item")
+    c.drawString(40, 450, "• Second bullet item")
+    c.drawString(40, 425, "1. Step one")
+    c.drawString(40, 410, "2. Step two")
+    c.setFont("Courier", 10)
+    c.drawString(40, 380, "def greet(name):")
+    c.drawString(64, 366, "return f'hi {name}'")
+    c.showPage()
+
+    # Page 2: second page marker check
+    c.setFont("Helvetica", 11)
+    c.drawString(40, 500, "Page two content that has enough characters to pass triage.")
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "structured.pdf")
+    assert "# System Design" in doc.markdown
+    assert "semicolon;" in doc.markdown
+    assert "\u037e" not in doc.markdown
+    assert "### Key Points" in doc.markdown
+    assert "- First bullet item\n- Second bullet item" in doc.markdown
+    assert "1. Step one\n2. Step two" in doc.markdown
+    assert "```\ndef greet(name):\n    return f'hi {name}'\n```" in doc.markdown
+    assert "<!-- page:2 -->" in doc.markdown
+
+
+async def test_pdf_russian_hyphenation_rejoin() -> None:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font_path = _unicode_font_path()
+    pdfmetrics.registerFont(TTFont("TestArial", font_path))
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(400, 400))
+    c.setFont("TestArial", 11)
+    c.drawString(40, 300, "Современная разра-")
+    c.drawString(40, 286, "ботка систем анализа данных.")
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "ru_hyphen.pdf")
+    assert "разработка" in doc.markdown
+    assert "разра-" not in doc.markdown
+
+
+async def test_pdf_horizontal_rule_table_fallback() -> None:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(500, 400))
+    c.setFont("Helvetica", 10)
+    # 4 horizontal rules, NO vertical rules -> fallback table detector
+    rows = [
+        ("Service", "Latency", "Status"),
+        ("Auth", "12 ms", "OK"),
+        ("Search", "45 ms", "OK"),
+    ]
+    y = 320
+    c.line(40, y + 14, 420, y + 14)
+    for r in rows:
+        c.drawString(50, y, r[0])
+        c.drawString(180, y, r[1])
+        c.drawString(310, y, r[2])
+        c.line(40, y - 6, 420, y - 6)
+        y -= 24
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "hr_table.pdf")
+    assert "| Service | Latency | Status |" in doc.markdown
+    assert "| Auth | 12 ms | OK |" in doc.markdown
+
+
+async def test_pdf_two_column_reading_order() -> None:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(600, 500))
+    c.setFont("Helvetica", 10)
+    # Left column (x=40..220)
+    for idx in range(4):
+        c.drawString(40, 420 - idx * 20, f"LEFT_COL_ITEM_{idx + 1} text")
+    # Right column (x=340..540)
+    for idx in range(4):
+        c.drawString(340, 420 - idx * 20, f"RIGHT_COL_ITEM_{idx + 1} text")
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "two_col.pdf")
+    assert doc.markdown.index("LEFT_COL_ITEM_4") < doc.markdown.index("RIGHT_COL_ITEM_1")
+
+
+async def test_pdf_banner_image_dedup_and_hf_stripping_with_top_logo() -> None:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(400, 500))
+    banner = Image.new("RGB", (200, 70), (20, 60, 140))
+    content_fig = Image.new("RGB", (100, 80), (200, 80, 40))
+
+    for p in range(1, 5):
+        # Repeating top margin banner image on all 4 pages
+        c.drawInlineImage(banner, 40, 430, width=200, height=60)
+        # Running header text below the top logo (still inside top 14%)
+        c.setFont("Helvetica", 9)
+        c.drawString(40, 435, "INVITRO Lab Report Header")
+        c.setFont("Helvetica", 11)
+        c.drawString(40, 260, f"Unique body line for laboratory page {p} content.")
+        if p == 2:
+            # Unique body figure on page 2 MUST be preserved!
+            c.drawInlineImage(content_fig, 120, 140, width=100, height=80)
+        c.setFont("Helvetica", 9)
+        c.drawString(40, 20, f"Page {p} of 4")
+        c.showPage()
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "banners.pdf")
+    assert "INVITRO Lab Report Header" not in doc.markdown
+    assert "Page 1 of 4" not in doc.markdown
+    # Repeating banner stripped across 4/4 pages; only unique page-2 figure survives
+    assert len(doc.images) == 1
+    assert doc.images[0].page == 2
+    assert "<!-- page:2 -->" in doc.markdown
+
+
+async def test_pdf_toc_leaders_and_mixed_bold_line_guard() -> None:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(500, 450))
+    c.setFont("Helvetica", 11)
+    c.drawString(40, 390, "1 Introduction . . . . . . . . . . . . . . . 1")
+    c.drawString(40, 376, "2 Architecture . . . . . . . . . . . . . . . 3")
+    c.drawString(40, 362, "3 Deployment . . . . . . . . . . . . . . . . 7")
+    # Mixed bold question + regular answer on same line (~70% bold) must NOT become a heading
+    t = c.beginText(40, 320)
+    t.setFont("Helvetica-Bold", 11)
+    t.textOut("What happens with four consumers? ")
+    t.setFont("Helvetica", 11)
+    t.textOut("One stays idle-")
+    c.drawText(t)
+    c.drawString(40, 306, "waiting for rebalance.")
+    # Tightly spaced words must stay separated under x_tolerance=2
+    c.drawString(40, 270, "Normal body text with standard spaces between words.")
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "toc_and_bold.pdf")
+    assert "1 Introduction . . . . . . . . . . . . . . . 1\n\n2 Architecture" in doc.markdown
+    assert "### What happens" not in doc.markdown
+    assert "What happens with four consumers?" in doc.markdown
+    assert "idlewaiting" in doc.markdown
+    assert "standard spaces between words." in doc.markdown
+
+
+def test_pdf_foreign_bitmap_not_closed() -> None:
+    from unittest.mock import MagicMock
+
+    from app.services.documents.pdf import _close_owned_bitmap
+
+    foreign = MagicMock()
+    foreign._is_foreign = True
+    _close_owned_bitmap(foreign)
+    foreign.close.assert_not_called()
+
+    owned = MagicMock()
+    owned._is_foreign = False
+    _close_owned_bitmap(owned)
+    owned.close.assert_called_once()

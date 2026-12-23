@@ -79,10 +79,64 @@ def test_headings_and_captions_ru_and_en() -> None:
     assert heading_level("", bold=True, in_list=False) is None
     assert heading_level("Table 1. Summary", bold=True, in_list=False) is None
     assert heading_level("1.2 Subtopic", bold=False, in_list=False, known={"1"}) == 2
+    assert heading_level("Summary Notes", bold=True, in_list=False) == 3
+    assert heading_level("SUMMARY NOTES", bold=True, in_list=False) == 2
     assert split_glued_heading("", known={"2.1"}) is None
     assert split_glued_heading(
         "2.1.1 Architecture. Body starts here.", known={"2.1"}
     ) == (3, "2.1.1 Architecture", "Body starts here.")
+
+
+def test_render_table_crosstab_and_kv_no_br_and_header_bold_strip() -> None:
+    # Cross-tab with empty (0,0) corner and sparse cells must remain a table, not layout prose
+    crosstab = [
+        [TableCell((), origin=(0, 0)), TableCell(("**Q1**",), bold=True, origin=(0, 1)), TableCell(("**Q2**",), bold=True, origin=(0, 2))],
+        [TableCell(("Team A",), origin=(1, 0)), TableCell(("Yes",), origin=(1, 1)), TableCell((), origin=(1, 2))],
+        [TableCell(("Team B",), origin=(2, 0)), TableCell((), origin=(2, 1)), TableCell((), origin=(2, 2))],
+    ]
+    ct_out = render_table(crosstab, bordered=True)
+    assert len(ct_out) == 1
+    assert ct_out[0].startswith("|  | Q1 | Q2 |")
+    assert "**Q1**" not in ct_out[0]
+
+    # Key-value bullets must not contain raw <br>
+    kv_multi = [
+        [TableCell(("**Env**",), origin=(0, 0)), TableCell(("line 1", "line 2"), origin=(0, 1))],
+        [TableCell(("Region",), origin=(1, 0)), TableCell(("eu-west",), origin=(1, 1))],
+    ]
+    kv_out = render_table(kv_multi)
+    assert "<br>" not in kv_out[0]
+    assert "- **Env:** line 1; line 2" in kv_out[0]
+
+
+def test_numbering_num_style_link() -> None:
+    numbering_xml = b"""
+    <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:abstractNum w:abstractNumId="10">
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+      </w:abstractNum>
+      <w:abstractNum w:abstractNumId="20">
+        <w:numStyleLink w:val="MyNumStyle"/>
+      </w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="10"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="20"/></w:num>
+    </w:numbering>
+    """
+    styles_xml = b"""
+    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:style w:type="numbering" w:styleId="MyNumStyle">
+        <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+      </w:style>
+    </w:styles>
+    """
+    num = Numbering(numbering_xml, styles_xml)
+    p = safe_xml_frombytes(
+        b'<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b'<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>'
+        b'<w:r><w:t>Linked</w:t></w:r></w:p>'
+    )
+    assert num.marker_with_level(p) == ("1.", 0)
+    assert num.marker_with_level(p) == ("2.", 0)
 
 
 def test_numbering_malformed_ooxml_bounds_and_xml_security() -> None:

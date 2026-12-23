@@ -17,6 +17,7 @@ from .docx import DocxExtractor
 from .types import (
     DocumentCorruptError,
     DocumentTimeoutError,
+    DocumentTooLargeError,
     LibreOfficeNotFoundError,
     ParsedDocument,
     ParseLimits,
@@ -96,6 +97,16 @@ def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
             pass
 
 
+def _read_converted_docx(path: Path, max_bytes: int, filename: str) -> bytes:
+    """Enforce output size limit before reading converted DOCX bytes into memory."""
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise DocumentTooLargeError(
+            f"Converted DOCX for '{filename}' ({size} bytes) exceeds limit ({max_bytes} bytes)."
+        )
+    return path.read_bytes()
+
+
 async def convert_doc_to_docx_bytes(
     data: bytes, *, filename: str, limits: ParseLimits
 ) -> bytes:
@@ -110,10 +121,10 @@ async def convert_doc_to_docx_bytes(
     async with sem:
         with tempfile.TemporaryDirectory(prefix="doc-convert-") as tmp_str:
             tmp_dir = Path(tmp_str)
-            ext = ".rtf" if data.lstrip()[:5].lower() == b"{\\rtf" else ".doc"
+            ext = ".rtf" if data[:64].lstrip()[:5].lower() == b"{\\rtf" else ".doc"
             stem = uuid.uuid4().hex
             src = tmp_dir / f"{stem}{ext}"
-            src.write_bytes(data)
+            await asyncio.to_thread(src.write_bytes, data)
 
             profile = (tmp_dir / ".lo-profile").resolve()
             cmd = [
@@ -144,17 +155,15 @@ async def convert_doc_to_docx_bytes(
                 )
             except (TimeoutError, asyncio.TimeoutError) as exc:
                 _kill_process_tree(proc)
-                try:
-                    await asyncio.wait_for(asyncio.shield(proc.communicate()), timeout=2.0)
-                except Exception:
-                    pass
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
                 raise DocumentTimeoutError(
                     f"LibreOffice conversion timed out for '{filename}'."
                 ) from exc
             except asyncio.CancelledError:
                 _kill_process_tree(proc)
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(asyncio.shield(proc.communicate()), timeout=2.0)
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
                 raise
 
             expected = tmp_dir / f"{stem}.docx"
@@ -167,7 +176,9 @@ async def convert_doc_to_docx_bytes(
                 raise DocumentCorruptError(
                     f"Failed to convert '{filename}' via LibreOffice: {detail}"
                 )
-            return expected.read_bytes()
+            return await asyncio.to_thread(
+                _read_converted_docx, expected, limits.max_file_bytes * 2, filename
+            )
 
 
 class DocExtractor:

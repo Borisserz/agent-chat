@@ -25,10 +25,14 @@ async def test_utf8_and_utf8_bom_and_cp1251() -> None:
     assert "Тестовый документ" in cp_doc.markdown
 
 
-async def test_utf16_bom() -> None:
+async def test_utf16_and_utf32_bom() -> None:
     raw = "UTF-16 Привет".encode("utf-16")
     doc = await parse_document(raw, "wide.txt")
     assert doc.markdown == "UTF-16 Привет"
+
+    raw32 = "UTF-32 Привет".encode("utf-32-le")
+    doc32 = await parse_document(b"\xff\xfe\x00\x00" + raw32, "wide32.txt")
+    assert doc32.markdown == "UTF-32 Привет"
 
 
 def test_decode_text_invalid_utf16_and_nul() -> None:
@@ -40,18 +44,22 @@ def test_decode_text_invalid_utf16_and_nul() -> None:
 
 async def test_markdown_passthrough_preserves_indentation_and_fences() -> None:
     md = (
-        "# Heading\r\n\r\n"
+        "# Heading   \r\n\r\n"
         "```python\r\n"
-        "def foo():\r\n"
+        "def foo():   \r\n"
         "    return 1\r\n"
-        "```\r\n\r\n"
+        "```\r\n\r\n\r\n\r\n"
         "    indented line   \r\n\r\n\r\n"
         "| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n"
     )
     doc = await parse_document(md.encode("utf-8"), "doc.md")
     assert doc.format == "md"
-    assert "    return 1" in doc.markdown
-    assert "    indented line   " in doc.markdown
+    assert "# Heading\n" in doc.markdown
+    # Trailing spaces inside fenced code blocks preserved verbatim
+    assert "def foo():   \n    return 1" in doc.markdown
+    # 4+ newlines outside fence collapsed to \n\n
+    assert "```\n\n    indented line" in doc.markdown
+    assert "    indented line   " not in doc.markdown
     assert "| A | B |" in doc.markdown
 
 

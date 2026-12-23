@@ -182,3 +182,90 @@ async def test_docx_empty_and_xxe_and_truncation() -> None:
     doc = await parse_document(_wrap_docx(long_xml), "long.docx", limits=ParseLimits(max_parsed_chars=20))
     assert len(doc.markdown) == 20
     assert any(w.code == "content_truncated" for w in doc.warnings)
+
+
+async def test_docx_coalesced_runs_tight_lists_empty_numbering_mono_and_pagebreak() -> None:
+    numbering_xml = (
+        f'<w:numbering xmlns:w="{_W}">'
+        '<w:abstractNum w:abstractNumId="0">'
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>'
+        '</w:abstractNum>'
+        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+        '</w:numbering>'
+    ).encode("utf-8")
+    styles_xml = (
+        f'<w:styles xmlns:w="{_W}">'
+        '<w:style w:type="paragraph" w:styleId="BoldSub"><w:rPr><w:b/></w:rPr></w:style>'
+        '</w:styles>'
+    ).encode("utf-8")
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}">'
+        '<w:body>'
+        # Coalesced adjacent bold runs and bold+italic next to bold inside prose
+        '<w:p>'
+        '<w:r><w:rPr><w:b/></w:rPr><w:t>Pro</w:t></w:r>'
+        '<w:r><w:rPr><w:b/></w:rPr><w:t>ject</w:t></w:r>'
+        '<w:r><w:t> </w:t></w:r>'
+        '<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>a</w:t></w:r>'
+        '<w:r><w:rPr><w:b/></w:rPr><w:t> b</w:t></w:r>'
+        '<w:r><w:t> plain.</w:t></w:r>'
+        '</w:p>'
+        # Style-inherited bold heading
+        '<w:p><w:pPr><w:pStyle w:val="BoldSub"/></w:pPr><w:r><w:t>Style Heading</w:t></w:r></w:p>'
+        # Tight numbered list with empty paragraph in between that must NOT bump counter to 3
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>'
+        # Consecutive monospace paragraphs merged into fenced code block with indentation preserved
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Courier New"/></w:rPr><w:t>def hello():</w:t></w:r></w:p>'
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Courier New"/></w:rPr><w:t xml:space="preserve">    return `ok`</w:t></w:r></w:p>'
+        # Inline page break splits into two separate paragraph blocks
+        '<w:p><w:r><w:t>Before break</w:t><w:br w:type="page"/><w:t>After break</w:t></w:r></w:p>'
+        '</w:body></w:document>'
+    ).encode("utf-8")
+
+    ct = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        b'<Default Extension="xml" ContentType="application/xml"/>'
+        b'<Override PartName="/word/document.xml" '
+        b'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        b'</Types>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", ct)
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/numbering.xml", numbering_xml)
+        zf.writestr("word/styles.xml", styles_xml)
+
+    doc = await parse_document(buf.getvalue(), "rich.docx")
+    assert "**Project**" in doc.markdown
+    assert "**Pro****ject**" not in doc.markdown
+    assert "***a*** **b**" in doc.markdown
+    assert "### Style Heading" in doc.markdown
+    assert "1. First\n2. Second" in doc.markdown
+    assert "```\ndef hello():\n    return `ok`\n```" in doc.markdown
+    assert "Before break\n\nAfter break" in doc.markdown
+
+
+def test_omml_to_latex_unit() -> None:
+    from app.services.documents.omml import render_omml
+    from app.services.documents.security import safe_xml_frombytes
+
+    ns = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    node = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}">'
+        '<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr>'
+        '<m:sub><m:r><m:t>i=1</m:t></m:r></m:sub>'
+        '<m:sup><m:r><m:t>n</m:t></m:r></m:sup>'
+        '<m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e>'
+        '</m:nary>'
+        '</m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(node) == r"\sum_{i=1}^{n} {x}^{2}"
+
+    rad = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad></m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(rad) == r"\sqrt[3]{y}"

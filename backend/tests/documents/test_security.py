@@ -125,13 +125,15 @@ def test_magic_byte_mismatches_and_binary_text() -> None:
         b"\x89PNG\r\n\x1a\npng",
         b"\xff\xd8\xff\xe0jpeg",
         b"\x7fELFbin",
-        b"MZwin",
+        b"MZ\x90\x00\x03\x00\x00\x00",
         b"hello\x00world",
         b"\x01\x02\x03\x04" * 20,
     ):
         with pytest.raises(UnsupportedFormatError):
             detect_and_validate(payload, "disguised.txt", limits)
 
+    # Valid text starting with "MZ-" must be accepted (no bare MZ magic block)
+    assert detect_and_validate(b"MZ-100 inventory code\n", "codes.txt", limits) == "txt"
     # Valid UTF-16 BOM is allowed past raw NUL check
     assert detect_and_validate("Привет".encode("utf-16"), "utf16.txt", limits) == "txt"
 
@@ -188,3 +190,9 @@ def test_validate_image_bytes() -> None:
     assert validate_image_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', 100_000) is None
     assert validate_image_bytes(_make_image("BMP", (16, 16)), 100_000) is None
     assert validate_image_bytes(b"\x89PNG\r\n\x1a\ncorrupt", 100_000) is None
+
+    # Pixel-bomb dimensions rejected (side > 8192)
+    bomb = _make_image("PNG", (8193, 1))
+    assert validate_image_bytes(bomb, 5_000_000) is None
+    area_bomb = _make_image("PNG", (5100, 5100))
+    assert validate_image_bytes(area_bomb, 5_000_000) is None
