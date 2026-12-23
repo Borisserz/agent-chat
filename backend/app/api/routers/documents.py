@@ -185,7 +185,7 @@ async def download_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    doc = await get_accessible_document(db, user, document_id)
+    doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     storage_key = doc.storage_key
@@ -210,7 +210,7 @@ async def preview_image_document(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    doc = await get_accessible_document(db, user, document_id)
+    doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     if doc.kind != "image":
@@ -247,7 +247,7 @@ async def get_document_image(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    doc = await get_accessible_document(db, user, document_id)
+    doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     if doc.kind == "image":
@@ -276,14 +276,14 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     user_id = user.id
-    doc = await get_user_document(db, user_id, document_id)
+    doc = await get_user_document(db, user_id, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     chat_id = doc.chat_id
     await db.rollback()
     deleted = False
     async with chat_advisory_lock(chat_id):
-        live_doc = await get_user_document(db, user_id, document_id)
+        live_doc = await get_user_document(db, user_id, document_id, include_markdown=False)
         if live_doc is not None:
             await delete_user_document(db, live_doc, get_document_storage())
             deleted = True
