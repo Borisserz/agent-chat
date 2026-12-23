@@ -20,6 +20,7 @@ from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
 from app.services.documents.service import (
     build_document_context_block,
+    effective_document_context_budget,
     unbind_documents_from_seq,
     validate_and_bind_documents,
 )
@@ -244,12 +245,16 @@ class GenerationHub:
                         live_chat,
                         title=derive_chat_title(title_source),
                     )
+                    doc_budget = effective_document_context_budget(
+                        get_settings().document_context_max_tokens,
+                        settings.model_context_window,
+                    )
                     doc_ctx_text, doc_prompt_tokens = await build_document_context_block(
                         stream_db,
                         chat_id,
-                        get_settings().document_context_max_tokens,
+                        doc_budget,
+                        priority_document_ids=generation.document_ids,
                     )
-                    active_document_context.set(doc_ctx_text)
                     generation.ready.set()
                     await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
 

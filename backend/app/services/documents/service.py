@@ -14,8 +14,10 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.config import get_settings
+from app.core.locks import chat_advisory_lock
 from app.models.chat import Chat
 from app.models.document import Document
 from app.models.user import User
@@ -30,6 +32,7 @@ logger = logging.getLogger(__name__)
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _SPLIT_DIRS_RE = re.compile(r"[\\/]")
 
+_MIN_TRUNCATED_BODY_TOKENS = 16
 _TRUNCATION_SUFFIX = "\n...[содержимое обрезано под лимит контекста]"
 _CONTEXT_HEADER = (
     "В этом чате прикреплены документы. "
@@ -79,6 +82,11 @@ class DocumentServiceError(Exception):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+def effective_document_context_budget(configured_max: int, model_context_window: int) -> int:
+    """Clamp configured document context budget to 60% of the active model context window."""
+    return min(configured_max, max(0, int(model_context_window * 0.6)))
 
 
 def localize_parse_error(code: str, fallback: str = "") -> str:
@@ -225,30 +233,49 @@ async def ingest_chat_document(
             await asyncio.to_thread(storage.put, key, payload)
             written_keys.append(key)
 
-        doc = Document(
-            id=doc_id,
-            chat_id=chat.id,
-            user_id=user.id,
-            message_seq=None,
-            original_filename=display_name,
-            ext=ext,
-            mime_type=mime_type,
-            size_bytes=len(data),
-            sha256=sha256_hex,
-            storage_key=storage_key,
-            status="ready",
-            parsed_markdown=final_markdown,
-            char_count=parsed.char_count,
-            token_estimate=token_estimate,
-            page_count=parsed.page_count if parsed.page_count > 0 else None,
-            warnings=warnings_payload,
-            images=images_payload,
-            created_at=datetime.now(timezone.utc),
-        )
-        db.add(doc)
-        await db.commit()
-        await db.refresh(doc)
-        return doc
+        async with chat_advisory_lock(chat.id):
+            live_chat_id = await db.scalar(
+                select(Chat.id).where(Chat.id == chat.id, Chat.deleted_at.is_(None))
+            )
+            if live_chat_id is None:
+                raise DocumentServiceError(
+                    404,
+                    "chat_not_found",
+                    "Чат не найден.",
+                )
+            current_count = await db.scalar(
+                select(func.count(Document.id)).where(Document.chat_id == chat.id)
+            )
+            if (current_count or 0) >= settings.upload_max_files_per_chat:
+                raise DocumentServiceError(
+                    409,
+                    "chat_file_limit",
+                    f"Достигнут лимит файлов для чата ({settings.upload_max_files_per_chat}).",
+                )
+            doc = Document(
+                id=doc_id,
+                chat_id=chat.id,
+                user_id=user.id,
+                message_seq=None,
+                original_filename=display_name,
+                ext=ext,
+                mime_type=mime_type,
+                size_bytes=len(data),
+                sha256=sha256_hex,
+                storage_key=storage_key,
+                status="ready",
+                parsed_markdown=final_markdown,
+                char_count=parsed.char_count,
+                token_estimate=token_estimate,
+                page_count=parsed.page_count if parsed.page_count > 0 else None,
+                warnings=warnings_payload,
+                images=images_payload,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(doc)
+            await db.commit()
+            await db.refresh(doc)
+            return doc
     except Exception:
         await db.rollback()
         for key in written_keys:
@@ -265,9 +292,10 @@ async def ingest_chat_document(
 
 
 async def list_chat_documents(db: AsyncSession, chat_id: uuid.UUID) -> list[Document]:
-    """Return all documents attached to a chat ordered by upload time."""
+    """Return all documents attached to a chat ordered by upload time without markdown bodies."""
     result = await db.scalars(
         select(Document)
+        .options(defer(Document.parsed_markdown))
         .where(Document.chat_id == chat_id)
         .order_by(Document.created_at.asc(), Document.id.asc())
     )
@@ -391,19 +419,55 @@ async def unbind_documents_from_seq(
 def _truncate_text_to_tokens(text: str, max_tokens: int) -> str:
     if max_tokens <= 0 or not text:
         return ""
-    if estimate_document_tokens(text) <= max_tokens:
+    current_tokens = estimate_document_tokens(text)
+    if current_tokens <= max_tokens:
         return text
-    # Binary search longest prefix fitting within max_tokens.
-    lo, hi = 0, len(text)
-    best = 0
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        if estimate_document_tokens(text[:mid]) <= max_tokens:
-            best = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return text[:best].rstrip()
+    # Fast O(1) linear char-ratio slice with at most two small corrections.
+    cut = max(1, int(len(text) * (max_tokens / current_tokens)))
+    candidate = text[:cut].rstrip()
+    for _ in range(2):
+        est = estimate_document_tokens(candidate)
+        if est <= max_tokens or len(candidate) <= 1:
+            break
+        cut = max(1, int(len(candidate) * (max_tokens / est)) - 1)
+        candidate = candidate[:cut].rstrip()
+    return candidate
+
+
+def _allocate_budgets(
+    needs: list[int],
+    min_needs: list[int],
+    total_budget: int,
+) -> list[int]:
+    """Allocate tokens fairly across priority-ordered docs with surplus redistribution."""
+    if not needs or total_budget <= 0:
+        return [0] * len(needs)
+
+    keep = list(range(len(needs)))
+    while keep and sum(min_needs[i] for i in keep) + max(0, len(keep) - 1) > total_budget:
+        keep.pop()
+    if not keep:
+        return [0] * len(needs)
+
+    alloc = [0] * len(needs)
+    pool = total_budget - max(0, len(keep) - 1)
+    active = list(keep)
+    while active:
+        share = pool // len(active)
+        if share <= 0:
+            break
+        fitted = [i for i in active if needs[i] <= share]
+        if not fitted:
+            rem = pool - share * len(active)
+            for pos, idx in enumerate(active):
+                alloc[idx] = share + (1 if pos < rem else 0)
+            break
+        for idx in fitted:
+            alloc[idx] = needs[idx]
+            pool -= needs[idx]
+        fitted_set = set(fitted)
+        active = [i for i in active if i not in fitted_set]
+    return alloc
 
 
 def _format_document_xml(
@@ -428,9 +492,13 @@ def _format_document_xml(
 
 
 async def build_document_context_block(
-    db: AsyncSession, chat_id: uuid.UUID, max_tokens: int
+    db: AsyncSession,
+    chat_id: uuid.UUID,
+    max_tokens: int,
+    *,
+    priority_document_ids: list[uuid.UUID] | tuple[uuid.UUID, ...] | set[uuid.UUID] | None = None,
 ) -> tuple[str, int]:
-    """Pack all ready chat documents into an XML-delimited LLM system context block."""
+    """Pack ready chat documents into an XML-delimited LLM system context block."""
     if max_tokens <= 0:
         return "", 0
     rows = list(
@@ -448,14 +516,22 @@ async def build_document_context_block(
     if remaining <= 0:
         return "", 0
 
-    blocks: list[str] = []
-    for doc in rows:
+    priority_set = set(priority_document_ids or ())
+    ordered_rows = [
+        doc
+        for _, doc in sorted(
+            enumerate(rows),
+            key=lambda item: (0 if item[1].id in priority_set else 1, item[0]),
+        )
+    ]
+
+    prepared: list[tuple[Document, str, str, int, str, int, int]] = []
+    for doc in ordered_rows:
         clean_body = clean_markdown_for_llm(doc.parsed_markdown or "").strip()
         if not clean_body:
             continue
         doc_type = doc.ext.lstrip(".").lower()
         image_count = len(doc.images or [])
-
         full_block = _format_document_xml(
             name=doc.original_filename,
             doc_type=doc_type,
@@ -465,12 +541,6 @@ async def build_document_context_block(
             body=clean_body,
         )
         full_tokens = estimate_document_tokens(full_block)
-        if full_tokens <= remaining:
-            blocks.append(full_block)
-            remaining -= full_tokens
-            continue
-
-        # Not enough room for full document; truncate its tail if there is space for tags + text.
         empty_truncated_block = _format_document_xml(
             name=doc.original_filename,
             doc_type=doc_type,
@@ -479,22 +549,42 @@ async def build_document_context_block(
             truncated=True,
             body=_TRUNCATION_SUFFIX.lstrip("\n"),
         )
-        overhead = estimate_document_tokens(empty_truncated_block) + 4
-        body_budget = remaining - overhead
-        if body_budget >= 16:
-            trimmed = _truncate_text_to_tokens(clean_body, body_budget)
-            if trimmed:
-                blocks.append(
-                    _format_document_xml(
-                        name=doc.original_filename,
-                        doc_type=doc_type,
-                        pages=doc.page_count,
-                        images=image_count,
-                        truncated=True,
-                        body=f"{trimmed}{_TRUNCATION_SUFFIX}",
-                    )
-                )
-        break
+        trunc_overhead = estimate_document_tokens(empty_truncated_block) + 4
+        prepared.append(
+            (doc, clean_body, doc_type, image_count, full_block, full_tokens, trunc_overhead)
+        )
+
+    if not prepared:
+        return "", 0
+
+    needs = [item[5] for item in prepared]
+    min_needs = [min(item[5], item[6] + _MIN_TRUNCATED_BODY_TOKENS) for item in prepared]
+    allocations = _allocate_budgets(needs, min_needs, remaining)
+
+    blocks: list[str] = []
+    for item, budget in zip(prepared, allocations):
+        if budget <= 0:
+            continue
+        doc, clean_body, doc_type, image_count, full_block, full_tokens, trunc_overhead = item
+        if full_tokens <= budget:
+            blocks.append(full_block)
+            continue
+        body_budget = budget - trunc_overhead
+        if body_budget < _MIN_TRUNCATED_BODY_TOKENS:
+            continue
+        trimmed = _truncate_text_to_tokens(clean_body, body_budget)
+        if not trimmed:
+            continue
+        blocks.append(
+            _format_document_xml(
+                name=doc.original_filename,
+                doc_type=doc_type,
+                pages=doc.page_count,
+                images=image_count,
+                truncated=True,
+                body=f"{trimmed}{_TRUNCATION_SUFFIX}",
+            )
+        )
 
     if not blocks:
         return "", 0

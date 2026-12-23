@@ -39,15 +39,13 @@ def build_graph(checkpointer: BaseCheckpointSaver):
     async def agent(state: State) -> dict:
         assembled: Any = None
         prompt_messages: list[Any] = list(state["messages"])
-        system_messages: list[SystemMessage] = []
-        system_prompt = settings.system_prompt.strip()
-        if system_prompt:
-            system_messages.append(SystemMessage(content=system_prompt))
-        doc_ctx = active_document_context.get().strip()
-        if doc_ctx:
-            system_messages.append(SystemMessage(content=doc_ctx))
-        if system_messages:
-            prompt_messages = [*system_messages, *prompt_messages]
+        system_parts = [
+            part
+            for part in (settings.system_prompt.strip(), active_document_context.get().strip())
+            if part
+        ]
+        if system_parts:
+            prompt_messages = [SystemMessage(content="\n\n".join(system_parts)), *prompt_messages]
         stream = model.astream(prompt_messages)
         iterator = stream.__aiter__()
         cancelled = False

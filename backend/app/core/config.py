@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     upload_rate_window_seconds: int = 60
     document_max_parsed_chars: int = 500_000
     document_context_max_tokens: int = 24_000
-    document_parse_timeout_seconds: float = 60.0
+    document_parse_timeout_seconds: float = Field(default=60.0, gt=0)
     document_libreoffice_concurrency: int = 2
     document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md"
 
@@ -80,6 +80,12 @@ class Settings(BaseSettings):
             raise ValueError("temperature must be between 0 and 2")
         return value
 
+    @field_validator("upload_dir")
+    @classmethod
+    def validate_upload_dir(cls, value: str) -> str:
+        cleaned = value.strip()
+        return cleaned or str(REPO_ROOT / "data" / "uploads")
+
     @field_validator(
         "message_max_length",
         "search_hit_limit",
@@ -96,6 +102,7 @@ class Settings(BaseSettings):
         "upload_max_files_per_chat",
         "upload_max_pages",
         "upload_rate_limit",
+        "upload_rate_window_seconds",
         "document_max_parsed_chars",
         "document_context_max_tokens",
         "document_libreoffice_concurrency",

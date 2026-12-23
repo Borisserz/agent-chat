@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.locks import chat_advisory_lock, try_chat_advisory_lock
 from app.core.pagination import clamp_limit
+from app.core.runtime import get_runtime
 from app.models.user import User
 from app.schemas.chat import (
     ChatCreateRequest,
@@ -25,7 +26,10 @@ from app.services.chats import (
     list_user_chats,
     soft_delete_user_chat,
 )
-from app.services.documents.service import list_chat_documents
+from app.services.documents.service import (
+    effective_document_context_budget,
+    list_chat_documents,
+)
 from app.services.folders import get_user_folder
 from app.services.generation import GenerationHub
 from app.services.messages import (
@@ -60,6 +64,16 @@ async def _chat_detail(
     for doc_pub in public_docs:
         if doc_pub.message_seq is not None:
             docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
+    context_tokens = context_tokens_for_messages(stored, usage)
+    if not context_tokens and docs:
+        doc_budget = effective_document_context_budget(
+            get_settings().document_context_max_tokens,
+            get_runtime().model_context_window,
+        )
+        context_tokens = min(
+            sum(doc.token_estimate for doc in docs if doc.status == "ready"),
+            doc_budget,
+        )
     return ChatDetail(
         **ChatPublic.model_validate(chat).model_dump(),
         messages=messages_to_public(stored, docs_by_seq=docs_by_seq),
@@ -68,7 +82,7 @@ async def _chat_detail(
         last_prompt_tokens=usage.prompt_tokens if usage else None,
         last_completion_tokens=usage.completion_tokens if usage else None,
         last_total_tokens=usage.total_tokens if usage else None,
-        context_tokens=context_tokens_for_messages(stored, usage),
+        context_tokens=context_tokens,
         next_message_cursor=next_message_cursor,
     )
 

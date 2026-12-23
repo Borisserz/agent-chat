@@ -30,7 +30,11 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.main import create_app
 from app.models.document import Document
-from app.services.documents.service import build_document_context_block, sanitize_display_filename
+from app.services.documents.service import (
+    build_document_context_block,
+    effective_document_context_budget,
+    sanitize_display_filename,
+)
 from app.services.documents.storage import LocalDocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
 
@@ -220,12 +224,21 @@ def test_tokens_and_clean_markdown_for_llm() -> None:
     assert cyr_tokens >= lat_tokens
     assert estimate_document_tokens("   ") == 0
 
-    raw = "Intro ![Схема архитектуры](/api/documents/1234/images/img-1) and ![Рис](doc-image://img-2)"
+    raw = (
+        "<!-- page:2 -->\n<!-- slide:5 -->\n<!-- sheet:Q1 Summary -->\n"
+        "Intro ![Схема архитектуры](/api/documents/1234/images/img-1) and ![Рис](doc-image://img-2)"
+    )
     cleaned = clean_markdown_for_llm(raw)
     assert "/api/documents/" not in cleaned
     assert "doc-image://" not in cleaned
     assert "[Изображение: Схема архитектуры]" in cleaned
     assert "[Изображение: Рис]" in cleaned
+    assert "[Страница 2]" in cleaned
+    assert "[Слайд 5]" in cleaned
+    assert "[Лист: Q1 Summary]" in cleaned
+    assert "<!-- page:2 -->" not in cleaned
+    assert "<!-- slide:5 -->" not in cleaned
+    assert "<!-- sheet:Q1 Summary -->" not in cleaned
 
 
 def test_sanitize_display_filename() -> None:
@@ -669,3 +682,143 @@ async def test_build_document_context_block_truncation(upload_dir: Path) -> None
     assert 'truncated="true"' in text_block
     assert "...[содержимое обрезано под лимит контекста]" in text_block
     assert 0 < est <= 180
+
+
+async def test_build_graph_merges_system_prompt_and_document_context_into_single_message() -> None:
+    received_prompts: list[list[Any]] = []
+
+    class FakeModel:
+        def astream(self, messages: list[Any]):
+            received_prompts.append(list(messages))
+
+            async def _gen():
+                yield AIMessageChunk(content="OK")
+
+            return _gen()
+
+    runtime = MagicMock()
+    runtime.model_name = "test-model"
+    runtime.model_api_key = "test-key"
+    runtime.model_path = "http://127.0.0.1:1234/v1"
+    runtime.system_prompt = "Отвечай кратко и по делу."
+
+    saver = InMemorySaver()
+    with patch("app.agent.graph.get_runtime", return_value=runtime), patch(
+        "app.agent.graph.ChatOpenAI", return_value=FakeModel()
+    ):
+        graph = build_graph(saver)
+
+    doc_ctx = '<document name="b.txt" type="txt" pages="" images="0" truncated="false">\nФакт 99\n</document>'
+    config = {"configurable": {"thread_id": "unit-single-system-thread"}}
+    token = active_document_context.set(doc_ctx)
+    try:
+        async for _ in graph.astream(
+            {"messages": [{"role": "user", "content": "Привет"}]},
+            config,
+            stream_mode=["messages"],
+        ):
+            pass
+    finally:
+        active_document_context.reset(token)
+
+    assert len(received_prompts) == 1
+    prompt = received_prompts[0]
+    system_msgs = [m for m in prompt if isinstance(m, SystemMessage)]
+    assert len(system_msgs) == 1
+    assert system_msgs[0].content == f"Отвечай кратко и по делу.\n\n{doc_ctx}"
+    assert isinstance(prompt[0], SystemMessage)
+    assert isinstance(prompt[1], HumanMessage)
+
+
+def test_effective_document_context_budget_clamps_to_model_window() -> None:
+    assert effective_document_context_budget(24_000, 8_000) == 4_800
+    assert effective_document_context_budget(24_000, 100_000) == 24_000
+    assert effective_document_context_budget(24_000, 0) == 0
+
+
+async def test_build_document_context_block_prioritizes_new_small_doc(upload_dir: Path) -> None:
+    chat_id = uuid4()
+    user_id = uuid4()
+    big_old = Document(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="huge_old.txt",
+        ext=".txt",
+        mime_type="text/plain; charset=utf-8",
+        size_bytes=5000,
+        sha256="b" * 64,
+        storage_key=f"{chat_id}/huge_old.txt",
+        status="ready",
+        parsed_markdown="Очень длинный старый отчёт с множеством строк. " * 300,
+        char_count=14000,
+        token_estimate=5000,
+        page_count=10,
+        warnings=[],
+        images=[],
+    )
+    small_new = Document(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="fresh_note.txt",
+        ext=".txt",
+        mime_type="text/plain; charset=utf-8",
+        size_bytes=120,
+        sha256="c" * 64,
+        storage_key=f"{chat_id}/fresh_note.txt",
+        status="ready",
+        parsed_markdown="Критически важный новый факт: код запуска 7742.",
+        char_count=47,
+        token_estimate=25,
+        page_count=1,
+        warnings=[],
+        images=[],
+    )
+    async with AsyncSessionLocal() as db:
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [big_old, small_new]
+            text_block, est = await build_document_context_block(
+                db,
+                chat_id,
+                max_tokens=300,
+                priority_document_ids=[small_new.id],
+            )
+    assert '<document name="fresh_note.txt"' in text_block
+    assert 'truncated="false"' in text_block.split("</document>")[0]
+    assert "7742" in text_block
+    assert '<document name="huge_old.txt"' in text_block
+    assert 'truncated="true"' in text_block
+    assert "...[содержимое обрезано под лимит контекста]" in text_block
+    assert text_block.index("fresh_note.txt") < text_block.index("huge_old.txt")
+    assert 0 < est <= 310
+
+
+def test_get_chat_reports_pre_turn_document_context_tokens(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, _ = doc_client
+    _signup(client, "doc-preturn-ctx")
+    chat = client.post("/api/chats", json={}).json()
+    chat_id = chat["id"]
+
+    empty_detail = client.get(f"/api/chats/{chat_id}").json()
+    assert empty_detail["context_tokens"] == 0
+
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "spec.txt",
+                "Спецификация системы с описанием архитектуры и требований. ".encode("utf-8") * 5,
+                "text/plain",
+            )
+        },
+    )
+    assert up.status_code == 201, up.text
+    expected_tokens = up.json()["token_estimate"]
+    assert expected_tokens > 0
+
+    detail = client.get(f"/api/chats/{chat_id}").json()
+    assert detail["messages"] == []
+    assert detail["context_tokens"] == expected_tokens

@@ -4,7 +4,7 @@ import uuid
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -147,17 +147,19 @@ async def download_document(
     document_id: uuid.UUID,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> Response:
+) -> FileResponse:
     doc = await get_user_document(db, user.id, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
     storage = get_document_storage()
     try:
-        content = await asyncio.to_thread(storage.get, doc.storage_key)
-    except (FileNotFoundError, ValueError) as exc:
+        file_path = storage.resolve_path(doc.storage_key)
+    except ValueError as exc:
         raise HTTPException(status_code=404, detail="Файл документа не найден") from exc
-    return Response(
-        content=content,
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Файл документа не найден")
+    return FileResponse(
+        path=file_path,
         media_type=doc.mime_type,
         headers={
             "Content-Disposition": _content_disposition(doc.original_filename),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -14,6 +15,7 @@ from app.core.config import get_settings
 class DocumentStorage(Protocol):
     def put(self, key: str, data: bytes) -> None: ...
     def get(self, key: str) -> bytes: ...
+    def resolve_path(self, key: str) -> Path: ...
     def exists(self, key: str) -> bool: ...
     def delete(self, key: str) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
@@ -56,6 +58,9 @@ class LocalDocumentStorage:
                 pass
             raise
 
+    def resolve_path(self, key: str) -> Path:
+        return self._resolve_key(key)
+
     def get(self, key: str) -> bytes:
         target = self._resolve_key(key)
         return target.read_bytes()
@@ -76,6 +81,11 @@ class LocalDocumentStorage:
             target.unlink(missing_ok=True)
 
 
+@lru_cache(maxsize=8)
+def _get_local_storage(upload_dir: str) -> LocalDocumentStorage:
+    return LocalDocumentStorage(Path(upload_dir))
+
+
 def get_document_storage() -> DocumentStorage:
-    """Return the configured document storage backend."""
-    return LocalDocumentStorage(Path(get_settings().upload_dir))
+    """Return the configured document storage backend cached by resolved upload_dir."""
+    return _get_local_storage(str(Path(get_settings().upload_dir).resolve()))
