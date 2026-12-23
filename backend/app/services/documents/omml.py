@@ -13,8 +13,25 @@ _CONTAINER_TAGS = frozenset(
     ("r", "e", "num", "den", "sup", "sub", "deg", "lim", "oMath", "oMathPara")
 )
 _SKIP_PROPS = frozenset(
-    ("rPr", "ctrlPr", "fPr", "dPr", "radPr", "naryPr", "mPr", "oMathParaPr")
+    ("rPr", "ctrlPr", "fPr", "dPr", "radPr", "naryPr", "mPr", "oMathParaPr", "accPr", "barPr", "boxPr")
 )
+_ACC_COMMANDS = {
+    "^": r"\hat",
+    "\u0302": r"\hat",
+    "\u02c6": r"\hat",
+    "¯": r"\overline",
+    "\u0304": r"\overline",
+    "\u203e": r"\overline",
+    "~": r"\tilde",
+    "\u0303": r"\tilde",
+    "\u02dc": r"\tilde",
+    "˙": r"\dot",
+    "\u0307": r"\dot",
+    "¨": r"\ddot",
+    "\u0308": r"\ddot",
+    "\u20d7": r"\vec",
+    "→": r"\vec",
+}
 
 
 def _mq(name: str) -> str:
@@ -87,7 +104,14 @@ def omml_to_latex(node: etree._Element) -> str:
     if tag in ("limLow", "limUpp"):
         sep = "_" if tag == "limLow" else "^"
         return f"{_child_latex(node, 'm:e')}{sep}{{{_child_latex(node, 'm:lim')}}}"
-    if tag in ("acc", "bar", "box"):
+    if tag == "acc":
+        chr_el = node.find("m:accPr/m:chr", _NS)
+        acc_char = (chr_el.get(_mq("val")) if chr_el is not None else None) or "\u0302"
+        cmd = _ACC_COMMANDS.get(acc_char, r"\hat")
+        return f"{cmd}{{{_child_latex(node, 'm:e')}}}"
+    if tag == "bar":
+        return f"\\overline{{{_child_latex(node, 'm:e')}}}"
+    if tag == "box":
         return _child_latex(node, "m:e")
     if tag.endswith("Pr"):
         return ""

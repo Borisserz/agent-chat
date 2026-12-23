@@ -323,6 +323,51 @@ describe("shared/markdown/math", () => {
     assert.equal(matchInlineMath("$100-$200"), null);
     assert.deepEqual(matchInlineMath("$E=mc^2$"), { raw: "$E=mc^2$", text: "E=mc^2" });
   });
+
+  it("renders math accent commands cleanly without inline styles and escapes XSS", () => {
+    const hatSub = renderMathExpression("\\hat{y}_i", false);
+    assert.equal(
+      hatSub,
+      '<span class="doc-math-inline"><span class="doc-math-accent is-hat"><span class="doc-math-accent-mark">^</span><span class="doc-math-var">y</span></span><sub><span class="doc-math-var">i</span></sub></span>',
+    );
+    assert.ok(!hatSub.includes("style="));
+
+    const hatCyr = renderMathExpression("\\hat{\\text{Сумма}}", false);
+    assert.ok(hatCyr.includes('<span class="doc-math-accent is-hat"><span class="doc-math-accent-mark">^</span><span class="doc-math-text">Сумма</span></span>'));
+    assert.ok(!hatCyr.includes("style="));
+
+    const overline = renderMathExpression("\\overline{A_1 + A_2}", false);
+    assert.equal(
+      overline,
+      '<span class="doc-math-inline"><span class="doc-math-overline"><span class="doc-math-var">A</span><sub>1</sub> + <span class="doc-math-var">A</span><sub>2</sub></span></span>',
+    );
+    assert.ok(!overline.includes("style="));
+
+    const bar = renderMathExpression("\\bar{A}", false);
+    assert.equal(
+      bar,
+      '<span class="doc-math-inline"><span class="doc-math-overline"><span class="doc-math-var">A</span></span></span>',
+    );
+    assert.ok(!bar.includes("style="));
+
+    const tilde = renderMathExpression("\\tilde{x}", false);
+    assert.ok(tilde.includes('<span class="doc-math-accent is-tilde"><span class="doc-math-accent-mark">~</span><span class="doc-math-var">x</span></span>'));
+    assert.ok(!tilde.includes("style="));
+
+    const dot = renderMathExpression("\\dot{x}", false);
+    assert.ok(dot.includes('<span class="doc-math-accent is-dot"><span class="doc-math-accent-mark">˙</span><span class="doc-math-var">x</span></span>'));
+    assert.ok(!dot.includes("style="));
+
+    const vec = renderMathExpression("\\vec{v}", false);
+    assert.ok(vec.includes('<span class="doc-math-accent is-vec"><span class="doc-math-accent-mark">→</span><span class="doc-math-var">v</span></span>'));
+    assert.ok(!vec.includes("style="));
+
+    const xss = renderMathExpression("\\hat{<script>alert(1)</script>} \\overline{<img src=x onerror=1>}", false);
+    assert.ok(!xss.includes("<script>"));
+    assert.ok(!xss.includes("<img"));
+    assert.ok(xss.includes("&lt;") && xss.includes("&gt;"));
+    assert.ok(!xss.includes("style="));
+  });
 });
 
 describe("shared/markdown/highlight", () => {

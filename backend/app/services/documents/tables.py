@@ -111,7 +111,7 @@ def _is_layout(grid: list[list[TableCell]], *, bordered: bool = True) -> bool:
     if cols == 1:
         return True
     if rows == 1:
-        return not (cols >= 3 and _short_row(grid[0]))
+        return True
     if _is_signature(grid):
         return True
     if cols >= 3:

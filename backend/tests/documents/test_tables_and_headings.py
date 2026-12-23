@@ -109,6 +109,19 @@ def test_render_table_crosstab_and_kv_no_br_and_header_bold_strip() -> None:
     assert "- **Env:** line 1; line 2" in kv_out[0]
 
 
+def test_render_table_single_row_caption_strip_unwraps() -> None:
+    strip = [
+        [
+            TableCell(("а)",), origin=(0, 0)),
+            TableCell(("б)",), origin=(0, 1)),
+            TableCell(("в)",), origin=(0, 2)),
+        ]
+    ]
+    out = render_table(strip, bordered=True)
+    assert out == ["а)", "б)", "в)"]
+    assert all("|---|" not in part for part in out)
+
+
 def test_numbering_num_style_link() -> None:
     numbering_xml = b"""
     <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">

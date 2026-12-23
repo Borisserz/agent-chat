@@ -15,6 +15,7 @@ from .headings import heading_level, section_number, split_glued_heading
 from .numbering import Numbering, list_bullet
 from .omml import render_omml
 from .security import open_safe_zip, safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
+from .symbols import decode_symbol_code
 from .tables import TableCell, render_table
 from .types import (
     DocumentCorruptError,
@@ -301,30 +302,128 @@ def _wrap_inline_code(code: str) -> str:
     return f"{fence}{pad}{code}{pad}{fence}"
 
 
-def _format_span(text: str, style: _RunStyle) -> str:
+_LIST_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _is_list_block(text: str) -> bool:
+    non_empty = [line for line in text.split("\n") if line.strip()]
+    return bool(non_empty) and all(_LIST_LINE_RE.match(line) for line in non_empty)
+
+
+def _format_inner_span(text: str, style: _RunStyle) -> str:
     if not text or not text.strip():
         return text
-    lead_len = len(text) - len(text.lstrip(" \t"))
-    trail_len = len(text) - len(text.rstrip(" \t"))
-    lead = text[:lead_len]
-    trail = text[len(text) - trail_len :] if trail_len else ""
-    core = text[lead_len : len(text) - trail_len if trail_len else len(text)]
-
     if style.mono:
-        core = _wrap_inline_code(core)
-    elif style.vert == "superscript":
-        core = f"<sup>{core}</sup>"
-    elif style.vert == "subscript":
-        core = f"<sub>{core}</sub>"
+        lead_len = len(text) - len(text.lstrip(" \t"))
+        trail_len = len(text) - len(text.rstrip(" \t"))
+        lead = text[:lead_len]
+        trail = text[len(text) - trail_len :] if trail_len else ""
+        core = text[lead_len : len(text) - trail_len if trail_len else len(text)]
+        return f"{lead}{_wrap_inline_code(core)}{trail}"
+    if style.vert == "superscript":
+        return f"<sup>{text}</sup>"
+    if style.vert == "subscript":
+        return f"<sub>{text}</sub>"
+    return text
 
-    if not style.mono and any(c.isalnum() for c in core):
-        if style.bold and style.italic:
-            core = f"***{core}***"
-        elif style.bold:
-            core = f"**{core}**"
-        elif style.italic:
-            core = f"*{core}*"
-    return f"{lead}{core}{trail}"
+
+def _wrap_outer_style(core: str, bold: bool, italic: bool, *, use_html: bool) -> str:
+    if use_html:
+        if bold and italic:
+            return f"<b><i>{core}</i></b>"
+        if bold:
+            return f"<b>{core}</b>"
+        return f"<i>{core}</i>"
+    if bold and italic:
+        return f"***{core}***"
+    if bold:
+        return f"**{core}**"
+    return f"*{core}*"
+
+
+def _split_segments_into_lines(segments: list[_Segment]) -> list[list[_Segment]]:
+    """Split text spans on literal newlines so bold/italic delimiters never cross line breaks."""
+    lines: list[list[_Segment]] = [[]]
+    for seg in segments:
+        if isinstance(seg, _TextSpan) and "\n" in seg.text:
+            parts = seg.text.split("\n")
+            for idx, part in enumerate(parts):
+                if part:
+                    lines[-1].append(_TextSpan(part, seg.style))
+                if idx < len(parts) - 1:
+                    lines.append([])
+        else:
+            lines[-1].append(seg)
+    return lines
+
+
+def _render_line_segments(segments: list[_Segment]) -> str:
+    """Group adjacent non-mono spans by outer (bold, italic), avoiding **** collisions."""
+    # Each entry: (lead, core, trail, bold, italic, styled)
+    # styled=False entries hold raw/mono/unwrapped content in core.
+    chunks: list[tuple[str, str, str, bool, bool, bool]] = []
+    i = 0
+    n = len(segments)
+    while i < n:
+        seg = segments[i]
+        if isinstance(seg, _RawMd):
+            chunks.append(("", seg.md, "", False, False, False))
+            i += 1
+            continue
+        if not isinstance(seg, _TextSpan):
+            i += 1
+            continue
+        if seg.style.mono:
+            chunks.append(("", _format_inner_span(seg.text, seg.style), "", False, False, False))
+            i += 1
+            continue
+
+        bold, italic = seg.style.bold, seg.style.italic
+        group_inner: list[str] = []
+        raw_chars: list[str] = []
+        while i < n:
+            cur = segments[i]
+            if (
+                not isinstance(cur, _TextSpan)
+                or cur.style.mono
+                or cur.style.bold != bold
+                or cur.style.italic != italic
+            ):
+                break
+            group_inner.append(_format_inner_span(cur.text, cur.style))
+            raw_chars.append(cur.text)
+            i += 1
+
+        joined = "".join(group_inner)
+        raw_joined = "".join(raw_chars)
+        if not joined:
+            continue
+        if not joined.strip():
+            chunks.append(("", joined, "", False, False, False))
+            continue
+
+        lead_len = len(joined) - len(joined.lstrip(" \t"))
+        trail_len = len(joined) - len(joined.rstrip(" \t"))
+        lead = joined[:lead_len]
+        trail = joined[len(joined) - trail_len :] if trail_len else ""
+        core = joined[lead_len : len(joined) - trail_len if trail_len else len(joined)]
+        is_styled = (bold or italic) and any(c.isalnum() for c in raw_joined)
+        chunks.append((lead, core, trail, bold, italic, is_styled))
+
+    use_html = [False] * len(chunks)
+    for idx in range(len(chunks) - 1):
+        _, _, trail_a, _, _, styled_a = chunks[idx]
+        lead_b, _, _, _, _, styled_b = chunks[idx + 1]
+        if styled_a and styled_b and not trail_a and not lead_b:
+            use_html[idx] = True
+            use_html[idx + 1] = True
+
+    parts: list[str] = []
+    for idx, (lead, core, trail, bold, italic, is_styled) in enumerate(chunks):
+        if is_styled:
+            core = _wrap_outer_style(core, bold, italic, use_html=use_html[idx])
+        parts.append(f"{lead}{core}{trail}")
+    return "".join(parts)
 
 
 def _coalesce_spans(segments: list[_Segment]) -> list[_Segment]:
@@ -345,7 +444,6 @@ def _render_segments(
 ) -> tuple[str, str, bool, bool, bool, str]:
     """Return (md_text, plain_text, whole_bold, has_block_math, is_mono, code_text)."""
     coalesced = _coalesce_spans(segments)
-    md_parts: list[str] = []
     plain_parts: list[str] = []
     any_text = False
     all_bold = True
@@ -356,7 +454,6 @@ def _render_segments(
 
     for seg in coalesced:
         if isinstance(seg, _TextSpan):
-            md_parts.append(_format_span(seg.text, seg.style))
             plain_parts.append(seg.text)
             if seg.text.strip():
                 any_text = True
@@ -367,7 +464,6 @@ def _render_segments(
                     all_mono = False
         elif isinstance(seg, _RawMd):
             has_raw = True
-            md_parts.append(seg.md)
             if seg.plain:
                 plain_parts.append(seg.plain)
             if seg.md.startswith("$$"):
@@ -381,7 +477,8 @@ def _render_segments(
     is_mono = any_text_span and all_mono and not has_raw
     code_text = raw_plain.expandtabs(4).rstrip(" \t\r\n") if is_mono else ""
 
-    md_text = re.sub(r"[ \t]{2,}", " ", "".join(md_parts)).strip()
+    rendered_lines = [_render_line_segments(ln) for ln in _split_segments_into_lines(coalesced)]
+    md_text = re.sub(r"[ \t]{2,}", " ", "\n".join(rendered_lines)).strip()
     plain_text = re.sub(r"[ \t]{2,}", " ", raw_plain).strip()
     return md_text, plain_text, (any_text and all_bold), has_block_math, is_mono, code_text
 
@@ -560,6 +657,11 @@ def _extract_run_segments(
             buf.append("\n")
         elif ctag == "noBreakHyphen":
             buf.append("-")
+        elif ctag == "sym":
+            font_name = child.get(_wq("font")) or ""
+            hex_char = child.get(_wq("char")) or ""
+            if hex_char:
+                buf.append(decode_symbol_code(hex_char, font_name))
         elif ctag in ("drawing", "pict"):
             flush_text()
             imgs = (
@@ -774,7 +876,10 @@ def _process_table(tbl: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
                     row_cells.append(TableCell(lines, bold, origin, offset > 0, False))
         grid.append(row_cells)
 
-    return [_OutBlock(part) for part in render_table(grid, bordered=True)]
+    return [
+        _OutBlock(part, kind="list" if _is_list_block(part) else "block")
+        for part in render_table(grid, bordered=True)
+    ]
 
 
 def _walk_body(container: etree._Element, ctx: _DocxContext, blocks: list[_OutBlock]) -> None:
@@ -810,7 +915,10 @@ def _join_blocks(blocks: list[_OutBlock]) -> str:
     for blk in blocks:
         if not blk.text.strip():
             continue
-        if blk.kind == "list":
+        is_list_like = blk.kind == "list" or (
+            blk.kind == "block" and _is_list_block(blk.text)
+        )
+        if is_list_like:
             if code_buf:
                 flush()
             list_buf.append(blk.text)

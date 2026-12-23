@@ -203,13 +203,15 @@ describe("document preview image sanitization", () => {
     assert.equal(docHtml.includes("javascript:"), false);
   });
 
-  it("allows safe sup/sub/br tags only in document mode and escapes script tags", () => {
-    const md = "E = mc<sup>2</sup><br>H<sub>2</sub>O<script>alert(1)</script>";
+  it("allows safe sup/sub/br/b/i tags only in document mode and escapes script tags", () => {
+    const md = "E = mc<sup>2</sup><br>H<sub>2</sub>O <b><i>IDEF</i></b><b>0</b><script>alert(1)</script>";
 
     const chatBlocks = parseMarkdownBlocks(md);
     const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
     assert.equal(chatHtml.includes("<sup>"), false);
     assert.equal(chatHtml.includes("<br>"), false);
+    assert.equal(chatHtml.includes("<b>"), false);
+    assert.equal(chatHtml.includes("<i>"), false);
     assert.equal(chatHtml.includes("<script>"), false);
     assert.equal(chatHtml.includes("&lt;sup&gt;2&lt;/sup&gt;"), true);
 
@@ -218,6 +220,7 @@ describe("document preview image sanitization", () => {
     assert.equal(docHtml.includes("<sup>2</sup>"), true);
     assert.equal(docHtml.includes("<sub>2</sub>"), true);
     assert.equal(docHtml.includes("<br>"), true);
+    assert.equal(docHtml.includes("<b><i>IDEF</i></b><b>0</b>"), true);
     assert.equal(docHtml.includes("<script>"), false);
     assert.equal(docHtml.includes("&lt;script&gt;"), true);
   });

@@ -74,3 +74,13 @@ async def test_truncation_emits_warning() -> None:
     assert len(doc.markdown) == 25
     assert doc.char_count == 25
     assert any(w.code == "content_truncated" for w in doc.warnings)
+
+
+async def test_short_cp1251_fallback_and_encoding_metadata() -> None:
+    short_ru = "Информация о файле: лабораторная работа по обработке данных.".encode("cp1251")
+    doc = await parse_document(short_ru, "info.txt")
+    assert "Информация о файле" in doc.markdown
+    assert doc.metadata["encoding"]
+
+    utf_doc = await parse_document("Hello UTF-8".encode("utf-8"), "u.txt")
+    assert utf_doc.metadata["encoding"] == "utf-8"

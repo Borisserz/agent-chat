@@ -23,42 +23,91 @@ _UTF8_BOM = b"\xef\xbb\xbf"
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
 
 
-def decode_text(raw: bytes) -> str:
-    """Decode bytes in strict order: UTF-32-LE BOM -> UTF-16 BOM -> UTF-8 BOM -> UTF-8 -> charset-normalizer."""
+def _control_ratio(text: str) -> float:
+    if not text:
+        return 1.0
+    bad = sum(1 for ch in text if ord(ch) < 32 and ch not in "\n\r\t\f")
+    return bad / len(text)
+
+
+def _fallback_decode_single_byte(raw: bytes) -> tuple[str, str] | None:
+    """Conservative fallback for short valid cp1251/cp1252 files where charset-normalizer returns None."""
+    try:
+        candidate = raw.decode("cp1251")
+    except UnicodeDecodeError:
+        candidate = ""
+    if (
+        candidate
+        and _control_ratio(candidate) < 0.02
+        and any("\u0400" <= ch <= "\u04ff" for ch in candidate)
+    ):
+        return candidate, "cp1251"
+
+    try:
+        candidate = raw.decode("cp1252")
+    except UnicodeDecodeError:
+        return None
+    if (
+        candidate
+        and _control_ratio(candidate) < 0.02
+        and all(ch.isprintable() or ch in "\n\r\t\f" for ch in candidate)
+    ):
+        return candidate, "cp1252"
+    return None
+
+
+def decode_text_with_encoding(raw: bytes) -> tuple[str, str]:
+    """Decode bytes in strict order and return (normalized_text, detected_encoding)."""
     if not raw:
         raise EmptyDocumentError("Text document is empty.")
 
+    encoding: str
     if raw.startswith(_UTF32_LE_BOM):
         try:
             text = raw.decode("utf-32")
+            encoding = "utf-32"
         except UnicodeDecodeError as exc:
             raise DocumentEncodingError(f"Invalid UTF-32 encoding: {exc}") from exc
     elif raw.startswith(_UTF16_BOMS):
         try:
             text = raw.decode("utf-16")
+            encoding = "utf-16"
         except UnicodeDecodeError as exc:
             raise DocumentEncodingError(f"Invalid UTF-16 encoding: {exc}") from exc
     elif raw.startswith(_UTF8_BOM):
         try:
             text = raw.decode("utf-8-sig")
+            encoding = "utf-8-sig"
         except UnicodeDecodeError as exc:
             raise DocumentEncodingError(f"Invalid UTF-8 encoding: {exc}") from exc
     else:
         try:
             text = raw.decode("utf-8")
+            encoding = "utf-8"
         except UnicodeDecodeError:
             match = from_bytes(raw).best()
-            if match is None:
-                raise DocumentEncodingError(
-                    "Unable to detect a valid text encoding for this file."
-                )
-            text = str(match)
+            if match is not None:
+                text = str(match)
+                encoding = match.encoding
+            else:
+                fallback = _fallback_decode_single_byte(raw)
+                if fallback is None:
+                    raise DocumentEncodingError(
+                        "Unable to detect a valid text encoding for this file."
+                    )
+                text, encoding = fallback
 
     # Reject stray NUL bytes inside decoded text (e.g. sneaky binary content)
     if "\x00" in text:
         raise DocumentEncodingError("Text document contains unexpected NUL bytes.")
 
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\r\n", "\n").replace("\r", "\n"), encoding
+
+
+def decode_text(raw: bytes) -> str:
+    """Decode bytes in strict order: UTF-32-LE BOM -> UTF-16 BOM -> UTF-8 BOM -> UTF-8 -> charset-normalizer."""
+    text, _ = decode_text_with_encoding(raw)
+    return text
 
 
 def _normalize_txt(text: str) -> str:
@@ -121,7 +170,7 @@ def _normalize_md(text: str) -> str:
 def parse_text_sync(
     data: bytes, *, is_markdown: bool, limits: ParseLimits
 ) -> ParsedDocument:
-    decoded = decode_text(data)
+    decoded, encoding = decode_text_with_encoding(data)
     normalized = _normalize_md(decoded) if is_markdown else _normalize_txt(decoded)
     if not normalized.strip():
         raise EmptyDocumentError("Text document contains no readable text.")
@@ -138,7 +187,7 @@ def parse_text_sync(
         char_count=len(markdown),
         warnings=tuple(warnings),
         images=(),
-        metadata={"is_markdown": is_markdown},
+        metadata={"is_markdown": is_markdown, "encoding": encoding},
     )
 
 

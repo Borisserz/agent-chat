@@ -18,6 +18,7 @@ from PIL import Image
 
 from .headings import heading_level, section_number
 from .security import validate_image_bytes
+from .symbols import clean_pua_text, decode_symbol_char
 from .tables import TableCell, render_table
 from .types import (
     DocumentCorruptError,
@@ -75,8 +76,8 @@ _MULTI_SPACE = re.compile(r"[ \t\u00a0]+")
 _HYPHEN_END = re.compile(r"[A-Za-zА-Яа-яЁё]-$")
 _LOWER_START = re.compile(r"^[a-zа-яё]")
 _TOC_LEADER = re.compile(r"(?:\.\s*){4,}")
-_UNORDERED_BULLET = re.compile(r"^[•●▪◦–—\-\*\uf0b7]\s+(.+)$")
-_ORDERED_BULLET = re.compile(r"^(\d+[.)]|[a-zа-яё]\))\s+(.+)$", re.IGNORECASE)
+_UNORDERED_BULLET = re.compile(r"^[•●▪◦–—\-\*\uf0b7\uf02d\uf0a7]\s+(.+)$")
+_ORDERED_BULLET = re.compile(r"^(\d+[.)]|[a-zа-яё]\)|\[\d+\])\s+(.+)$", re.IGNORECASE)
 _MONO_FONT = re.compile(
     r"courier|consolas|menlo|monaco|mono|fira\s*code|jetbrains|source\s*code"
     r"|lucida\s*console|inconsolata|cmtt|lmtt|nimbusmono",
@@ -137,8 +138,29 @@ class _ImageStore:
 # --- Text, list, hyphenation, and code helpers ---
 
 
+def _decode_line_text(raw_text: str, raw_chars: Any) -> str:
+    """Decode PUA glyphs using each character's actual font name before collapsing whitespace."""
+    if not any(0xF000 <= ord(ch) <= 0xF0FF for ch in raw_text):
+        return raw_text
+    pua_fonts: dict[str, list[str]] = {}
+    for c in raw_chars or ():
+        t = str(c.get("text", ""))
+        if len(t) == 1 and 0xF000 <= ord(t) <= 0xF0FF:
+            pua_fonts.setdefault(t, []).append(str(c.get("fontname", "")))
+    out: list[str] = []
+    for ch in raw_text:
+        if 0xF000 <= ord(ch) <= 0xF0FF:
+            fonts = pua_fonts.get(ch)
+            font_name = fonts.pop(0) if fonts else ""
+            out.append(decode_symbol_char(ch, font_name))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _clean_pdf_text(text: str) -> str:
-    return _MULTI_SPACE.sub(" ", text.translate(_TEXT_REPLACEMENTS)).strip()
+    decoded = clean_pua_text(text.translate(_TEXT_REPLACEMENTS))
+    return _MULTI_SPACE.sub(" ", decoded).strip()
 
 
 def _join_wrapped_lines(prev: str, nxt: str) -> str:
@@ -575,7 +597,8 @@ def _extract_tables(pl_page: Any) -> tuple[list[_Block], list[tuple[float, float
 
 
 def _build_pdf_line(raw: dict[str, Any]) -> _PdfLine | None:
-    text = _clean_pdf_text(raw.get("text", ""))
+    raw_chars = raw.get("chars") or ()
+    text = _clean_pdf_text(_decode_line_text(raw.get("text", ""), raw_chars))
     if not text:
         return None
     top = float(raw["top"])
@@ -583,7 +606,7 @@ def _build_pdf_line(raw: dict[str, Any]) -> _PdfLine | None:
     x0 = float(raw["x0"])
     x1 = float(raw["x1"])
 
-    chars = [c for c in (raw.get("chars") or ()) if not str(c.get("text", "")).isspace()]
+    chars = [c for c in raw_chars if not str(c.get("text", "")).isspace()]
     sizes = [float(c["size"]) for c in chars if float(c.get("size", 0) or 0) > 0]
     font_size = statistics.median(sizes) if sizes else max(bottom - top, 1.0)
     widths = [float(c["width"]) for c in chars if float(c.get("width", 0) or 0) > 0]
@@ -692,17 +715,20 @@ def _split_two_column_crops(target: Any, page_width: float, page_height: float) 
 def _extract_page_columns(
     pl_page: Any, table_bboxes: list[tuple[float, float, float, float]]
 ) -> list[list[_PdfLine]]:
-    if table_bboxes:
-        def keep_obj(obj: dict[str, Any]) -> bool:
-            if obj.get("object_type") != "char":
-                return True
+    def keep_obj(obj: dict[str, Any]) -> bool:
+        if obj.get("object_type") != "char":
+            return True
+        matrix = obj.get("matrix")
+        if matrix and len(matrix) >= 4 and abs(float(matrix[1])) > 0.05 and abs(float(matrix[2])) > 0.05:
+            return False
+        if table_bboxes:
             cx = (obj["x0"] + obj["x1"]) / 2.0
             cy = (obj["top"] + obj["bottom"]) / 2.0
-            return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in table_bboxes)
+            if any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in table_bboxes):
+                return False
+        return True
 
-        target = pl_page.filter(keep_obj)
-    else:
-        target = pl_page
+    target = pl_page.filter(keep_obj)
 
     two_col = _split_two_column_crops(target, float(pl_page.width), float(pl_page.height))
     if two_col is not None:
@@ -847,16 +873,20 @@ def _group_column_lines(
         hlvl = _detect_line_heading_level(ln, body_font_size, known_sections)
         if hlvl is not None:
             parts = [ln.text]
+            joined_len = len(ln.text)
             prev = ln
             i += 1
             while i < n:
                 nxt = lines[i]
+                if prev.text[-1:] in (",", ";", ":") or joined_len + 1 + len(nxt.text) > 200:
+                    break
                 if (
                     nxt.top - prev.top <= para_gap
                     and _detect_line_heading_level(nxt, body_font_size, known_sections) == hlvl
                     and abs(nxt.font_size - ln.font_size) <= 1.0
                 ):
                     parts.append(nxt.text)
+                    joined_len += 1 + len(nxt.text)
                     prev = nxt
                     i += 1
                 else:
@@ -898,12 +928,17 @@ def _group_column_lines(
         i += 1
         while i < n:
             nxt = lines[i]
+            hyphen_cont = bool(
+                _HYPHEN_END.search(prev.text)
+                and _LOWER_START.match(nxt.text)
+                and (nxt.top - prev.top) <= para_gap
+            )
             if (
                 nxt.is_mono
                 or _is_list_start(nxt.text)
                 or _detect_line_heading_level(nxt, body_font_size, known_sections) is not None
                 or (nxt.top - prev.top) > para_gap
-                or (nxt.x0 - body_left) > 0.9 * body_font_size
+                or ((nxt.x0 - body_left) > 0.9 * body_font_size and not hyphen_cont)
                 or _TOC_LEADER.search(prev.text)
                 or _TOC_LEADER.search(nxt.text)
             ):

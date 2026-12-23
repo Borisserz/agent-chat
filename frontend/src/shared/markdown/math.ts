@@ -48,6 +48,13 @@ const TEXT_COMMANDS: Record<string, string> = {
   textit: "doc-math-italic",
 };
 
+const ACCENT_COMMANDS: Record<string, { cls: string; mark: string }> = {
+  hat: { cls: "is-hat", mark: "^" },
+  tilde: { cls: "is-tilde", mark: "~" },
+  dot: { cls: "is-dot", mark: "˙" },
+  vec: { cls: "is-vec", mark: "→" },
+};
+
 const MATRIX_ENVS = new Set(["matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "Bmatrix", "cases"]);
 const MAX_DEPTH = 16;
 
@@ -189,6 +196,15 @@ function readCommand(s: ParserState, depth: number): string {
     const radicand = readGroupOrAtom(s, depth + 1);
     const rootHtml = index ? `<sup class="doc-math-root">${index}</sup>` : "";
     return `<span class="doc-math-sqrt">${rootHtml}<span class="doc-math-rad">√</span><span class="doc-math-radicand">${radicand}</span></span>`;
+  }
+  if (cmd === "overline" || cmd === "bar") {
+    const base = readGroupOrAtom(s, depth + 1);
+    return `<span class="doc-math-overline">${base}</span>`;
+  }
+  if (cmd in ACCENT_COMMANDS) {
+    const { cls, mark } = ACCENT_COMMANDS[cmd];
+    const base = readGroupOrAtom(s, depth + 1);
+    return `<span class="doc-math-accent ${cls}"><span class="doc-math-accent-mark">${mark}</span>${base}</span>`;
   }
   if (cmd in TEXT_COMMANDS) {
     skipSpaces(s);

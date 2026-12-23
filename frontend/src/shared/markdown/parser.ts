@@ -24,7 +24,7 @@ function alignClass(align: Tokens.TableCell["align"]): string {
   return "";
 }
 
-const SAFE_DOC_INLINE_TAG_RE = /^(?:<br\s*\/?>|<\/?(?:sup|sub)>)$/i;
+const SAFE_DOC_INLINE_TAG_RE = /^(?:<br\s*\/?>|<\/?(?:sup|sub|b|i)>)$/i;
 const HTML_COMMENT_RE = /^<!--[\s\S]*-->$/;
 const CALLOUT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i;
 

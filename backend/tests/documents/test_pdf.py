@@ -376,3 +376,81 @@ def test_pdf_foreign_bitmap_not_closed() -> None:
     owned._is_foreign = False
     _close_owned_bitmap(owned)
     owned.close.assert_called_once()
+
+
+async def test_pdf_diagonal_watermark_filtered() -> None:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(500, 600))
+    c.setFont("Helvetica", 12)
+    c.drawString(50, 500, "Clean horizontal document paragraph with enough text.")
+    # 45-degree rotated oversized watermark chars (same geometry as Word watermarks)
+    c.saveState()
+    c.translate(200, 300)
+    c.rotate(45)
+    c.setFont("Helvetica-Bold", 72)
+    c.drawString(0, 0, "DRAFT")
+    c.restoreState()
+    c.save()
+
+    doc = await parse_document(buf.getvalue(), "watermark.pdf")
+    assert "Clean horizontal document paragraph" in doc.markdown
+    assert "# D" not in doc.markdown
+    assert "DRAFT" not in doc.markdown
+
+
+def test_pdf_pua_symbols_hyphen_indent_heading_cap_and_biblio() -> None:
+    from app.services.documents.pdf import _PdfLine, _build_pdf_line, _group_column_lines
+
+    raw_line = {
+        "top": 10.0,
+        "bottom": 22.0,
+        "x0": 40.0,
+        "x1": 240.0,
+        "text": "\uf02d Item \uf0ae \uf0e5 x",
+        "chars": [
+            {"text": "\uf02d", "fontname": "SymbolMT", "size": 10, "width": 5},
+            {"text": "\uf0ae", "fontname": "Symbol", "size": 10, "width": 6},
+            {"text": "\uf0e5", "fontname": "SymbolMT", "size": 10, "width": 8},
+        ],
+    }
+    line = _build_pdf_line(raw_line)
+    assert line is not None
+    assert line.text == "- Item → ∑ x"
+
+    def mk(top: float, x0: float, x1: float, text: str, size: float = 10.0) -> _PdfLine:
+        return _PdfLine(top, top + size, x0, x1, text, size, False, 0.0, False, len(text), 5.0)
+
+    # Indented continuation after hyphenated line stays joined in one paragraph
+    hyphen_lines = [
+        mk(10, 40, 480, "Это пример длинной строки, где есть рабо-"),
+        mk(24, 68, 300, "та продолжается с отступом."),
+        mk(38, 40, 480, "Следующая обычная строка абзаца."),
+    ]
+    blocks = _group_column_lines(hyphen_lines, 10.0, set())
+    assert any("работа продолжается" in b.text for b in blocks)
+
+    # Heading merge capped at 200 chars and stops after comma/semicolon/colon
+    long_h = "SELECT column_name " * 6
+    heading_lines = [
+        mk(10, 40, 450, long_h.strip(), size=16.0),
+        mk(30, 40, 450, long_h.strip(), size=16.0),
+    ]
+    h_blocks = _group_column_lines(heading_lines, 10.0, set())
+    assert len(h_blocks) == 2
+
+    colon_h = [
+        mk(10, 40, 300, "Заголовок с двоеточием:", size=16.0),
+        mk(30, 40, 300, "Вторая строка", size=16.0),
+    ]
+    c_blocks = _group_column_lines(colon_h, 10.0, set())
+    assert len(c_blocks) == 2
+
+    # [4] bibliography entries separated as distinct list items
+    bib_lines = [
+        mk(10, 40, 450, "[4] Грабер, М. SQL для простых смертных."),
+        mk(24, 40, 450, "[5] Дейт, К. Введение в системы баз данных."),
+    ]
+    b_blocks = _group_column_lines(bib_lines, 10.0, set())
+    assert [b.kind for b in b_blocks] == ["list", "list"]
+    assert b_blocks[0].text.startswith("[4] ")
+    assert b_blocks[1].text.startswith("[5] ")

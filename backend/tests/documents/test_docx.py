@@ -269,3 +269,74 @@ def test_omml_to_latex_unit() -> None:
         f'<m:oMath xmlns:m="{ns}"><m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad></m:oMath>'.encode("utf-8")
     )
     assert render_omml(rad) == r"\sqrt[3]{y}"
+
+    acc_hat = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:acc><m:accPr/><m:e><m:r><m:t>y</m:t></m:r></m:e></m:acc></m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(acc_hat) == r"\hat{y}"
+
+    acc_bar = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:acc><m:accPr><m:chr m:val="\u0304"/></m:accPr><m:e><m:r><m:t>A</m:t></m:r></m:e></m:acc></m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(acc_bar) == r"\overline{A}"
+
+    acc_tilde = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:acc><m:accPr><m:chr m:val="\u0303"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(acc_tilde) == r"\tilde{x}"
+
+    bar_el = safe_xml_frombytes(
+        f'<m:oMath xmlns:m="{ns}"><m:bar><m:e><m:r><m:t>B</m:t></m:r></m:e></m:bar></m:oMath>'.encode("utf-8")
+    )
+    assert render_omml(bar_el) == r"\overline{B}"
+
+
+async def test_docx_sym_italic_sub_multiline_bold_and_tight_layout_list() -> None:
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}"><w:body>'
+        # <w:sym> decoding (Symbol ≈ and ×, Wingdings ✓)
+        '<w:p>'
+        '<w:r><w:t>x </w:t></w:r>'
+        '<w:r><w:sym w:font="Symbol" w:char="F0BB"/></w:r>'
+        '<w:r><w:t> 2 </w:t></w:r>'
+        '<w:r><w:sym w:font="Symbol" w:char="F0B4"/></w:r>'
+        '<w:r><w:t> y </w:t></w:r>'
+        '<w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r>'
+        '</w:p>'
+        # Italic V + italic subscript A must stay grouped as *V<sub>A</sub>*
+        '<w:p>'
+        '<w:r><w:rPr><w:i/></w:rPr><w:t>V</w:t></w:r>'
+        '<w:r><w:rPr><w:i/><w:vertAlign w:val="subscript"/></w:rPr><w:t>A</w:t></w:r>'
+        '</w:p>'
+        # Abutting bold+italic and bold must not emit **** or *****
+        '<w:p>'
+        '<w:r><w:t>Method </w:t></w:r>'
+        '<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>IDEF</w:t></w:r>'
+        '<w:r><w:rPr><w:b/></w:rPr><w:t>0</w:t></w:r>'
+        '<w:r><w:t> works.</w:t></w:r>'
+        '</w:p>'
+        # Bold run containing newline wraps each line independently
+        '<w:p>'
+        '<w:r><w:rPr><w:b/></w:rPr><w:t>Line One</w:t><w:br/><w:t>Line Two</w:t></w:r>'
+        '</w:p>'
+        # Single-column layout table with bullet lines stays tight
+        '<w:tbl>'
+        '<w:tr><w:tc><w:p><w:r><w:t>- First bullet</w:t></w:r></w:p></w:tc></w:tr>'
+        '<w:tr><w:tc><w:p><w:r><w:t>- Second bullet</w:t></w:r></w:p></w:tc></w:tr>'
+        '</w:tbl>'
+        '<w:p><w:r><w:t>Separator paragraph.</w:t></w:r></w:p>'
+        # Mixed manual numbered siblings stay tight
+        '<w:p><w:r><w:t>1. Alpha</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>2. Beta</w:t></w:r></w:p>'
+        '</w:body></w:document>'
+    ).encode("utf-8")
+    doc = await parse_document(_wrap_docx(doc_xml), "fixes.docx")
+    assert "x ≈ 2 × y ✓" in doc.markdown
+    assert "*V<sub>A</sub>*" in doc.markdown
+    assert "****" not in doc.markdown
+    assert "<b><i>IDEF</i></b><b>0</b>" in doc.markdown
+    assert "**Line One**\n**Line Two**" in doc.markdown
+    assert "- First bullet\n- Second bullet" in doc.markdown
+    assert "1. Alpha\n2. Beta" in doc.markdown
+    for line in doc.markdown.splitlines():
+        assert line.count("**") % 2 == 0, f"Unbalanced ** in line: {line!r}"
