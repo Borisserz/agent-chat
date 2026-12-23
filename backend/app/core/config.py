@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     model_health_timeout_seconds: float = 4
     model_allow_private_urls: bool = True
     model_context_window: int = 40000
+    model_temperature: float = 0.7
     system_prompt: str = ""
     settings_encryption_key: str = ""
     auth_rate_limit: int = 10
@@ -71,6 +72,13 @@ class Settings(BaseSettings):
         if len(secret) < 32 or secret in INSECURE_JWT_SECRETS:
             raise ValueError("JWT_SECRET must be a random string of at least 32 characters")
         return secret
+
+    @field_validator("model_temperature")
+    @classmethod
+    def validate_temperature(cls, value: float) -> float:
+        if value < 0 or value > 2:
+            raise ValueError("temperature must be between 0 and 2")
+        return value
 
     @field_validator(
         "message_max_length",

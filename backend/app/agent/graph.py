@@ -33,6 +33,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         base_url=reachable_model_url(settings.model_path),
         streaming=True,
         stream_usage=True,
+        temperature=settings.model_temperature,
     )
 
     async def agent(state: State) -> dict:

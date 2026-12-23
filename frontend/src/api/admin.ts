@@ -6,6 +6,9 @@ import type {
   AdminModelList,
   AdminModelProbe,
   AdminModelTest,
+  AdminSavedModel,
+  AdminSavedModelCreate,
+  AdminSavedModelUpdate,
   AdminSettings,
   AdminSettingsUpdate,
   AdminUsage,
@@ -37,4 +40,16 @@ export const adminApi = {
     apiJson<AdminModelList>("/api/admin/models", jsonInit("POST", payload)),
   testModel: (payload: AdminModelProbe = {}) =>
     apiJson<AdminModelTest>("/api/admin/models/test", jsonInit("POST", payload)),
+  savedModels: () => apiJson<AdminSavedModel[]>("/api/admin/saved-models"),
+  addSavedModel: (payload: AdminSavedModelCreate) =>
+    apiJson<AdminSavedModel>("/api/admin/saved-models", jsonInit("POST", payload)),
+  updateSavedModel: (modelId: string, payload: AdminSavedModelUpdate) =>
+    apiJson<AdminSavedModel>(
+      `/api/admin/saved-models/${encodeURIComponent(modelId)}`,
+      jsonInit("PATCH", payload),
+    ),
+  deleteSavedModel: (modelId: string) =>
+    apiJson<void>(`/api/admin/saved-models/${encodeURIComponent(modelId)}`, {
+      method: "DELETE",
+    }),
 };

@@ -44,6 +44,7 @@ class AdminSettingsPublic(BaseModel):
     deleted_chat_retention_days: int
     system_prompt: str = ""
     model_context_window: int = 40000
+    model_temperature: float = 0.7
 
 
 class AdminSettingsUpdate(BaseModel):
@@ -55,6 +56,31 @@ class AdminSettingsUpdate(BaseModel):
     deleted_chat_retention_days: int | None = Field(default=None, ge=1, le=3650)
     system_prompt: str | None = Field(default=None, max_length=20000)
     model_context_window: int | None = Field(default=None, ge=1, le=2_000_000)
+    model_temperature: float | None = Field(default=None, ge=0, le=2)
+
+
+class AdminSavedModelPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    context_window: int
+    temperature: float
+    enabled: bool
+    created_at: datetime
+
+
+class AdminSavedModelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    context_window: int | None = Field(default=None, ge=1, le=2_000_000)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    enabled: bool = False
+
+
+class AdminSavedModelUpdate(BaseModel):
+    enabled: bool | None = None
+    context_window: int | None = Field(default=None, ge=1, le=2_000_000)
+    temperature: float | None = Field(default=None, ge=0, le=2)
 
 
 class AdminModelPublic(BaseModel):

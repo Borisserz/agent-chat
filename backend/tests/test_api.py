@@ -365,3 +365,54 @@ def test_admin_settings_hide_api_key(client: TestClient) -> None:
         json={"system_prompt": "", "model_context_window": 40000},
     )
     assert restored.status_code == 200
+
+
+def test_admin_saved_models_enable_switch(client: TestClient) -> None:
+    admin = _signup(client, "models-admin")
+    _promote_admin(admin["email"])
+    listed = client.get("/api/admin/saved-models")
+    assert listed.status_code == 200
+    original = listed.json()
+    assert original
+    original_enabled = next(item for item in original if item["enabled"])
+
+    created = client.post(
+        "/api/admin/saved-models",
+        json={
+            "name": f"catalog-{uuid4().hex[:8]}",
+            "context_window": 16000,
+            "temperature": 0.3,
+        },
+    )
+    assert created.status_code == 201, created.text
+    extra = created.json()
+    assert extra["enabled"] is False
+    assert extra["temperature"] == 0.3
+
+    enabled = client.patch(
+        f"/api/admin/saved-models/{extra['id']}",
+        json={"enabled": True},
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["enabled"] is True
+    settings = client.get("/api/admin/settings")
+    assert settings.json()["model_name"] == extra["name"]
+    assert settings.json()["model_context_window"] == 16000
+    assert settings.json()["model_temperature"] == 0.3
+    config = client.get("/api/config")
+    assert config.json()["model_name"] == extra["name"]
+
+    switched = client.get("/api/admin/saved-models").json()
+    assert sum(1 for item in switched if item["enabled"]) == 1
+    assert next(item["id"] for item in switched if item["enabled"]) == extra["id"]
+
+    restored = client.patch(
+        f"/api/admin/saved-models/{original_enabled['id']}",
+        json={"enabled": True},
+    )
+    assert restored.status_code == 200
+    deleted = client.delete(f"/api/admin/saved-models/{extra['id']}")
+    assert deleted.status_code == 204
+    leftover = client.get("/api/admin/saved-models").json()
+    assert extra["id"] not in {item["id"] for item in leftover}
+    assert client.get("/api/admin/settings").json()["model_name"] == original_enabled["name"]

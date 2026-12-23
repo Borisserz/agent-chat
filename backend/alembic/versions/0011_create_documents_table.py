@@ -1,7 +1,7 @@
 """create documents table
 
-Revision ID: 0009_create_documents_table
-Revises: 0008_runtime_hardening
+Revision ID: 0011_create_documents_table
+Revises: 0010_saved_model_temperature
 Create Date: 2026-12-23 12:25:00.000000
 
 """
@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "0009_create_documents_table"
-down_revision: Union[str, Sequence[str], None] = "0008_runtime_hardening"
+revision: str = "0011_create_documents_table"
+down_revision: Union[str, Sequence[str], None] = "0010_saved_model_temperature"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

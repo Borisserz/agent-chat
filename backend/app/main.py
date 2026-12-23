@@ -16,6 +16,7 @@ from app.core.runtime import load_runtime_overrides
 from app.core.runtime_sync import RuntimeSyncMiddleware
 from app.services.generation import GenerationHub
 from app.services.retention import run_retention_loop
+from app.services.saved_models import ensure_saved_models
 from app.services.usage import backfill_estimated_usage
 
 
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await checkpointer.setup()
         async with AsyncSessionLocal() as db:
             await load_runtime_overrides(db)
+            await ensure_saved_models(db)
             await backfill_estimated_usage(db)
         app.state.checkpointer = checkpointer
         app.state.graph = build_graph(checkpointer)

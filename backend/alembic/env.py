@@ -16,6 +16,7 @@ import app.models.folder  # noqa: F401 - register models on Base.metadata
 import app.models.message  # noqa: F401 - register models on Base.metadata
 import app.models.rate_limit_hit  # noqa: F401 - register models on Base.metadata
 import app.models.revoked_token  # noqa: F401 - register models on Base.metadata
+import app.models.saved_model  # noqa: F401 - register models on Base.metadata
 import app.models.token_usage  # noqa: F401 - register models on Base.metadata
 import app.models.user  # noqa: F401 - register models on Base.metadata
 

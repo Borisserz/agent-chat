@@ -824,6 +824,104 @@
   flex-shrink: 0;
 }
 
+.admin-saved-models {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.admin-saved-models-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.admin-saved-models-head h4 {
+  margin: 0 0 0.2rem;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.admin-saved-model-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+
+.admin-saved-model-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.75rem 0.9rem;
+}
+
+.admin-saved-model-list li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.admin-saved-model-list li.is-enabled {
+  background: var(--accent-soft);
+}
+
+.admin-saved-model-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.admin-saved-model-copy strong {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.admin-saved-model-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 0.9rem;
+}
+
+.admin-saved-model-context {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.admin-saved-model-context input {
+  width: 6.2rem;
+  height: 1.9rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.admin-saved-model-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.admin-saved-model-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+
 /* General settings rows + pill switch */
 .admin-setting-row {
   display: flex;
@@ -911,9 +1009,11 @@
 
 .admin-toggle input {
   position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
   opacity: 0;
-  width: 0;
-  height: 0;
+  cursor: pointer;
 }
 
 .admin-toggle-track {
@@ -1031,5 +1131,12 @@
 
   .admin-form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .admin-saved-model-list li,
+  .admin-saved-model-add {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+    align-items: stretch;
   }
 }

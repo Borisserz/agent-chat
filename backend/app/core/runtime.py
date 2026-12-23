@@ -21,8 +21,9 @@ RUNTIME_KEYS = (
     "deleted_chat_retention_days",
     "system_prompt",
     "model_context_window",
+    "model_temperature",
 )
-GRAPH_KEYS = {"model_api_key", "model_name", "model_path", "system_prompt"}
+GRAPH_KEYS = {"model_api_key", "model_name", "model_path", "system_prompt", "model_temperature"}
 SECRET_KEYS = {"model_api_key"}
 
 _overrides: dict[str, str] = {}
@@ -46,6 +47,7 @@ class RuntimeSettings:
     stream_persist_interval_seconds: float
     system_prompt: str
     model_context_window: int
+    model_temperature: float
 
 
 def _as_bool(value: str, fallback: bool) -> bool:
@@ -64,6 +66,16 @@ def _as_int(value: str, fallback: int) -> int:
         return fallback
 
 
+def _as_temperature(value: str, fallback: float) -> float:
+    try:
+        parsed = float(value)
+    except ValueError:
+        return fallback
+    if parsed < 0 or parsed > 2:
+        return fallback
+    return parsed
+
+
 def get_runtime() -> RuntimeSettings:
     """Return env settings merged with persisted admin overrides."""
     base = get_settings()
@@ -73,6 +85,9 @@ def get_runtime() -> RuntimeSettings:
     context_window = base.model_context_window
     if "model_context_window" in _overrides:
         context_window = _as_int(_overrides["model_context_window"], context_window)
+    temperature = base.model_temperature
+    if "model_temperature" in _overrides:
+        temperature = _as_temperature(_overrides["model_temperature"], temperature)
     return RuntimeSettings(
         model_api_key=_overrides.get("model_api_key", base.model_api_key),
         model_name=_overrides.get("model_name", base.model_name),
@@ -94,6 +109,7 @@ def get_runtime() -> RuntimeSettings:
         stream_persist_interval_seconds=base.stream_persist_interval_seconds,
         system_prompt=_overrides.get("system_prompt", base.system_prompt),
         model_context_window=context_window,
+        model_temperature=temperature,
     )
 
 
