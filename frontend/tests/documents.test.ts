@@ -392,10 +392,12 @@ describe("document preview modes and frontmatter", () => {
   it("supports xlsx/xls fallback extensions, rejects macro spreadsheets, and detects spreadsheets", () => {
     assert.deepEqual(SPREADSHEET_EXTENSIONS, [".xlsx", ".xls"]);
     assert.equal(DEFAULT_UPLOAD_ALLOWED_EXTENSIONS, DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS);
+    assert.equal(DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS.includes(".pptx"), true);
     assert.equal(DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS.includes(".xlsx"), true);
     assert.equal(DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS.includes(".xls"), true);
 
     const limits = resolveUploadLimits({});
+    assert.equal(validateUploadFile({ name: "deck.pptx", size: 2048 }, 0, limits), null);
     assert.equal(validateUploadFile({ name: "report.xlsx", size: 2048 }, 0, limits), null);
     assert.equal(validateUploadFile({ name: "LEGACY.XLS", size: 2048 }, 0, limits), null);
     assert.match(
@@ -406,6 +408,11 @@ describe("document preview modes and frontmatter", () => {
       validateUploadFile({ name: "binary.xlsb", size: 2048 }, 0, limits) ?? "",
       /макросами/,
     );
+    for (const macroDeck of ["deck.pptm", "show.ppsm", "tpl.potm", "addin.ppam"]) {
+      const err = validateUploadFile({ name: macroDeck, size: 2048 }, 0, limits) ?? "";
+      assert.match(err, /макросами/);
+      assert.match(err, /\.pptm/);
+    }
 
     assert.equal(isSpreadsheetDocument({ ext: ".xlsx" }), true);
     assert.equal(isSpreadsheetDocument({ original_filename: "budget.XLS" }), true);

@@ -15,10 +15,12 @@ from .pdf_images import (
     _MAX_OBJECT_DEPTH,
     SCAN_COVERAGE,
     _ImageStore,
+    _RenderedPage,
     _close_owned_bitmap,
     _collect_page_images as _collect_page_images_impl,
     _extract_bitmap_pil,
     _finalize_images,
+    _render_page_image,
 )
 from .pdf_layout import (
     _Block,
@@ -37,6 +39,7 @@ from .types import (
     DocumentEncryptedError,
     DocumentParseError,
     EmptyDocumentError,
+    ExtractedImage,
     PageContent,
     ParsedDocument,
     ParseLimits,
@@ -46,7 +49,7 @@ from .types import (
     truncate_markdown,
 )
 
-PageKind = Literal["digital", "hybrid", "full_scan", "blank"]
+PageKind = Literal["digital", "hybrid", "full_scan", "vector_only", "blank"]
 
 MIN_CHARS = 20
 GARBAGE_SHARE = 0.3
@@ -99,6 +102,7 @@ def _classify_page(page: pdfium.PdfPage) -> tuple[PageKind, int, float]:
     area = max(width * height, 1.0)
     covered = 0.0
     drawn = False
+    has_paths = False
     texts = 0
     invisible = 0
     for obj in page.get_objects(max_depth=_MAX_OBJECT_DEPTH):
@@ -108,7 +112,9 @@ def _classify_page(page: pdfium.PdfPage) -> tuple[PageKind, int, float]:
             invisible += mode == pdfium_c.FPDF_TEXTRENDERMODE_INVISIBLE
             continue
         drawn = True
-        if obj.type == pdfium_c.FPDF_PAGEOBJ_IMAGE:
+        if obj.type == pdfium_c.FPDF_PAGEOBJ_PATH:
+            has_paths = True
+        elif obj.type == pdfium_c.FPDF_PAGEOBJ_IMAGE:
             left, bottom, right, top = obj.get_bounds()
             w = min(right, width) - max(left, 0.0)
             h = min(top, height) - max(bottom, 0.0)
@@ -136,6 +142,8 @@ def _classify_page(page: pdfium.PdfPage) -> tuple[PageKind, int, float]:
         return "full_scan", chars, coverage
     if chars == 0 and not drawn:
         return "blank", chars, coverage
+    if has_paths:
+        return "vector_only", chars, coverage
     return "digital", chars, coverage
 
 
@@ -216,6 +224,8 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     pdf = _open_pdfium(data)
     warnings: list[ParseWarning] = []
     image_store = _ImageStore()
+    rendered_pages: dict[int, _RenderedPage] = {}
+    render_limit_reached = False
     try:
         try:
             triage = _triage_pdf_document(pdf, limits)
@@ -226,21 +236,13 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
 
         usable_pages = [p for p in triage if p.kind in ("digital", "hybrid")]
         scan_pages = [p.number for p in triage if p.kind == "full_scan"]
+        vector_pages = [p.number for p in triage if p.kind == "vector_only"]
         hybrid_pages = [p.number for p in triage if p.kind == "hybrid"]
+        render_targets = [p for p in triage if p.kind in ("full_scan", "vector_only")]
 
-        if not usable_pages:
-            if scan_pages:
-                raise ScannedPdfError("PDF appears to be scanned with no usable text layer.")
+        if not usable_pages and not render_targets:
             raise EmptyDocumentError("PDF contains only blank pages.")
 
-        if scan_pages:
-            warnings.append(
-                ParseWarning(
-                    code="partial_scan",
-                    message=f"Scanned pages without usable text layer were skipped: {scan_pages}.",
-                    pages=tuple(scan_pages),
-                )
-            )
         if hybrid_pages:
             warnings.append(
                 ParseWarning(
@@ -249,29 +251,64 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
                     pages=tuple(hybrid_pages),
                 )
             )
+        if vector_pages:
+            warnings.append(
+                ParseWarning(
+                    code="vector_only",
+                    message=f"Pages contain vector graphics with minimal text: {vector_pages}.",
+                    pages=tuple(vector_pages),
+                )
+            )
 
         tables_by_page: dict[int, list[_Block]] = {}
         columns_by_page: dict[int, list[list[_PdfLine]]] = {}
         page_dims: dict[int, tuple[float, float]] = {}
 
+        text_pages = usable_pages + [
+            p for p in triage if p.kind == "vector_only" and p.chars > 0
+        ]
         try:
-            with pdfplumber.open(io.BytesIO(data)) as pl_pdf:
-                for info in usable_pages:
-                    idx = info.number - 1
-                    pl_page = pl_pdf.pages[idx]
-                    try:
-                        page_dims[info.number] = (float(pl_page.width), float(pl_page.height))
-                        table_blocks, table_bboxes = _extract_tables(pl_page)
-                        tables_by_page[info.number] = table_blocks
-                        columns_by_page[info.number] = _extract_page_columns(pl_page, table_bboxes)
-                    finally:
-                        pl_page.flush_cache()
+            if text_pages:
+                with pdfplumber.open(io.BytesIO(data)) as pl_pdf:
+                    for info in text_pages:
+                        idx = info.number - 1
+                        pl_page = pl_pdf.pages[idx]
+                        try:
+                            page_dims[info.number] = (float(pl_page.width), float(pl_page.height))
+                            if info.kind in ("digital", "hybrid"):
+                                table_blocks, table_bboxes = _extract_tables(pl_page)
+                                tables_by_page[info.number] = table_blocks
+                                columns_by_page[info.number] = _extract_page_columns(
+                                    pl_page, table_bboxes
+                                )
+                            else:
+                                columns_by_page[info.number] = _extract_page_columns(pl_page, [])
+                        finally:
+                            pl_page.flush_cache()
 
-                    pdf_page = pdf[idx]
-                    try:
-                        _collect_page_images(pdf_page, info, limits, image_store)
-                    finally:
-                        pdf_page.close()
+                        if info.kind in ("digital", "hybrid"):
+                            pdf_page = pdf[idx]
+                            try:
+                                _collect_page_images(pdf_page, info, limits, image_store)
+                            finally:
+                                pdf_page.close()
+
+            for info in render_targets:
+                if len(rendered_pages) >= limits.max_images:
+                    render_limit_reached = True
+                    continue
+                alt = (
+                    f"Страница {info.number} (скан)"
+                    if info.kind == "full_scan"
+                    else f"Страница {info.number} (вектор)"
+                )
+                pdf_page = pdf[info.number - 1]
+                try:
+                    rendered = _render_page_image(pdf_page, info.number, alt=alt, limits=limits)
+                finally:
+                    pdf_page.close()
+                if rendered is not None:
+                    rendered_pages[info.number] = rendered
         except DocumentParseError:
             raise
         except Exception as exc:
@@ -279,9 +316,65 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     finally:
         pdf.close()
 
+    if render_limit_reached:
+        warnings.append(
+            ParseWarning(
+                code="images_limit_reached",
+                message=(
+                    f"Embedded image limit ({limits.max_images}) reached; "
+                    "extra images were skipped."
+                ),
+            )
+        )
+
     page_heights = {pnum: h for pnum, (_w, h) in page_dims.items()}
     _strip_running_hf_lines(columns_by_page, page_heights)
-    images, img_blocks_by_page = _finalize_images(image_store, len(usable_pages), limits, warnings)
+    images, img_blocks_by_page = _finalize_images(
+        image_store,
+        len(usable_pages),
+        limits,
+        warnings,
+        reserved_slots=len(rendered_pages),
+    )
+
+    rendered_md_by_page: dict[int, str] = {}
+    for pnum in sorted(rendered_pages):
+        rp = rendered_pages[pnum]
+        idx = len(images) + 1
+        img_id = f"img-{idx}"
+        images.append(
+            ExtractedImage(
+                id=img_id,
+                filename=f"image-{idx}{rp.ext}",
+                mime_type=rp.mime_type,
+                data=rp.data,
+                width=rp.width,
+                height=rp.height,
+                page=pnum,
+                alt=rp.alt,
+                role="page_render",
+            )
+        )
+        rendered_md_by_page[pnum] = f"![{rp.alt}](doc-image://{img_id})"
+
+    rendered_scan_pages = [p for p in scan_pages if p in rendered_md_by_page]
+    skipped_scan_pages = [p for p in scan_pages if p not in rendered_md_by_page]
+    if rendered_scan_pages:
+        warnings.append(
+            ParseWarning(
+                code="scanned_pdf_vision",
+                message=f"Scanned pages were rendered as images for vision analysis: {rendered_scan_pages}.",
+                pages=tuple(rendered_scan_pages),
+            )
+        )
+    if skipped_scan_pages:
+        warnings.append(
+            ParseWarning(
+                code="partial_scan",
+                message=f"Scanned pages without usable text layer were skipped: {skipped_scan_pages}.",
+                pages=tuple(skipped_scan_pages),
+            )
+        )
 
     flat_lines_by_page = {
         pnum: [ln for col in cols for ln in col] for pnum, cols in columns_by_page.items()
@@ -290,7 +383,7 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     known_sections: set[str] = set()
     page_md_by_num: dict[int, str] = {}
 
-    for info in usable_pages:
+    for info in text_pages:
         pnum = info.number
         col_groups = [c for c in columns_by_page.get(pnum, []) if c]
         extra = tables_by_page.get(pnum, []) + img_blocks_by_page.get(pnum, [])
@@ -301,10 +394,25 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     md_parts: list[str] = []
     for info in triage:
         if info.kind == "full_scan":
-            pages_out.append(PageContent(info.number, "", "skipped_scan"))
+            rendered_md = rendered_md_by_page.get(info.number, "")
+            if rendered_md:
+                pages_out.append(PageContent(info.number, rendered_md, "rendered_scan"))
+                md_parts.append(f"<!-- page:{info.number} -->")
+                md_parts.append(rendered_md)
+            else:
+                pages_out.append(PageContent(info.number, "", "skipped_scan"))
             continue
         if info.kind == "blank":
             pages_out.append(PageContent(info.number, "", "blank"))
+            continue
+        if info.kind == "vector_only":
+            parts = [p for p in (page_md_by_num.get(info.number, ""), rendered_md_by_page.get(info.number, "")) if p.strip()]
+            page_md = "\n\n".join(parts)
+            pages_out.append(PageContent(info.number, page_md, "ok"))
+            if page_md.strip():
+                if md_parts or (len(triage) > 1 and info.number > 1) or info.number in rendered_md_by_page:
+                    md_parts.append(f"<!-- page:{info.number} -->")
+                md_parts.append(page_md)
             continue
         page_md = page_md_by_num.get(info.number, "")
         status = "hybrid" if info.kind == "hybrid" else "ok"
@@ -331,7 +439,9 @@ def parse_pdf_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
         images=tuple(images),
         metadata={
             "image_count": len(images),
-            "skipped_scan_pages": scan_pages,
+            "rendered_scan_pages": rendered_scan_pages,
+            "skipped_scan_pages": skipped_scan_pages,
+            "vector_only_pages": vector_pages,
             "hybrid_pages": hybrid_pages,
         },
     )

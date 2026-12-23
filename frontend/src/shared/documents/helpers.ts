@@ -6,6 +6,7 @@ export const DEFAULT_ALLOWED_DOCUMENT_EXTENSIONS = [
   ".pdf",
   ".docx",
   ".doc",
+  ".pptx",
   ".xlsx",
   ".xls",
   ".txt",

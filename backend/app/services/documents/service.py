@@ -50,8 +50,9 @@ from app.services.documents.errors import (
     localize_warning,
     sanitize_display_filename,
 )
-from app.services.documents.image import process_uploaded_image
+from app.services.documents.image import build_llm_jpeg_derivative, process_uploaded_image
 from app.services.documents.parser import parse_document
+from app.services.documents.security import MACRO_EXTENSIONS
 from app.services.documents.storage import DocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
 from app.services.documents.types import ParseLimits
@@ -221,7 +222,7 @@ async def ingest_chat_document(
     allowed_exts = set(settings.allowed_document_extensions)
     if ".md" in allowed_exts:
         allowed_exts.add(".markdown")
-    if suffix not in {".docm", ".xlsm", ".xlsb"} and suffix not in allowed_exts:
+    if suffix not in MACRO_EXTENSIONS and suffix not in allowed_exts:
         raise DocumentServiceError(
             415,
             "unsupported_format",
@@ -259,18 +260,27 @@ async def ingest_chat_document(
         img_ext = _IMAGE_EXT_BY_MIME.get(img.mime_type) or Path(img.filename).suffix.lower() or ".bin"
         img_key = f"{doc_dir_prefix}/images/{img.id}{img_ext}"
         files_to_write.append((img_key, img.data))
-        images_payload.append(
-            {
-                "id": img.id,
-                "filename": sanitize_display_filename(img.filename),
-                "mime_type": img.mime_type,
-                "width": img.width,
-                "height": img.height,
-                "page": img.page,
-                "alt": img.alt,
-                "storage_key": img_key,
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": img.id,
+            "filename": sanitize_display_filename(img.filename),
+            "mime_type": img.mime_type,
+            "width": img.width,
+            "height": img.height,
+            "page": img.page,
+            "alt": img.alt,
+            "role": img.role,
+            "storage_key": img_key,
+        }
+        derivative = await asyncio.to_thread(build_llm_jpeg_derivative, img.data)
+        if derivative is not None:
+            llm_bytes, llm_w, llm_h, llm_tokens = derivative
+            llm_key = f"{doc_dir_prefix}/images/{img.id}.llm.jpg"
+            files_to_write.append((llm_key, llm_bytes))
+            entry["llm_storage_key"] = llm_key
+            entry["llm_width"] = llm_w
+            entry["llm_height"] = llm_h
+            entry["llm_token_estimate"] = llm_tokens
+        images_payload.append(entry)
 
     doc = Document(
         id=doc_id,
@@ -459,11 +469,14 @@ async def delete_user_document(
     """Delete a document row from DB and remove its original file and extracted images."""
     storage_key = doc.storage_key
     doc_dir_prefix = f"{doc.chat_id}/{doc.id}"
-    image_keys = [
-        str(img["storage_key"])
-        for img in (doc.images or [])
-        if isinstance(img, dict) and img.get("storage_key")
-    ]
+    image_keys: list[str] = []
+    for img in doc.images or []:
+        if not isinstance(img, dict):
+            continue
+        if img.get("storage_key"):
+            image_keys.append(str(img["storage_key"]))
+        if img.get("llm_storage_key"):
+            image_keys.append(str(img["llm_storage_key"]))
     await db.delete(doc)
     await db.commit()
 

@@ -8,6 +8,7 @@ from .convert_doc import DocExtractor
 from .docx import DocxExtractor
 from .excel import ExcelExtractor
 from .pdf import PdfExtractor
+from .pptx import PptxExtractor
 from .security import detect_and_validate
 from .text import TextExtractor
 from .types import (
@@ -24,6 +25,7 @@ EXTRACTORS: dict[DocumentFormat, DocumentExtractor] = {
     "docx": DocxExtractor(),
     "pdf": PdfExtractor(),
     "doc": DocExtractor(),
+    "pptx": PptxExtractor(),
     "xlsx": ExcelExtractor("xlsx"),
     "xls": ExcelExtractor("xls"),
 }

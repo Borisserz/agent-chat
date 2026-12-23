@@ -33,7 +33,15 @@ export const DEFAULT_UPLOAD_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_VISION_MAX_IMAGES_PER_TURN = 4;
 export const DEFAULT_DOCUMENT_CONTEXT_MAX_TOKENS = 24_000;
 
-const MACRO_BLOCKED_EXTENSIONS = new Set([".docm", ".xlsm", ".xlsb"]);
+const MACRO_BLOCKED_EXTENSIONS = new Set([
+  ".docm",
+  ".xlsm",
+  ".xlsb",
+  ".pptm",
+  ".ppsm",
+  ".potm",
+  ".ppam",
+]);
 
 export const NON_RETRYABLE_UPLOAD_ERROR_CODES = new Set([
   "file_too_large",
@@ -203,7 +211,7 @@ export function validateUploadFile(
   }
   const rawExt = getFileExtension(file.name);
   if (rawExt && MACRO_BLOCKED_EXTENSIONS.has(rawExt)) {
-    return "Документы с макросами (.docm, .xlsm, .xlsb или VBA) запрещены из соображений безопасности.";
+    return "Документы с макросами (.docm, .xlsm, .xlsb, .pptm или VBA) запрещены из соображений безопасности.";
   }
   const ext = rawExt === ".markdown" ? ".md" : rawExt;
   const isAllowedDoc = Boolean(ext && limits.allowedExtensions.includes(ext));

@@ -138,6 +138,89 @@ def _encode_clean_image(img: Image.Image, mime_type: str, *, max_bytes: int) -> 
     return result
 
 
+def _estimate_image_tokens(width: int, height: int) -> int:
+    return min(
+        _MAX_IMAGE_TOKENS,
+        max(_MIN_IMAGE_TOKENS, (width * height) // 750),
+    )
+
+
+def _encode_llm_jpeg(
+    img: Image.Image,
+    *,
+    max_side: int = _MAX_LLM_SIDE,
+    max_bytes: int | None = None,
+) -> tuple[bytes, int, int, int] | None:
+    """Composite onto white RGB, resize to max_side, and encode an optimized JPEG for LLM vision."""
+    llm_img, owns_llm = _composite_rgb_on_white(img)
+    try:
+        if max(llm_img.size) > max_side:
+            if not owns_llm:
+                llm_img = llm_img.copy()
+                owns_llm = True
+            llm_img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        qualities = (85,) if max_bytes is None else (85, 75, 65, 55, 45, 35)
+        llm_jpeg_bytes = b""
+        for quality in qualities:
+            llm_buf = io.BytesIO()
+            llm_img.save(llm_buf, format="JPEG", quality=quality, optimize=True)
+            llm_jpeg_bytes = llm_buf.getvalue()
+            if max_bytes is None or len(llm_jpeg_bytes) <= max_bytes:
+                break
+        else:
+            if max_bytes is not None and len(llm_jpeg_bytes) > max_bytes:
+                return None
+        llm_width, llm_height = llm_img.size
+    finally:
+        if owns_llm:
+            llm_img.close()
+
+    token_estimate = _estimate_image_tokens(llm_width, llm_height)
+    return llm_jpeg_bytes, llm_width, llm_height, token_estimate
+
+
+def build_llm_jpeg_derivative(
+    raw_bytes: bytes,
+    *,
+    max_side: int = _MAX_LLM_SIDE,
+    max_bytes: int = 2 * 1024 * 1024,
+) -> tuple[bytes, int, int, int] | None:
+    """Build a white-composited, resized JPEG derivative for LLM vision from raster image bytes.
+
+    Returns (jpeg_bytes, llm_width, llm_height, token_estimate), or None on malformed/oversized input.
+    """
+    if not raw_bytes or max_side <= 0 or max_bytes <= 0:
+        return None
+    sniffed = _sniff_image_format(raw_bytes)
+    if sniffed is None:
+        return None
+    expected_fmt, _mime_type, _canonical_ext = sniffed
+    transposed: Image.Image | None = None
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as raw_img:
+            if (raw_img.format or "").upper() != expected_fmt:
+                return None
+            width, height = raw_img.size
+            if (
+                width <= 0
+                or height <= 0
+                or max(width, height) > _MAX_IMAGE_SIDE
+                or width * height > _MAX_IMAGE_PIXELS
+            ):
+                return None
+            if getattr(raw_img, "is_animated", False) or getattr(raw_img, "n_frames", 1) > 1:
+                raw_img.seek(0)
+            raw_img.load()
+            transposed = ImageOps.exif_transpose(raw_img)
+            transposed.load()
+        return _encode_llm_jpeg(transposed, max_side=max_side, max_bytes=max_bytes)
+    except Exception:
+        return None
+    finally:
+        if transposed is not None:
+            transposed.close()
+
+
 def _encode_thumb_webp(img: Image.Image) -> bytes:
     thumb, owns_thumb = _normalize_webp_mode(img)
     try:
@@ -232,20 +315,10 @@ def process_uploaded_image(data: bytes, filename: str, *, max_bytes: int) -> Pro
         width, height = transposed.size
         clean_bytes = _encode_clean_image(transposed, mime_type, max_bytes=max_bytes)
 
-        llm_img, owns_llm = _composite_rgb_on_white(transposed)
-        try:
-            if max(llm_img.size) > _MAX_LLM_SIDE:
-                if not owns_llm:
-                    llm_img = llm_img.copy()
-                    owns_llm = True
-                llm_img.thumbnail((_MAX_LLM_SIDE, _MAX_LLM_SIDE), Image.Resampling.LANCZOS)
-            llm_buf = io.BytesIO()
-            llm_img.save(llm_buf, format="JPEG", quality=85, optimize=True)
-            llm_jpeg_bytes = llm_buf.getvalue()
-            llm_width, llm_height = llm_img.size
-        finally:
-            if owns_llm:
-                llm_img.close()
+        llm_result = _encode_llm_jpeg(transposed, max_side=_MAX_LLM_SIDE)
+        if llm_result is None:
+            raise DocumentCorruptError("Failed to encode LLM JPEG derivative.")
+        llm_jpeg_bytes, llm_width, llm_height, token_estimate = llm_result
 
         thumb_webp_bytes = _encode_thumb_webp(transposed)
     except DocumentParseError:
@@ -255,11 +328,6 @@ def process_uploaded_image(data: bytes, filename: str, *, max_bytes: int) -> Pro
     finally:
         if transposed is not None:
             transposed.close()
-
-    token_estimate = min(
-        _MAX_IMAGE_TOKENS,
-        max(_MIN_IMAGE_TOKENS, (llm_width * llm_height) // 750),
-    )
 
     return ProcessedImage(
         ext=canonical_ext,

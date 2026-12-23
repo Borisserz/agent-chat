@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import posixpath
 import re
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
-from urllib.parse import unquote
+from typing import Literal
 
 from lxml import etree
 
 from .numbering import Numbering
 from .omml import render_omml
+from .ooxml import lookup_zip_target, sanitize_alt
 from .security import safe_read_zip_member, safe_xml_frombytes, validate_image_bytes
 from .symbols import decode_symbol_code
-from .types import DocumentCorruptError, ExtractedImage, ParseLimits, ParseWarning
+from .types import ExtractedImage, ParseLimits, ParseWarning
 from .utils import MONO_FONT_RE, safe_int, xml_local_name
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -23,10 +23,21 @@ _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 _PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+_C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+_DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
 _V = "urn:schemas-microsoft-com:vml"
 _MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-_DC = "http://purl.org/dc/elements/1.1/"
-_NS = {"w": _W, "r": _R, "a": _A, "wp": _WP, "pic": _PIC, "v": _V, "mc": _MC, "dc": _DC}
+_NS = {
+    "w": _W,
+    "r": _R,
+    "a": _A,
+    "wp": _WP,
+    "pic": _PIC,
+    "c": _C,
+    "dgm": _DGM,
+    "v": _V,
+    "mc": _MC,
+}
 
 _HEADING_STYLE_NAME = re.compile(r"^(?:heading|заголовок)\s*([1-9])$", re.IGNORECASE)
 _SAFE_URL_SCHEMES = ("http://", "https://", "mailto:")
@@ -50,64 +61,6 @@ def _toggle_state(el: etree._Element | None) -> bool | None:
         return None
     val = el.get(_wq("val"))
     return val is None or val.lower() not in _OFF_VALUES
-
-
-def _find_zip_member(zip_names_lower: dict[str, str], name: str) -> str | None:
-    return zip_names_lower.get(name.lower())
-
-
-def _read_optional_zip_member(
-    zf: zipfile.ZipFile,
-    zip_names_lower: dict[str, str],
-    name: str,
-    max_bytes: int = 10_000_000,
-) -> bytes | None:
-    actual = _find_zip_member(zip_names_lower, name)
-    if actual is None:
-        return None
-    return safe_read_zip_member(zf, actual, max_bytes=max_bytes)
-
-
-def _parse_rels(rels_xml: bytes | None) -> dict[str, tuple[str, str]]:
-    """Return mapping rId -> (target, target_mode)."""
-    if not rels_xml:
-        return {}
-    root = safe_xml_frombytes(rels_xml)
-    rels: dict[str, tuple[str, str]] = {}
-    for rel in root:
-        if xml_local_name(rel.tag) != "Relationship":
-            continue
-        rid = rel.get("Id")
-        target = rel.get("Target")
-        if rid and target:
-            rels[rid] = (target, rel.get("TargetMode", "Internal"))
-    return rels
-
-
-def _safe_internal_target(target: str) -> str | None:
-    """Resolve an OOXML internal relationship target safely inside the archive."""
-    if not target or "\\" in target:
-        return None
-    raw = target.lstrip("/") if target.startswith("/") else posixpath.join("word", target)
-    norm = posixpath.normpath(raw)
-    if norm.startswith("..") or norm.startswith("/") or "/../" in norm:
-        return None
-    return norm
-
-
-def _parse_core_metadata(core_xml: bytes | None) -> dict[str, Any]:
-    if not core_xml:
-        return {}
-    try:
-        root = safe_xml_frombytes(core_xml)
-    except DocumentCorruptError:
-        return {}
-    meta: dict[str, Any] = {}
-    for key in ("title", "creator", "subject"):
-        el = root.find(f"dc:{key}", _NS)
-        if el is not None and el.text and el.text.strip():
-            meta["author" if key == "creator" else key] = el.text.strip()
-    return meta
 
 
 @dataclass(frozen=True)
@@ -269,11 +222,6 @@ _Segment = _TextSpan | _RawMd | _PageBreak
 class _OutBlock:
     text: str
     kind: Literal["block", "list", "code"] = "block"
-
-
-def _sanitize_alt(alt: str, fallback: str) -> str:
-    cleaned = re.sub(r"[\r\n]+", " ", alt).replace("[", "(").replace("]", ")").strip()
-    return cleaned or fallback
 
 
 def _wrap_inline_code(code: str) -> str:
@@ -470,7 +418,7 @@ def _split_on_page_breaks(segments: list[_Segment]) -> list[list[_Segment]]:
 class _DocxContext:
     zf: zipfile.ZipFile
     zip_names: set[str]
-    rels: dict[str, tuple[str, str]]
+    rels: dict[str, tuple[str, str, str]]
     styles: _StyleIndex
     numbering: Numbering
     limits: ParseLimits
@@ -481,37 +429,45 @@ class _DocxContext:
     image_limit_warned: bool = False
     known_sections: set[str] = field(default_factory=set)
     seen_txbx: set[int] = field(default_factory=set)
+    seen_diagrams: set[str] = field(default_factory=set)
+    seen_charts: set[str] = field(default_factory=set)
+    drawing_block_extractor: Callable[[etree._Element, _DocxContext], list[_OutBlock]] | None = None
 
-    def _lookup_zip_member(self, target: str) -> str | None:
-        candidates = [target]
-        decoded = unquote(target)
-        if decoded != target:
-            candidates.append(decoded)
-        for cand in candidates:
-            zip_path = _safe_internal_target(cand)
-            if not zip_path:
-                continue
-            if zip_path in self.zip_names:
-                return zip_path
-            actual = self.zip_names_lower.get(zip_path.lower())
-            if actual is not None:
-                return actual
-        return None
+    def with_rels(self, rels: dict[str, tuple[str, str, str]]) -> _DocxContext:
+        """Create a sub-context sharing mutable extraction state with part-local rels."""
+        return _DocxContext(
+            zf=self.zf,
+            zip_names=self.zip_names,
+            zip_names_lower=self.zip_names_lower,
+            rels=rels,
+            styles=self.styles,
+            numbering=self.numbering,
+            limits=self.limits,
+            images=self.images,
+            image_by_target=self.image_by_target,
+            warnings=self.warnings,
+            image_limit_warned=self.image_limit_warned,
+            known_sections=self.known_sections,
+            seen_txbx=self.seen_txbx,
+            seen_diagrams=self.seen_diagrams,
+            seen_charts=self.seen_charts,
+            drawing_block_extractor=self.drawing_block_extractor,
+        )
 
     def resolve_and_extract_image(self, rid: str, alt_hint: str) -> str | None:
         rel = self.rels.get(rid)
         if rel is None:
             return None
-        target, mode = rel
+        target, mode, _ = rel
         if mode.lower() == "external":
             return None
-        zip_path = self._lookup_zip_member(target)
+        zip_path = lookup_zip_target(self.zip_names, self.zip_names_lower, target, base_dir="word")
         if not zip_path:
             return None
 
         if zip_path in self.image_by_target:
             img_id = self.image_by_target[zip_path]
-            alt = _sanitize_alt(alt_hint, f"Изображение {img_id.removeprefix('img-')}")
+            alt = sanitize_alt(alt_hint, f"Изображение {img_id.removeprefix('img-')}")
             return f"![{alt}](doc-image://{img_id})"
 
         if len(self.images) >= self.limits.max_images:
@@ -542,7 +498,7 @@ class _DocxContext:
 
         idx = len(self.images) + 1
         img_id = f"img-{idx}"
-        alt = _sanitize_alt(alt_hint, f"Изображение {idx}")
+        alt = sanitize_alt(alt_hint, f"Изображение {idx}")
         self.images.append(
             ExtractedImage(
                 id=img_id,
@@ -635,6 +591,7 @@ def _extract_run_segments(
     para_style_id: str | None,
     ctx: _DocxContext,
     txbx_nodes: list[etree._Element],
+    extra_blocks: list[_OutBlock] | None = None,
 ) -> list[_Segment]:
     style = ctx.styles.resolve_run_style(para_style_id, run.find("w:rPr", _NS))
     segments: list[_Segment] = []
@@ -675,6 +632,12 @@ def _extract_run_segments(
             )
             for md_img in imgs:
                 segments.append(_RawMd(md_img, "", False))
+            if (
+                ctag == "drawing"
+                and extra_blocks is not None
+                and ctx.drawing_block_extractor is not None
+            ):
+                extra_blocks.extend(ctx.drawing_block_extractor(child, ctx))
             txbx_nodes.extend(_find_txbx_contents(child, ctx))
     flush_text()
     return segments
@@ -685,18 +648,19 @@ def _collect_inline_segments(
     para_style_id: str | None,
     ctx: _DocxContext,
     txbx_nodes: list[etree._Element],
+    extra_blocks: list[_OutBlock] | None = None,
 ) -> list[_Segment]:
     segments: list[_Segment] = []
     for child in _iter_effective_children(node):
         tag = xml_local_name(child.tag)
         if tag == "r":
-            segments.extend(_extract_run_segments(child, para_style_id, ctx, txbx_nodes))
+            segments.extend(_extract_run_segments(child, para_style_id, ctx, txbx_nodes, extra_blocks))
         elif tag == "hyperlink":
-            sub = _collect_inline_segments(child, para_style_id, ctx, txbx_nodes)
+            sub = _collect_inline_segments(child, para_style_id, ctx, txbx_nodes, extra_blocks)
             rid = child.get(_rq("id"))
             url: str | None = None
             if rid and rid in ctx.rels:
-                target, mode = ctx.rels[rid]
+                target, mode, _ = ctx.rels[rid]
                 if mode.lower() == "external" and target.strip().lower().startswith(_SAFE_URL_SCHEMES):
                     url = target.strip()
             _, h_plain, h_bold, _, _, _ = _render_segments(sub)
@@ -707,7 +671,7 @@ def _collect_inline_segments(
             else:
                 segments.extend(sub)
         elif tag in _INLINE_CONTAINERS:
-            segments.extend(_collect_inline_segments(child, para_style_id, ctx, txbx_nodes))
+            segments.extend(_collect_inline_segments(child, para_style_id, ctx, txbx_nodes, extra_blocks))
         elif tag == "oMathPara":
             if (latex := render_omml(child)):
                 segments.append(_RawMd(f"$${latex}$$", latex, False))

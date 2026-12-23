@@ -61,6 +61,7 @@ _EXT_MAP: dict[str, DocumentFormat] = {
     ".pdf": "pdf",
     ".docx": "docx",
     ".doc": "doc",
+    ".pptx": "pptx",
     ".txt": "txt",
     ".md": "md",
     ".markdown": "md",
@@ -68,7 +69,7 @@ _EXT_MAP: dict[str, DocumentFormat] = {
     ".xls": "xls",
 }
 
-_MACRO_EXTENSIONS = frozenset({".docm", ".xlsm", ".xlsb"})
+MACRO_EXTENSIONS = frozenset({".docm", ".xlsm", ".xlsb", ".pptm", ".ppsm", ".potm", ".ppam"})
 
 
 def open_safe_zip(data: bytes) -> zipfile.ZipFile:
@@ -241,19 +242,26 @@ def _validate_docx(data: bytes) -> None:
                     raise MacroBlockedError("Macro-enabled Word documents are not allowed.")
 
 
-def _validate_xlsx(data: bytes) -> None:
+def _validate_ooxml_strict(
+    data: bytes,
+    *,
+    format_name: str,
+    vba_member: str,
+    main_member: str,
+    macro_doc_label: str,
+) -> None:
     if data.startswith(_OLE2_MAGIC):
-        raise DocumentEncryptedError("XLSX file is password-protected or encrypted.")
+        raise DocumentEncryptedError(f"{format_name} file is password-protected or encrypted.")
     if not data.startswith(_ZIP_MAGIC):
-        raise UnsupportedFormatError("File content does not match XLSX (ZIP) format.")
+        raise UnsupportedFormatError(f"File content does not match {format_name} (ZIP) format.")
     with open_safe_zip(data) as zf:
         infos = zf.infolist()
         lower_names = {info.filename.lower() for info in infos}
-        if "xl/vbaproject.bin" in lower_names:
-            raise MacroBlockedError("XLSX files containing VBA macros are not allowed.")
-        if "[content_types].xml" not in lower_names or "xl/workbook.xml" not in lower_names:
+        if vba_member in lower_names:
+            raise MacroBlockedError(f"{format_name} files containing VBA macros are not allowed.")
+        if "[content_types].xml" not in lower_names or main_member not in lower_names:
             raise UnsupportedFormatError(
-                "ZIP archive is missing required XLSX entries ([Content_Types].xml, xl/workbook.xml)."
+                f"ZIP archive is missing required {format_name} entries ([Content_Types].xml, {main_member})."
             )
         remaining = MAX_ZIP_UNCOMPRESSED_BYTES
         for info in infos:
@@ -267,9 +275,29 @@ def _validate_xlsx(data: bytes) -> None:
             raw = safe_read_zip_member(zf, info, max_bytes=member_cap)
             remaining -= len(raw)
             if low == "[content_types].xml" and _content_types_has_macro(raw):
-                raise MacroBlockedError("Macro-enabled Excel workbooks are not allowed.")
+                raise MacroBlockedError(f"Macro-enabled {macro_doc_label} are not allowed.")
             if _looks_like_xml(info.filename, raw):
                 _check_xml_no_dtd(raw)
+
+
+def _validate_xlsx(data: bytes) -> None:
+    _validate_ooxml_strict(
+        data,
+        format_name="XLSX",
+        vba_member="xl/vbaproject.bin",
+        main_member="xl/workbook.xml",
+        macro_doc_label="Excel workbooks",
+    )
+
+
+def _validate_pptx(data: bytes) -> None:
+    _validate_ooxml_strict(
+        data,
+        format_name="PPTX",
+        vba_member="ppt/vbaproject.bin",
+        main_member="ppt/presentation.xml",
+        macro_doc_label="PowerPoint presentations",
+    )
 
 
 def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> DocumentFormat:
@@ -282,7 +310,7 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
         )
 
     suffix = Path(filename).suffix.lower()
-    if suffix in _MACRO_EXTENSIONS:
+    if suffix in MACRO_EXTENSIONS:
         raise MacroBlockedError(f"Macro-enabled {suffix} files are not allowed.")
 
     fmt = _EXT_MAP.get(suffix)
@@ -296,6 +324,8 @@ def detect_and_validate(data: bytes, filename: str, limits: ParseLimits) -> Docu
             raise UnsupportedFormatError("File content does not match PDF format.")
     elif fmt == "docx":
         _validate_docx(data)
+    elif fmt == "pptx":
+        _validate_pptx(data)
     elif fmt == "xlsx":
         _validate_xlsx(data)
     elif fmt == "xls":

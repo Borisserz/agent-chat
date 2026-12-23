@@ -8,7 +8,7 @@
 
 Во всём проекте используется **один корневой `.env`** (шаблон [`.env.example`](.env.example)): из него читают Docker Compose, FastAPI и Vite.
 
-Перед стартом заполни `MODEL_NAME`, `MODEL_PATH` и `MODEL_API_KEY` в `.env`.
+Перед стартом заполни `MODEL_NAME`, `MODEL_PATH` и `MODEL_API_KEY` в `.env`. Поддержка изображений активной моделью определяется автоматически через `/models` провайдера (`MODEL_SUPPORTS_VISION=auto`, либо явно `true`/`false`).
 
 ```bash
 cp .env.example .env
@@ -39,7 +39,7 @@ docker compose up -d --build
 | `POST /api/chat` | Готово | SSE-стрим в существующий чат пользователя. Память диалога — Postgres saver |
 | `GET /api/chats/{chat_id}/stream` | Готово | Повторное подключение к уже идущему ответу |
 | `POST /api/chats/{chat_id}/stop` | Готово | Остановить генерацию в чате |
-| `POST /api/chats/{chat_id}/documents` | Готово | Загрузить документ (`PDF`, `DOCX`, `DOC`, `XLSX`, `XLS`, `TXT`, `MD`) или изображение (`PNG`, `JPG`, `WEBP`, `GIF`) |
+| `POST /api/chats/{chat_id}/documents` | Готово | Загрузить документ (`PDF`, `DOCX`, `DOC`, `PPTX`, `XLSX`, `XLS`, `TXT`, `MD`) или изображение (`PNG`, `JPG`, `WEBP`, `GIF`) |
 | `GET /api/chats/{chat_id}/documents` | Готово | Список документов и изображений чата |
 | `GET /api/documents/{document_id}` | Готово | Детали документа (включая извлечённый Markdown и предупреждения) |
 | `GET /api/documents/{document_id}/download` | Готово | Скачать исходный файл (для изображений — очищенный от метаданных) |

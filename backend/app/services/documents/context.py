@@ -1,55 +1,75 @@
-"""Token budget allocation and LLM context builders for chat documents and images."""
+"""Token budget allocation, structured truncation, and XML context builder for chat documents."""
 
 from __future__ import annotations
 
-import asyncio
-import base64
 import html
-import logging
+import re
 import uuid
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.document import Document
-from app.services.documents.storage import DocumentStorage
 from app.services.documents.tokens import clean_markdown_for_llm, estimate_document_tokens
+from app.services.documents.vision_context import (
+    VisionCandidate,
+    _MAX_OVERFLOW_FILENAMES,
+    _collect_vision_candidates,
+    _format_number_ranges,
+    _image_token_budget,
+    build_vision_context_parts,
+    find_document_image,
+    select_vision_candidates,
+    select_vision_images,
+)
 
-logger = logging.getLogger(__name__)
+__all__ = [
+    "VisionCandidate",
+    "_allocate_budgets",
+    "_format_document_xml",
+    "_image_token_budget",
+    "_truncate_structured_to_tokens",
+    "_truncate_text_to_tokens",
+    "build_document_context_block",
+    "build_vision_context_parts",
+    "effective_document_context_budget",
+    "estimate_pre_turn_document_tokens",
+    "find_document_image",
+    "select_vision_candidates",
+    "select_vision_images",
+]
 
 _MIN_TRUNCATED_BODY_TOKENS = 16
-_MAX_OVERFLOW_FILENAMES = 5
 _TRUNCATION_SUFFIX = "\n...[содержимое обрезано под лимит контекста]"
 _CONTEXT_HEADER = (
     "В этом чате прикреплены документы. "
     "Используй их содержимое как источник фактов при ответе пользователю."
 )
+_SECTION_MARKER_RE = re.compile(
+    r"(?m)^(?:"
+    r"<!--\s*(?P<raw_kind>page|slide|sheet)\s*:\s*(?P<raw_label>[^>]+?)\s*-->"
+    r"|\[(?P<ru_kind>Страница|Слайд)\s+(?P<ru_num>\d+)\]"
+    r"|\[Лист:\s*(?P<ru_sheet>[^\]]+?)\]"
+    r"|##\s+Slide\s+(?P<md_slide>\d+)(?::[^\n]*)?"
+    r")[ \t]*$"
+)
+_TRAILING_HR_RE = re.compile(r"(?:\n+[ \t]*---[ \t]*)+\Z")
 
 
-def find_document_image(doc: Document, image_id: str) -> dict[str, Any] | None:
-    """Return the metadata dict for an image entry matching image_id, or None."""
-    return next(
-        (
-            entry
-            for entry in (doc.images or [])
-            if isinstance(entry, dict) and str(entry.get("id")) == image_id
-        ),
-        None,
-    )
+@dataclass(frozen=True)
+class _DocSection:
+    kind: Literal["page", "slide", "sheet"]
+    label: str
+    content: str
 
 
 def effective_document_context_budget(configured_max: int, model_context_window: int) -> int:
     """Clamp configured document context budget to 60% of the active model context window."""
     return min(configured_max, max(0, int(model_context_window * 0.6)))
-
-
-def _image_token_budget(doc_budget: int, has_text_docs: bool) -> int:
-    if has_text_docs and doc_budget > 0:
-        return max(0, doc_budget - min(1000, doc_budget // 3))
-    return doc_budget
 
 
 def estimate_pre_turn_document_tokens(
@@ -65,14 +85,16 @@ def estimate_pre_turn_document_tokens(
     )
     ready_docs = [doc for doc in docs if doc.status == "ready"]
     text_tokens = sum(doc.token_estimate for doc in ready_docs if doc.kind != "image")
-    image_docs = [doc for doc in ready_docs if doc.kind == "image"]
+    if base.model_supports_vision == "false":
+        return min(text_tokens, doc_budget)
     image_budget = _image_token_budget(doc_budget, text_tokens > 0)
-    selected_images, _ = select_vision_images(
-        image_docs,
+    candidates = _collect_vision_candidates(ready_docs)
+    selected_candidates, _ = select_vision_candidates(
+        candidates,
         base.vision_max_images_per_turn,
         max_tokens=image_budget,
     )
-    image_tokens = sum(doc.token_estimate for doc in selected_images)
+    image_tokens = sum(cand.token_estimate for cand in selected_candidates)
     return min(text_tokens + image_tokens, doc_budget)
 
 
@@ -92,6 +114,114 @@ def _truncate_text_to_tokens(text: str, max_tokens: int) -> str:
         cut = max(1, int(len(candidate) * (max_tokens / est)) - 1)
         candidate = candidate[:cut].rstrip()
     return candidate
+
+
+def _section_kind_and_label(match: re.Match[str]) -> tuple[Literal["page", "slide", "sheet"], str]:
+    raw_kind = match.group("raw_kind")
+    if raw_kind:
+        return raw_kind, match.group("raw_label").strip()  # type: ignore[return-value]
+    ru_kind = match.group("ru_kind")
+    if ru_kind:
+        kind: Literal["page", "slide"] = "page" if ru_kind == "Страница" else "slide"
+        return kind, match.group("ru_num").strip()
+    ru_sheet = match.group("ru_sheet")
+    if ru_sheet is not None:
+        return "sheet", ru_sheet.strip()
+    return "slide", match.group("md_slide").strip()
+
+
+def _split_structured_sections(text: str) -> tuple[str, list[_DocSection]]:
+    matches = list(_SECTION_MARKER_RE.finditer(text))
+    if len(matches) < 2:
+        return text, []
+    preamble = text[: matches[0].start()].strip()
+    sections: list[_DocSection] = []
+    idx = 0
+    while idx < len(matches):
+        m = matches[idx]
+        kind, label = _section_kind_and_label(m)
+        start = m.start()
+        end_idx = idx + 1
+        while end_idx < len(matches):
+            between = text[m.end() : matches[end_idx].start()].strip()
+            next_kind, next_label = _section_kind_and_label(matches[end_idx])
+            if not between and next_kind == kind and next_label == label:
+                m = matches[end_idx]
+                end_idx += 1
+            else:
+                break
+        end = matches[end_idx].start() if end_idx < len(matches) else len(text)
+        sections.append(_DocSection(kind=kind, label=label, content=text[start:end].strip()))
+        idx = end_idx
+    return preamble, sections
+
+
+def _format_omitted_sections_note(omitted: Sequence[_DocSection]) -> str:
+    if not omitted:
+        return _TRUNCATION_SUFFIX
+    kinds = {sec.kind for sec in omitted}
+    if len(kinds) == 1:
+        kind = next(iter(kinds))
+        if kind in ("page", "slide") and all(sec.label.isdigit() for sec in omitted):
+            formatted = _format_number_ranges([int(sec.label) for sec in omitted])
+            if kind == "page":
+                prefix = "пропущена стр.:" if len(omitted) == 1 else "пропущены стр.:"
+            else:
+                prefix = "пропущен слайд:" if len(omitted) == 1 else "пропущены слайды:"
+            return f"\n...[содержимое обрезано под лимит контекста; {prefix} {formatted}]"
+        if kind == "sheet":
+            labels = [sec.label for sec in omitted]
+            shown = labels[:_MAX_OVERFLOW_FILENAMES]
+            extra = len(labels) - len(shown)
+            joined = ", ".join(shown)
+            if extra > 0:
+                joined = f"{joined} и ещё {extra}"
+            prefix = "пропущен лист:" if len(omitted) == 1 else "пропущены листы:"
+            return f"\n...[содержимое обрезано под лимит контекста; {prefix} {joined}]"
+    return f"\n...[содержимое обрезано под лимит контекста; пропущено разделов: {len(omitted)}]"
+
+
+def _strip_trailing_hr(text: str) -> str:
+    return _TRAILING_HR_RE.sub("", text).rstrip()
+
+
+def _truncate_structured_to_tokens(text: str, max_tokens: int) -> str:
+    """Truncate text to max_tokens, preserving page/slide/sheet boundaries when present."""
+    if max_tokens <= 0 or not text:
+        return ""
+    if estimate_document_tokens(text) <= max_tokens:
+        return text
+
+    preamble, sections = _split_structured_sections(text)
+    if len(sections) < 2:
+        suffix_tokens = estimate_document_tokens(_TRUNCATION_SUFFIX)
+        trimmed = _truncate_text_to_tokens(text, max(1, max_tokens - suffix_tokens))
+        return f"{trimmed}{_TRUNCATION_SUFFIX}" if trimmed else ""
+
+    best_candidate = ""
+    kept_parts: list[str] = [preamble] if preamble else []
+    for idx, section in enumerate(sections):
+        trial_parts = [*kept_parts, section.content]
+        omitted = sections[idx + 1 :]
+        joined = _strip_trailing_hr("\n\n".join(trial_parts))
+        note = _format_omitted_sections_note(omitted) if omitted else ""
+        candidate = f"{joined}{note}"
+        if estimate_document_tokens(candidate) <= max_tokens:
+            kept_parts = trial_parts
+            best_candidate = candidate
+        else:
+            break
+
+    if best_candidate:
+        return best_candidate
+
+    # First section alone exceeds budget -> fall back to token-ratio slicing on the first section.
+    first_parts = [preamble, sections[0].content] if preamble else [sections[0].content]
+    first_text = _strip_trailing_hr("\n\n".join(first_parts))
+    note = _format_omitted_sections_note(sections[1:])
+    note_tokens = estimate_document_tokens(note)
+    trimmed = _truncate_text_to_tokens(first_text, max(1, max_tokens - note_tokens))
+    return f"{trimmed}{note}" if trimmed else ""
 
 
 def _allocate_budgets(
@@ -152,6 +282,8 @@ def _format_document_xml(
     truncated_attr = "true" if truncated else "false"
     if doc_type in {"xlsx", "xls"} and pages is not None:
         count_attr = f'sheets="{pages}"'
+    elif doc_type == "pptx" and pages is not None:
+        count_attr = f'slides="{pages}"'
     else:
         pages_attr = str(pages) if pages is not None else ""
         count_attr = f'pages="{pages_attr}"'
@@ -201,6 +333,7 @@ async def build_document_context_block(
         )
     ]
 
+    suffix_tokens = estimate_document_tokens(_TRUNCATION_SUFFIX)
     prepared: list[tuple[Document, str, str, int, str, int, int]] = []
     for doc in ordered_rows:
         clean_body = clean_markdown_for_llm(doc.parsed_markdown or "").strip()
@@ -217,38 +350,40 @@ async def build_document_context_block(
             body=clean_body,
         )
         full_tokens = estimate_document_tokens(full_block)
-        empty_truncated_block = _format_document_xml(
+        empty_xml = _format_document_xml(
             name=doc.original_filename,
             doc_type=doc_type,
             pages=doc.page_count,
             images=image_count,
             truncated=True,
-            body=_TRUNCATION_SUFFIX.lstrip("\n"),
+            body="",
         )
-        trunc_overhead = estimate_document_tokens(empty_truncated_block) + 4
+        xml_overhead = estimate_document_tokens(empty_xml) + 4
         prepared.append(
-            (doc, clean_body, doc_type, image_count, full_block, full_tokens, trunc_overhead)
+            (doc, clean_body, doc_type, image_count, full_block, full_tokens, xml_overhead)
         )
 
     if not prepared:
         return "", 0
 
     needs = [item[5] for item in prepared]
-    min_needs = [min(item[5], item[6] + _MIN_TRUNCATED_BODY_TOKENS) for item in prepared]
+    min_needs = [
+        min(item[5], item[6] + suffix_tokens + _MIN_TRUNCATED_BODY_TOKENS) for item in prepared
+    ]
     allocations = _allocate_budgets(needs, min_needs, remaining)
 
     blocks: list[str] = []
     for item, budget in zip(prepared, allocations):
         if budget <= 0:
             continue
-        doc, clean_body, doc_type, image_count, full_block, full_tokens, trunc_overhead = item
+        doc, clean_body, doc_type, image_count, full_block, full_tokens, xml_overhead = item
         if full_tokens <= budget:
             blocks.append(full_block)
             continue
-        body_budget = budget - trunc_overhead
-        if body_budget < _MIN_TRUNCATED_BODY_TOKENS:
+        body_budget = budget - xml_overhead
+        if body_budget < suffix_tokens + _MIN_TRUNCATED_BODY_TOKENS:
             continue
-        trimmed = _truncate_text_to_tokens(clean_body, body_budget)
+        trimmed = _truncate_structured_to_tokens(clean_body, body_budget)
         if not trimmed:
             continue
         blocks.append(
@@ -258,7 +393,7 @@ async def build_document_context_block(
                 pages=doc.page_count,
                 images=image_count,
                 truncated=True,
-                body=f"{trimmed}{_TRUNCATION_SUFFIX}",
+                body=trimmed,
             )
         )
 
@@ -266,116 +401,3 @@ async def build_document_context_block(
         return "", 0
     combined = "\n\n".join([_CONTEXT_HEADER, *blocks])
     return combined, estimate_document_tokens(combined)
-
-
-def select_vision_images(
-    docs: Sequence[Document],
-    max_images: int,
-    priority_document_ids: Sequence[uuid.UUID] | set[uuid.UUID] | None = None,
-    *,
-    max_tokens: int | None = None,
-) -> tuple[list[Document], list[Document]]:
-    """Select up to max_images (priority first, then most recent), respecting max_tokens if given."""
-    if not docs or max_images <= 0 or (max_tokens is not None and max_tokens <= 0):
-        return [], list(docs)
-    priority_set = set(priority_document_ids or ())
-    priority_docs = [doc for doc in docs if doc.id in priority_set]
-    other_docs = [doc for doc in docs if doc.id not in priority_set]
-
-    candidates = [*priority_docs, *reversed(other_docs)]
-    selected_ids: set[uuid.UUID] = set()
-    used_tokens = 0
-    for doc in candidates:
-        if len(selected_ids) >= max_images:
-            break
-        cost = max(0, doc.token_estimate)
-        if max_tokens is not None and selected_ids and used_tokens + cost > max_tokens:
-            continue
-        selected_ids.add(doc.id)
-        used_tokens += cost
-
-    selected = [doc for doc in docs if doc.id in selected_ids]
-    omitted = [doc for doc in docs if doc.id not in selected_ids]
-    return selected, omitted
-
-
-async def build_vision_context_parts(
-    db: AsyncSession,
-    chat_id: uuid.UUID,
-    storage: DocumentStorage,
-    *,
-    max_images: int = 4,
-    priority_document_ids: Sequence[uuid.UUID] | None = None,
-    max_tokens: int | None = None,
-) -> tuple[tuple[dict[str, Any], ...], int, str]:
-    """Load cached LLM JPEG derivatives and build OpenAI-compatible multimodal content parts."""
-    rows = list(
-        await db.scalars(
-            select(Document)
-            .where(
-                Document.chat_id == chat_id,
-                Document.status == "ready",
-                Document.kind == "image",
-            )
-            .order_by(Document.created_at.asc(), Document.id.asc())
-        )
-    )
-    if not rows:
-        return (), 0, ""
-
-    image_budget = max_tokens
-    if max_tokens is not None and max_tokens > 0:
-        has_text_docs = bool(
-            await db.scalar(
-                select(func.count(Document.id)).where(
-                    Document.chat_id == chat_id,
-                    Document.status == "ready",
-                    Document.kind == "document",
-                )
-            )
-        )
-        image_budget = _image_token_budget(max_tokens, has_text_docs)
-
-    priority_set = set(priority_document_ids or ())
-    selected, omitted = select_vision_images(
-        rows,
-        max_images,
-        priority_set,
-        max_tokens=image_budget,
-    )
-    overflow_note = ""
-    if omitted:
-        shown = [doc.original_filename for doc in omitted[:_MAX_OVERFLOW_FILENAMES]]
-        extra = len(omitted) - len(shown)
-        names = ", ".join(shown)
-        if extra > 0:
-            names = f"{names} и ещё {extra}"
-        if max_tokens is not None and len(selected) < max_images:
-            overflow_note = (
-                f"Часть изображений пропущена из-за лимита окна ({max_images} шт. / бюджет контекста): {names}."
-            )
-        else:
-            overflow_note = (
-                f"В чате есть более ранние изображения вне окна последних {max_images}: {names}."
-            )
-
-    parts: list[dict[str, Any]] = []
-    total_tokens = 0
-    for doc in selected:
-        llm_meta = find_document_image(doc, "llm")
-        llm_key = str(llm_meta.get("storage_key") or "") if llm_meta else ""
-        if not llm_key:
-            logger.warning("Missing llm derivative metadata for image document %s", doc.id)
-            continue
-        try:
-            raw_bytes = await asyncio.to_thread(storage.get, llm_key)
-        except (FileNotFoundError, OSError, ValueError):
-            logger.warning("Failed to read llm derivative %s for image document %s", llm_key, doc.id)
-            continue
-        b64 = base64.b64encode(raw_bytes).decode("ascii")
-        turn_suffix = " (текущее сообщение)" if doc.id in priority_set else ""
-        parts.append({"type": "text", "text": f"[Изображение: {doc.original_filename}{turn_suffix}]"})
-        parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-        total_tokens += max(0, doc.token_estimate)
-
-    return tuple(parts), total_tokens, overflow_note

@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     model_allow_private_urls: bool = True
     model_context_window: int = 40000
     model_temperature: float = 0.7
+    model_supports_vision: Literal["auto", "true", "false"] = "auto"
     system_prompt: str = ""
     settings_encryption_key: str = ""
     auth_rate_limit: int = 10
@@ -67,7 +68,7 @@ class Settings(BaseSettings):
     document_context_max_tokens: int = 24_000
     document_parse_timeout_seconds: float = Field(default=60.0, gt=0)
     document_libreoffice_concurrency: int = 2
-    document_allowed_extensions: str = ".pdf,.docx,.doc,.txt,.md,.xlsx,.xls"
+    document_allowed_extensions: str = ".pdf,.docx,.doc,.pptx,.txt,.md,.xlsx,.xls"
     document_allowed_image_extensions: str = ".png,.jpg,.jpeg,.webp,.gif"
     vision_max_images_per_turn: int = 4
 
@@ -85,6 +86,19 @@ class Settings(BaseSettings):
         if value < 0 or value > 2:
             raise ValueError("temperature must be between 0 and 2")
         return value
+
+    @field_validator("model_supports_vision", mode="before")
+    @classmethod
+    def validate_model_supports_vision(cls, value: Any) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if not cleaned:
+                return "auto"
+            if cleaned in {"auto", "true", "false"}:
+                return cleaned
+        raise ValueError("MODEL_SUPPORTS_VISION must be 'auto', 'true', or 'false'")
 
     @field_validator("upload_dir")
     @classmethod

@@ -23,6 +23,19 @@ _HF_SHARE = 0.6
 _IMG_MARGIN_FRAC = 0.15
 _MAX_STRIP_ASPECT = 12.0
 _MAX_STRIP_MIN_PX = 120
+_RENDER_TARGET_SCALE = 2.0
+_RENDER_MAX_SIDE = 2048
+
+
+@dataclass(frozen=True)
+class _RenderedPage:
+    page_num: int
+    mime_type: str
+    ext: str
+    width: int
+    height: int
+    data: bytes
+    alt: str
 
 
 @dataclass(frozen=True)
@@ -75,6 +88,49 @@ def _encode_pil_image(pil_img: Image.Image, max_bytes: int) -> bytes | None:
     pil_img.convert("RGB").save(buf, format="JPEG", quality=85)
     data = buf.getvalue()
     return data if len(data) <= max_bytes else None
+
+
+def _render_page_image(
+    pdf_page: pdfium.PdfPage,
+    page_num: int,
+    *,
+    alt: str,
+    limits: ParseLimits,
+) -> _RenderedPage | None:
+    """Render a full PDF page via pypdfium2 to a validated PNG/JPEG for multimodal vision."""
+    bmp = None
+    pil_img = None
+    try:
+        page_w, page_h = pdf_page.get_size()
+        scale = min(
+            _RENDER_TARGET_SCALE,
+            _RENDER_MAX_SIDE / max(float(page_w), float(page_h), 1.0),
+        )
+        scale = max(scale, 0.1)
+        bmp = pdf_page.render(scale=scale)
+        pil_img = bmp.to_pil().copy()
+        img_bytes = _encode_pil_image(pil_img, limits.max_image_bytes)
+        if img_bytes is None:
+            return None
+        validated = validate_image_bytes(img_bytes, limits.max_image_bytes)
+        if validated is None:
+            return None
+        mime_type, ext, width, height = validated
+        return _RenderedPage(
+            page_num=page_num,
+            mime_type=mime_type,
+            ext=ext,
+            width=width or pil_img.width,
+            height=height or pil_img.height,
+            data=img_bytes,
+            alt=alt,
+        )
+    except Exception:
+        return None
+    finally:
+        if pil_img is not None:
+            pil_img.close()
+        _close_owned_bitmap(bmp)
 
 
 def _is_thin_strip(width: int, height: int) -> bool:
@@ -160,6 +216,8 @@ def _finalize_images(
     usable_count: int,
     limits: ParseLimits,
     warnings: list[ParseWarning],
+    *,
+    reserved_slots: int = 0,
 ) -> tuple[list[ExtractedImage], dict[int, list[_Block]]]:
     """Strip repeating margin-band banners, deduplicate hashes, and assign doc-image IDs."""
     banner_digests: set[str] = set()
@@ -175,7 +233,8 @@ def _finalize_images(
     blocks_by_page: dict[int, list[_Block]] = {}
     id_by_digest: dict[str, str] = {}
     seen_on_page: set[tuple[int, str]] = set()
-    limit_warned = False
+    limit_warned = any(w.code == "images_limit_reached" for w in warnings)
+    embedded_cap = max(limits.max_images - reserved_slots, 0)
 
     for cand in store.candidates:
         if cand.digest in banner_digests:
@@ -187,7 +246,7 @@ def _finalize_images(
 
         img_id = id_by_digest.get(cand.digest)
         if img_id is None:
-            if len(images) >= limits.max_images:
+            if len(images) >= embedded_cap:
                 if not limit_warned:
                     limit_warned = True
                     warnings.append(
@@ -214,6 +273,7 @@ def _finalize_images(
                     height=height,
                     page=cand.page_num,
                     alt=alt,
+                    role="embedded",
                 )
             )
             id_by_digest[cand.digest] = img_id

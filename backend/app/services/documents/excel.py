@@ -1,4 +1,4 @@
-"""Excel (.xlsx via openpyxl, .xls via xlrd) extractor with strict limits and GFM tables."""
+"""Excel (.xlsx via openpyxl, .xls via xlrd) extractor with strict limits, charts, images, and GFM tables."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import math
 import re
 import zipfile
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any, Literal
 
@@ -15,16 +16,26 @@ import openpyxl
 import xlrd
 from openpyxl.utils.exceptions import InvalidFileException
 
+from .excel_ooxml import (
+    _XlsxImageCollector,
+    _extract_xlsx_drawing_assets,
+    _inspect_xlsx_sheet_xml,
+    _is_merged_non_origin,
+    _map_xlsx_sheet_paths,
+)
+from .security import open_safe_zip
 from .tables import md_cell
 from .types import (
     DocumentCorruptError,
     DocumentEncryptedError,
     EmptyDocumentError,
     ExcelLimitExceededError,
+    ExtractedImage,
     PageContent,
     ParsedDocument,
     ParseLimits,
     ParseWarning,
+    ZipBombError,
     truncate_markdown,
 )
 
@@ -149,26 +160,39 @@ def _render_gfm_table(rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class _SheetSection:
+    name: str
+    grid: list[list[str]] | None
+    extra_blocks: tuple[str, ...] = ()
+
+
 def _finalize_sheets(
     fmt: Literal["xlsx", "xls"],
-    sheets: list[tuple[str, list[list[str]]]],
+    sheets: list[_SheetSection],
     *,
     skipped_hidden: int,
     limits: ParseLimits,
+    images: tuple[ExtractedImage, ...] = (),
+    extra_warnings: list[ParseWarning] | None = None,
 ) -> ParsedDocument:
     if not sheets:
         raise EmptyDocumentError("Excel workbook contains no non-empty visible sheets.")
 
     pages: list[PageContent] = []
     sheet_names: list[str] = []
-    for index, (raw_name, grid) in enumerate(sheets, start=1):
-        safe_name = _sanitize_sheet_name(raw_name)
+    for index, section in enumerate(sheets, start=1):
+        safe_name = _sanitize_sheet_name(section.name)
         sheet_names.append(safe_name)
-        block = f"<!-- sheet: {safe_name} -->\n\n{_render_gfm_table(grid)}"
+        parts: list[str] = [f"<!-- sheet: {safe_name} -->"]
+        if section.grid is not None:
+            parts.append(_render_gfm_table(section.grid))
+        parts.extend(section.extra_blocks)
+        block = "\n\n".join(parts)
         pages.append(PageContent(page_number=index, markdown=block, status="ok"))
 
     full_markdown = "\n\n".join(page.markdown for page in pages)
-    warnings: list[ParseWarning] = []
+    warnings: list[ParseWarning] = list(extra_warnings or ())
     markdown = truncate_markdown(full_markdown, limits, warnings)
     return ParsedDocument(
         format=fmt,
@@ -177,11 +201,12 @@ def _finalize_sheets(
         page_count=len(pages),
         char_count=len(markdown),
         warnings=tuple(warnings),
-        images=(),
+        images=images,
         metadata={
             "sheet_names": sheet_names,
             "sheet_count": len(pages),
             "skipped_hidden_sheets": skipped_hidden,
+            "image_count": len(images),
         },
     )
 
@@ -197,9 +222,16 @@ def _raw_caps(limits: ParseLimits) -> tuple[int, int]:
 
 
 def _iter_xlsx_rows(
-    ws: Any, *, sheet_name: str, max_raw_rows: int, max_raw_cols: int
+    ws: Any,
+    *,
+    sheet_name: str,
+    max_raw_rows: int,
+    max_raw_cols: int,
+    merges: tuple[tuple[int, int, int, int], ...] = (),
 ) -> Iterable[Sequence[str]]:
     ws.reset_dimensions()
+    merge_min_r = min((m[0] for m in merges), default=0)
+    merge_max_r = max((m[2] for m in merges), default=0)
     for raw_row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
         if raw_row_idx > max_raw_rows:
             raise ExcelLimitExceededError(
@@ -210,7 +242,15 @@ def _iter_xlsx_rows(
                 f"Sheet '{sheet_name}' exceeds max scanned columns ({max_raw_cols})."
             )
         if any(v is not None for v in row):
-            yield [_format_cell(v) for v in row]
+            if merges and merge_min_r <= raw_row_idx <= merge_max_r:
+                yield [
+                    ""
+                    if v is None or _is_merged_non_origin(raw_row_idx, c_idx, merges)
+                    else _format_cell(v)
+                    for c_idx, v in enumerate(row, start=1)
+                ]
+            else:
+                yield [_format_cell(v) for v in row]
         else:
             yield ()
 
@@ -226,6 +266,14 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
             raise DocumentCorruptError(f"Invalid or corrupted XLSX workbook: {exc}") from exc
         raise DocumentCorruptError(f"Failed to open XLSX workbook: {exc}") from exc
 
+    img_collector = _XlsxImageCollector(limits=limits)
+    warnings: list[ParseWarning] = []
+    uncached_formula_pages: list[int] = []
+    any_uncached_formula = False
+    chart_truncated_pages: list[int] = []
+    chart_unparsed_pages: list[int] = []
+    seen_charts: set[str] = set()
+
     try:
         visible_sheets = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
         skipped_hidden = len(wb.worksheets) - len(visible_sheets)
@@ -235,18 +283,50 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
             )
 
         max_raw_rows, max_raw_cols = _raw_caps(limits)
-        collected: list[tuple[str, list[list[str]]]] = []
-        for ws in visible_sheets:
-            rows_iter = _iter_xlsx_rows(
-                ws,
-                sheet_name=ws.title,
-                max_raw_rows=max_raw_rows,
-                max_raw_cols=max_raw_cols,
-            )
-            grid = _collect_sheet_grid(rows_iter, sheet_name=ws.title, limits=limits)
-            if grid is not None:
-                collected.append((ws.title, grid))
-    except (ExcelLimitExceededError, DocumentEncryptedError):
+        collected: list[_SheetSection] = []
+
+        with open_safe_zip(data) as zf:
+            zip_names = set(zf.namelist())
+            zip_names_lower = {name.lower(): name for name in zip_names}
+            sheet_paths = _map_xlsx_sheet_paths(zf, zip_names, zip_names_lower)
+
+            for ws in visible_sheets:
+                extras = _inspect_xlsx_sheet_xml(
+                    zf, zip_names, zip_names_lower, sheet_paths.get(ws.title)
+                )
+                rows_iter = _iter_xlsx_rows(
+                    ws,
+                    sheet_name=ws.title,
+                    max_raw_rows=max_raw_rows,
+                    max_raw_cols=max_raw_cols,
+                    merges=extras.merges,
+                )
+                grid = _collect_sheet_grid(rows_iter, sheet_name=ws.title, limits=limits)
+                next_page_num = len(collected) + 1
+                chart_blocks, image_blocks, c_trunc, c_unparsed = _extract_xlsx_drawing_assets(
+                    zf,
+                    zip_names,
+                    zip_names_lower,
+                    extras.drawing_paths,
+                    workbook_bytes=data,
+                    sheet_page=next_page_num,
+                    limits=limits,
+                    img_collector=img_collector,
+                    seen_charts=seen_charts,
+                )
+                extra_blocks = tuple([*chart_blocks, *image_blocks])
+                if grid is not None or extra_blocks:
+                    collected.append(_SheetSection(ws.title, grid, extra_blocks))
+                    if extras.has_uncached_formula:
+                        any_uncached_formula = True
+                        uncached_formula_pages.append(next_page_num)
+                    if c_trunc:
+                        chart_truncated_pages.append(next_page_num)
+                    if c_unparsed:
+                        chart_unparsed_pages.append(next_page_num)
+                elif extras.has_uncached_formula:
+                    any_uncached_formula = True
+    except (ExcelLimitExceededError, DocumentEncryptedError, ZipBombError):
         raise
     except Exception as exc:
         if _is_encrypted_error(exc):
@@ -255,7 +335,53 @@ def _parse_xlsx_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
     finally:
         wb.close()
 
-    return _finalize_sheets("xlsx", collected, skipped_hidden=skipped_hidden, limits=limits)
+    if any_uncached_formula:
+        warnings.append(
+            ParseWarning(
+                code="formula_no_cache",
+                message=(
+                    f"Formula cells without cached values were detected on sheets: {uncached_formula_pages}."
+                    if uncached_formula_pages
+                    else "Formula cells without cached values were detected."
+                ),
+                pages=tuple(uncached_formula_pages),
+            )
+        )
+    if chart_truncated_pages:
+        warnings.append(
+            ParseWarning(
+                code="chart_truncated",
+                message=f"Charts were truncated to limits on sheets: {chart_truncated_pages}.",
+                pages=tuple(chart_truncated_pages),
+            )
+        )
+    if chart_unparsed_pages:
+        warnings.append(
+            ParseWarning(
+                code="chart_unparsed",
+                message=f"Charts could not be parsed on sheets: {chart_unparsed_pages}.",
+                pages=tuple(chart_unparsed_pages),
+            )
+        )
+    if img_collector.limit_warned:
+        warnings.append(
+            ParseWarning(
+                code="images_limit_reached",
+                message=(
+                    f"Embedded image limit ({limits.max_images}) reached; "
+                    "extra images were skipped."
+                ),
+            )
+        )
+
+    return _finalize_sheets(
+        "xlsx",
+        collected,
+        skipped_hidden=skipped_hidden,
+        limits=limits,
+        images=tuple(img_collector.images),
+        extra_warnings=warnings,
+    )
 
 
 def _parse_xls_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
@@ -276,7 +402,7 @@ def _parse_xls_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
             )
 
         max_raw_rows, max_raw_cols = _raw_caps(limits)
-        collected: list[tuple[str, list[list[str]]]] = []
+        collected: list[_SheetSection] = []
         for sheet in visible_sheets:
             if sheet.nrows > max_raw_rows:
                 raise ExcelLimitExceededError(
@@ -292,8 +418,8 @@ def _parse_xls_sync(data: bytes, limits: ParseLimits) -> ParsedDocument:
             )
             grid = _collect_sheet_grid(rows_iter, sheet_name=sheet.name, limits=limits)
             if grid is not None:
-                collected.append((sheet.name, grid))
-    except (ExcelLimitExceededError, DocumentEncryptedError):
+                collected.append(_SheetSection(sheet.name, grid))
+    except (ExcelLimitExceededError, DocumentEncryptedError, ZipBombError):
         raise
     except Exception as exc:
         if _is_encrypted_error(exc):

@@ -16,6 +16,7 @@ MIME_BY_EXT: dict[str, str] = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".doc": "application/msword",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".xls": "application/vnd.ms-excel",
     ".txt": "text/plain; charset=utf-8",
@@ -25,8 +26,8 @@ MIME_BY_EXT: dict[str, str] = {
 
 _ERROR_MESSAGES_RU: dict[str, str] = {
     "file_too_large": "Файл превышает допустимый размер.",
-    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, XLSX, XLS, TXT, MD, PNG, JPG, WEBP и GIF.",
-    "macro_blocked": "Документы с макросами (.docm, .xlsm, .xlsb или VBA) запрещены из соображений безопасности.",
+    "unsupported_format": "Формат файла не поддерживается. Разрешены PDF, DOCX, DOC, PPTX, XLSX, XLS, TXT, MD, PNG, JPG, WEBP и GIF.",
+    "macro_blocked": "Документы с макросами (.docm, .xlsm, .xlsb, .pptm или VBA) запрещены из соображений безопасности.",
     "too_many_pages": "В документе слишком много страниц.",
     "excel_too_large": "Слишком большой файл, измените его или дайте другой.",
     "scanned_pdf": "PDF содержит только сканы без текстового слоя. Загрузите PDF с текстом или DOCX.",
@@ -35,12 +36,39 @@ _ERROR_MESSAGES_RU: dict[str, str] = {
     "empty_document": "Документ пуст или не содержит извлекаемого текста.",
     "invalid_encoding": "Не удалось определить корректную текстовую кодировку файла.",
     "parse_failed": "Не удалось разобрать документ. Возможно, файл повреждён.",
-    "converter_unavailable": "Конвертация .doc временно недоступна (LibreOffice не найден).",
+    "converter_unavailable": "Конвертация документа временно недоступна (LibreOffice не найден).",
     "conversion_timeout": "Превышено время обработки документа.",
     "chat_file_limit": "Достигнут лимит прикреплённых файлов для этого чата.",
     "document_not_found": "Документ не найден.",
     "document_not_ready": "Один из документов ещё не готов к использованию.",
 }
+
+VISION_IMAGES_DROPPED_NOTE_RU = (
+    "Изображения из документов не переданы: модель не поддерживает изображения."
+)
+
+
+def _display_model_name(model_name: str) -> str:
+    cleaned = model_name.strip()
+    return f"«{cleaned}»" if cleaned else "текущая модель"
+
+
+def format_vision_unsupported_image_error(model_name: str, filename: str) -> str:
+    """Build a user-facing Russian error when sending an image to a text-only model."""
+    model = _display_model_name(model_name)
+    return (
+        f"Модель {model} не умеет читать изображения, поэтому не может обработать «{filename}». "
+        "Переключитесь на модель с поддержкой изображений в настройках."
+    )
+
+
+def format_vision_unsupported_scan_error(model_name: str, filename: str) -> str:
+    """Build a user-facing Russian error when sending a scanned PDF to a text-only model."""
+    model = _display_model_name(model_name)
+    return (
+        f"Модель {model} не умеет читать изображения, а в «{filename}» нет текстового слоя (скан). "
+        "Переключитесь на модель с поддержкой изображений в настройках или загрузите PDF с текстом."
+    )
 
 
 class DocumentServiceError(Exception):
@@ -88,6 +116,40 @@ def localize_warning(warning: ParseWarning) -> dict[str, Any]:
         message = "Анимированный GIF: сохранён и анализируется только первый кадр."
     elif warning.code == "animated_webp_first_frame":
         message = "Анимированный WebP: сохранён и анализируется только первый кадр."
+    elif warning.code == "hidden_slides":
+        if pages:
+            message = f"Пропущены скрытые слайды презентации: {_format_pages(pages)}."
+        else:
+            message = "Скрытые слайды презентации были пропущены."
+    elif warning.code == "chart_unparsed":
+        if pages:
+            message = f"Не удалось извлечь данные части диаграмм (слайды/страницы: {_format_pages(pages)})."
+        else:
+            message = "Не удалось извлечь данные части диаграмм."
+    elif warning.code == "chart_truncated":
+        if pages:
+            message = f"Данные части диаграмм были обрезаны из-за лимита рядов или точек (слайды/страницы: {_format_pages(pages)})."
+        else:
+            message = "Данные диаграмм были обрезаны из-за лимита рядов или точек."
+    elif warning.code == "slide_render_unavailable":
+        if pages:
+            message = f"Не удалось отрендерить сложные слайды как изображения (LibreOffice недоступен): {_format_pages(pages)}."
+        else:
+            message = "Не удалось отрендерить сложные слайды как изображения (LibreOffice недоступен)."
+    elif warning.code == "scanned_pdf_vision":
+        if pages:
+            message = f"Страницы-сканы без текстового слоя переданы модели как изображения: {_format_pages(pages)}."
+        else:
+            message = "Страницы-сканы без текстового слоя переданы модели как изображения."
+    elif warning.code == "smartart_unparsed":
+        if pages:
+            message = f"Схемы SmartArt не удалось полностью извлечь в текст (слайды/страницы: {_format_pages(pages)})."
+        else:
+            message = "Схемы SmartArt не удалось полностью извлечь в текст."
+    elif warning.code == "formula_no_cache":
+        message = "Часть формул в таблице не содержит кэшированных значений; возможны пропуски в вычисленных ячейках."
+    elif warning.code == "excel_sheet_truncated":
+        message = "Часть строк, столбцов или листов Excel была обрезана из-за установленных лимитов."
     else:
         message = warning.message
     return {"code": warning.code, "message": message, "pages": pages}

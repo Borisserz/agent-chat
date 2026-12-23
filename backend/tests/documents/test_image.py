@@ -6,7 +6,7 @@ import struct
 import pytest
 from PIL import Image
 
-from app.services.documents.image import process_uploaded_image
+from app.services.documents.image import build_llm_jpeg_derivative, process_uploaded_image
 from app.services.documents.types import (
     DocumentCorruptError,
     DocumentTooLargeError,
@@ -181,3 +181,45 @@ def test_process_animated_webp_warning_and_encode_error_wrapping() -> None:
     with patch("app.services.documents.image._encode_clean_image", side_effect=DocumentTooLargeError("too big")):
         with pytest.raises(DocumentTooLargeError):
             process_uploaded_image(tiny_png, "big_out.png", max_bytes=1024 * 1024)
+
+
+def test_build_llm_jpeg_derivative_resizes_composites_and_handles_invalid_bytes() -> None:
+    # Large transparent RGBA PNG -> white-composited JPEG resized to max_side with same token formula
+    raw_rgba = _make_png(size=(2400, 1200), mode="RGBA", color=(0, 0, 255, 0))
+    res = build_llm_jpeg_derivative(raw_rgba)
+    assert res is not None
+    jpeg_bytes, llm_w, llm_h, tokens = res
+    assert (llm_w, llm_h) == (1568, 784)
+    assert tokens == min(1600, max(256, (1568 * 784) // 750))
+    with Image.open(io.BytesIO(jpeg_bytes)) as img:
+        assert img.format == "JPEG"
+        assert img.mode == "RGB"
+        r, g, b = img.getpixel((10, 10))
+        assert r >= 250 and g >= 250 and b >= 250
+
+    # Animated GIF -> first frame (red)
+    gif_res = build_llm_jpeg_derivative(_make_animated_gif())
+    assert gif_res is not None
+    gif_jpeg, gw, gh, gtokens = gif_res
+    assert (gw, gh) == (80, 60)
+    assert gtokens == 256
+    with Image.open(io.BytesIO(gif_jpeg)) as img:
+        r, g, b = img.getpixel((10, 10))
+        assert r > 220 and g < 40 and b < 40
+
+    # EXIF-rotated JPEG -> transposed dimensions
+    exif_res = build_llm_jpeg_derivative(_make_jpeg_with_exif_orientation((120, 80), orientation=6))
+    assert exif_res is not None
+    assert exif_res[1:3] == (80, 120)
+
+    # Custom max_side and strict max_bytes enforcement
+    small_res = build_llm_jpeg_derivative(_make_webp((400, 200)), max_side=200)
+    assert small_res is not None
+    assert small_res[1:3] == (200, 100)
+    assert build_llm_jpeg_derivative(_make_png((200, 200)), max_bytes=10) is None
+
+    # Malformed / empty / pixel-bomb bytes never raise -> return None
+    assert build_llm_jpeg_derivative(b"") is None
+    assert build_llm_jpeg_derivative(b"not an image") is None
+    assert build_llm_jpeg_derivative(b"<svg></svg>") is None
+    assert build_llm_jpeg_derivative(_make_pixel_bomb_png()) is None

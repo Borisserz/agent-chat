@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import zipfile
 
 from lxml import etree
 
@@ -13,22 +12,32 @@ from .docx_inline import (
     _OutBlock,
     _StyleIndex,
     _collect_inline_segments,
-    _find_zip_member,
     _heading_markdown,
     _is_list_block,
     _iter_effective_children,
     _paragraph_heading_level,
     _paragraph_style_id,
-    _parse_core_metadata,
-    _parse_rels,
-    _read_optional_zip_member,
     _render_segments,
     _split_on_page_breaks,
     _split_segments_at_plain_offset,
     _wq,
 )
+from .docx_parts import (
+    _collect_hf_parts,
+    _extract_comments_blocks,
+    _extract_drawing_blocks,
+    _extract_hf_block,
+    _extract_notes_blocks,
+    _extract_unreferenced_smartart_blocks,
+)
 from .headings import heading_level, section_number, split_glued_heading
 from .numbering import Numbering, list_bullet
+from .ooxml import (
+    find_zip_member,
+    parse_core_metadata,
+    parse_rels_xml,
+    read_optional_zip_member,
+)
 from .security import open_safe_zip, safe_read_zip_member, safe_xml_frombytes
 from .tables import TableCell, render_table
 from .types import (
@@ -42,13 +51,13 @@ from .types import (
 from .utils import format_code_fence, safe_int, xml_local_name
 
 _MAX_TABLE_SPAN = 64
-_SKIP_NOTE_TYPES = frozenset(("separator", "continuationSeparator", "continuationNotice"))
 
 
 def _process_paragraph(p: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
     para_style_id = _paragraph_style_id(p)
     txbx_nodes: list[etree._Element] = []
-    segments = _collect_inline_segments(p, para_style_id, ctx, txbx_nodes)
+    extra_blocks: list[_OutBlock] = []
+    segments = _collect_inline_segments(p, para_style_id, ctx, txbx_nodes, extra_blocks)
     chunks = _split_on_page_breaks(segments)
     style_level = _paragraph_heading_level(p, para_style_id, ctx)
 
@@ -113,6 +122,7 @@ def _process_paragraph(p: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
 
         blocks.append(_OutBlock(md_text))
 
+    blocks.extend(extra_blocks)
     for txbx in txbx_nodes:
         _walk_body(txbx, ctx, blocks)
     return blocks
@@ -129,15 +139,19 @@ def _flatten_nested_table(tbl: etree._Element, ctx: _DocxContext) -> list[str]:
                 continue
             cell_parts: list[str] = []
             txbx_nodes: list[etree._Element] = []
+            extra_blocks: list[_OutBlock] = []
             for item in _iter_effective_children(tc):
                 itag = xml_local_name(item.tag)
                 if itag == "p":
-                    segs = _collect_inline_segments(item, _paragraph_style_id(item), ctx, txbx_nodes)
+                    segs = _collect_inline_segments(
+                        item, _paragraph_style_id(item), ctx, txbx_nodes, extra_blocks
+                    )
                     md_t, _, _, _, _, _ = _render_segments(segs)
                     if md_t:
                         cell_parts.append(md_t)
                 elif itag == "tbl":
                     cell_parts.extend(_flatten_nested_table(item, ctx))
+            cell_parts.extend(b.text for b in extra_blocks if b.text.strip())
             for txbx in txbx_nodes:
                 txbx_blocks: list[_OutBlock] = []
                 _walk_body(txbx, ctx, txbx_blocks)
@@ -152,12 +166,15 @@ def _flatten_nested_table(tbl: etree._Element, ctx: _DocxContext) -> list[str]:
 def _extract_cell_content(tc: etree._Element, ctx: _DocxContext) -> tuple[tuple[str, ...], bool]:
     lines: list[str] = []
     txbx_nodes: list[etree._Element] = []
+    extra_blocks: list[_OutBlock] = []
     all_bold = True
     any_text = False
     for child in _iter_effective_children(tc):
         tag = xml_local_name(child.tag)
         if tag == "p":
-            segs = _collect_inline_segments(child, _paragraph_style_id(child), ctx, txbx_nodes)
+            segs = _collect_inline_segments(
+                child, _paragraph_style_id(child), ctx, txbx_nodes, extra_blocks
+            )
             md_text, plain_text, p_bold, _, _, _ = _render_segments(segs)
             if not md_text:
                 continue
@@ -171,6 +188,7 @@ def _extract_cell_content(tc: etree._Element, ctx: _DocxContext) -> tuple[tuple[
                     all_bold = False
         elif tag == "tbl":
             lines.extend(_flatten_nested_table(child, ctx))
+    lines.extend(b.text for b in extra_blocks if b.text.strip())
     for txbx in txbx_nodes:
         txbx_blocks: list[_OutBlock] = []
         _walk_body(txbx, ctx, txbx_blocks)
@@ -210,7 +228,13 @@ def _process_table(tbl: etree._Element, ctx: _DocxContext) -> list[_OutBlock]:
                 above = grid[r_idx - 1][start_col]
                 for offset in range(col_span):
                     row_cells.append(
-                        TableCell(above.lines, above.bold, above.origin, offset > 0, True)
+                        TableCell(
+                            above.lines,
+                            above.bold,
+                            above.origin,
+                            above.h_cont or offset > 0,
+                            True,
+                        )
                     )
             else:
                 lines, bold = _extract_cell_content(tc, ctx)
@@ -269,73 +293,19 @@ def _join_blocks(blocks: list[_OutBlock]) -> str:
     return "\n\n".join(out)
 
 
-def _extract_notes_blocks(
-    zf: zipfile.ZipFile,
-    zip_names_lower: dict[str, str],
-    part_name: str,
-    rels_name: str,
-    note_tag: str,
-    ctx: _DocxContext,
-) -> list[_OutBlock]:
-    notes_xml = _read_optional_zip_member(zf, zip_names_lower, part_name)
-    if not notes_xml:
-        return []
-    try:
-        root = safe_xml_frombytes(notes_xml)
-    except DocumentCorruptError:
-        return []
-
-    note_rels_xml = _read_optional_zip_member(zf, zip_names_lower, rels_name)
-    note_rels = _parse_rels(note_rels_xml) if note_rels_xml else ctx.rels
-    note_ctx = _DocxContext(
-        zf=ctx.zf,
-        zip_names=ctx.zip_names,
-        zip_names_lower=ctx.zip_names_lower,
-        rels=note_rels,
-        styles=ctx.styles,
-        numbering=ctx.numbering,
-        limits=ctx.limits,
-        images=ctx.images,
-        image_by_target=ctx.image_by_target,
-        warnings=ctx.warnings,
-        image_limit_warned=ctx.image_limit_warned,
-        known_sections=ctx.known_sections,
-        seen_txbx=ctx.seen_txbx,
-    )
-    out: list[_OutBlock] = []
-    for note in _iter_effective_children(root):
-        if xml_local_name(note.tag) != note_tag:
-            continue
-        ntype = note.get(_wq("type")) or ""
-        if ntype in _SKIP_NOTE_TYPES:
-            continue
-        note_id = (note.get(_wq("id")) or "").strip()
-        inner: list[_OutBlock] = []
-        _walk_body(note, note_ctx, inner)
-        text = " ".join(b.text.strip() for b in inner if b.text.strip())
-        if text:
-            label = f"[^{note_id}]: " if note_id else "- "
-            out.append(_OutBlock(f"{label}{text}"))
-    ctx.image_limit_warned = note_ctx.image_limit_warned
-    return out
-
-
 def parse_docx_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
     with open_safe_zip(data) as zf:
         zip_names = set(zf.namelist())
         zip_names_lower = {name.lower(): name for name in zip_names}
-        doc_member = _find_zip_member(zip_names_lower, "word/document.xml")
+        doc_member = find_zip_member(zip_names_lower, "word/document.xml")
         if doc_member is None:
             raise DocumentCorruptError("DOCX archive is missing word/document.xml.")
 
         doc_root = safe_xml_frombytes(safe_read_zip_member(zf, doc_member))
-        numbering_xml = _read_optional_zip_member(zf, zip_names_lower, "word/numbering.xml")
-        styles_xml = _read_optional_zip_member(zf, zip_names_lower, "word/styles.xml")
+        numbering_xml = read_optional_zip_member(zf, zip_names_lower, "word/numbering.xml")
+        styles_xml = read_optional_zip_member(zf, zip_names_lower, "word/styles.xml")
         styles_root = safe_xml_frombytes(styles_xml) if styles_xml else None
-        rels_xml = _read_optional_zip_member(zf, zip_names_lower, "word/_rels/document.xml.rels")
-        core_xml = _read_optional_zip_member(
-            zf, zip_names_lower, "docProps/core.xml", max_bytes=2 * 1024 * 1024
-        )
+        rels_xml = read_optional_zip_member(zf, zip_names_lower, "word/_rels/document.xml.rels")
 
         body = doc_root.find("w:body", _NS)
         if body is None:
@@ -345,24 +315,41 @@ def parse_docx_sync(data: bytes, *, limits: ParseLimits) -> ParsedDocument:
             zf=zf,
             zip_names=zip_names,
             zip_names_lower=zip_names_lower,
-            rels=_parse_rels(rels_xml),
+            rels=parse_rels_xml(rels_xml),
             styles=_StyleIndex(styles_root),
             numbering=Numbering(numbering_xml, styles_root),
             limits=limits,
+            drawing_block_extractor=_extract_drawing_blocks,
         )
         blocks: list[_OutBlock] = []
+        header_parts = _collect_hf_parts(doc_root, ctx, "headerReference", "header")
+        footer_parts = _collect_hf_parts(doc_root, ctx, "footerReference", "footer")
+        if (
+            header_block := _extract_hf_block(
+                header_parts, "Header", ctx, walk_body=_walk_body, join_blocks=_join_blocks
+            )
+        ) is not None:
+            blocks.append(header_block)
         _walk_body(body, ctx, blocks)
+        blocks.extend(_extract_unreferenced_smartart_blocks(ctx))
+        if (
+            footer_block := _extract_hf_block(
+                footer_parts, "Footer", ctx, walk_body=_walk_body, join_blocks=_join_blocks
+            )
+        ) is not None:
+            blocks.append(footer_block)
         blocks.extend(
             _extract_notes_blocks(
-                zf, zip_names_lower, "word/footnotes.xml", "word/_rels/footnotes.xml.rels", "footnote", ctx
+                zf, zip_names_lower, "word/footnotes.xml", "footnote", ctx, walk_body=_walk_body
             )
         )
         blocks.extend(
             _extract_notes_blocks(
-                zf, zip_names_lower, "word/endnotes.xml", "word/_rels/endnotes.xml.rels", "endnote", ctx
+                zf, zip_names_lower, "word/endnotes.xml", "endnote", ctx, walk_body=_walk_body
             )
         )
-        metadata = _parse_core_metadata(core_xml)
+        blocks.extend(_extract_comments_blocks(zf, zip_names_lower, ctx, walk_body=_walk_body))
+        metadata = parse_core_metadata(zf, zip_names_lower)
         metadata["image_count"] = len(ctx.images)
 
     raw_markdown = _join_blocks(blocks)

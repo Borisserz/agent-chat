@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-DocumentFormat = Literal["pdf", "docx", "doc", "txt", "md", "xlsx", "xls"]
-PageStatus = Literal["ok", "hybrid", "skipped_scan", "blank"]
+DocumentFormat = Literal["pdf", "docx", "doc", "pptx", "txt", "md", "xlsx", "xls"]
+PageStatus = Literal["ok", "hybrid", "skipped_scan", "rendered_scan", "blank"]
+ImageRole = Literal["embedded", "slide_render", "page_render", "chart"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,8 @@ class ParseLimits:
     max_images: int = 20
     max_image_bytes: int = 5 * 1024 * 1024
     min_pdf_image_px: int = 64
+    max_chart_series: int = 20
+    max_chart_points: int = 200
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,7 @@ class ExtractedImage:
     height: int | None = None
     page: int | None = None
     alt: str = ""
+    role: ImageRole = "embedded"
 
 
 @dataclass(frozen=True)

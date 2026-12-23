@@ -1,4 +1,4 @@
-"""Pure, DB/HTTP-free document parsing package (PDF, DOCX, DOC, XLSX, XLS, TXT, MD)."""
+"""Pure, DB/HTTP-free document parsing package (PDF, DOCX, DOC, PPTX, XLSX, XLS, TXT, MD)."""
 
 from .errors import (
     MIME_BY_EXT,
@@ -11,6 +11,7 @@ from .errors import (
 )
 from .parser import EXTRACTORS, parse_document
 from .security import (
+    MACRO_EXTENSIONS,
     detect_and_validate,
     open_safe_zip,
     safe_read_zip_member,
@@ -29,9 +30,11 @@ from .types import (
     EmptyDocumentError,
     ExcelLimitExceededError,
     ExtractedImage,
+    ImageRole,
     LibreOfficeNotFoundError,
     MacroBlockedError,
     PageContent,
+    PageStatus,
     ParsedDocument,
     ParseLimits,
     ParseWarning,
@@ -74,9 +77,12 @@ __all__ = [
     "EmptyDocumentError",
     "ExcelLimitExceededError",
     "ExtractedImage",
+    "ImageRole",
     "LibreOfficeNotFoundError",
+    "MACRO_EXTENSIONS",
     "MacroBlockedError",
     "PageContent",
+    "PageStatus",
     "ParseLimits",
     "ParseWarning",
     "ParsedDocument",

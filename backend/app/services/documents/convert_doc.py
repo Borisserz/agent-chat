@@ -1,4 +1,4 @@
-"""Async LibreOffice (.doc / RTF -> .docx) converter with process-group cleanup."""
+"""Async LibreOffice converter (.doc/.rtf -> .docx, .pptx -> .pdf) with process-group cleanup."""
 
 from __future__ import annotations
 
@@ -72,17 +72,19 @@ def _minimal_env(tmp_dir: Path) -> dict[str, str]:
     return env
 
 
-def _prepare_workdir(data: bytes, ext: str) -> tuple[str, Path, Path, Path]:
+def _prepare_workdir(data: bytes, src_ext: str, target_fmt: str) -> tuple[str, Path, Path, Path]:
     tmp_str = tempfile.mkdtemp(prefix="doc-convert-")
     tmp_dir = Path(tmp_str)
     stem = uuid.uuid4().hex
+    ext = src_ext if src_ext.startswith(".") else f".{src_ext}"
+    out_ext = target_fmt.lstrip(".").lower()
     src = tmp_dir / f"{stem}{ext}"
     src.write_bytes(data)
     profile = (tmp_dir / ".lo-profile").resolve()
     user_dir = profile / "user"
     user_dir.mkdir(parents=True, exist_ok=True)
     (user_dir / "registrymodifications.xcu").write_text(_REGISTRY_MODS_XCU, encoding="utf-8")
-    return tmp_str, src, profile, tmp_dir / f"{stem}.docx"
+    return tmp_str, src, profile, tmp_dir / f"{stem}.{out_ext}"
 
 
 def _windows_paths() -> list[str]:
@@ -140,30 +142,41 @@ async def _terminate_and_wait(proc: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(proc.wait(), timeout=2.0)
 
 
-def _read_converted_docx(path: Path, max_bytes: int, filename: str) -> bytes:
-    """Enforce output size limit before reading converted DOCX bytes into memory."""
+def _read_converted_output(
+    path: Path, max_bytes: int, filename: str, target_fmt: str
+) -> bytes:
+    """Enforce output size limit before reading converted output bytes into memory."""
     size = path.stat().st_size
     if size > max_bytes:
         raise DocumentTooLargeError(
-            f"Converted DOCX for '{filename}' ({size} bytes) exceeds limit ({max_bytes} bytes)."
+            f"Converted {target_fmt.upper()} for '{filename}' ({size} bytes) "
+            f"exceeds limit ({max_bytes} bytes)."
         )
     return path.read_bytes()
 
 
-async def convert_doc_to_docx_bytes(
-    data: bytes, *, filename: str, limits: ParseLimits
+async def convert_via_libreoffice(
+    data: bytes,
+    *,
+    src_ext: str,
+    target_fmt: str,
+    filename: str,
+    limits: ParseLimits,
 ) -> bytes:
-    """Convert .doc (OLE2 or RTF) bytes to .docx bytes via headless LibreOffice."""
+    """Convert document bytes via headless LibreOffice with sandboxed profile and cleanup."""
+    ext = src_ext if src_ext.startswith(".") else f".{src_ext}"
+    fmt = target_fmt.lstrip(".").lower()
     soffice = await asyncio.to_thread(find_soffice)
     if soffice is None:
         raise LibreOfficeNotFoundError(
-            "LibreOffice (soffice) is required to convert .doc files and is not installed."
+            f"LibreOffice (soffice) is required to convert {ext} files to {fmt} and is not installed."
         )
 
     sem = _get_semaphore(limits.libreoffice_concurrency)
     async with sem:
-        ext = ".rtf" if data[:64].lstrip()[:5].lower() == b"{\\rtf" else ".doc"
-        tmp_str, src, profile, expected = await asyncio.to_thread(_prepare_workdir, data, ext)
+        tmp_str, src, profile, expected = await asyncio.to_thread(
+            _prepare_workdir, data, ext, fmt
+        )
         try:
             tmp_dir = Path(tmp_str)
             cmd = [
@@ -176,7 +189,7 @@ async def convert_doc_to_docx_bytes(
                 "--nodefault",
                 "--nofirststartwizard",
                 "--convert-to",
-                "docx",
+                fmt,
                 "--outdir",
                 str(tmp_dir),
                 str(src),
@@ -213,10 +226,29 @@ async def convert_doc_to_docx_bytes(
                     f"Failed to convert '{filename}' via LibreOffice: {detail}"
                 )
             return await asyncio.to_thread(
-                _read_converted_docx, expected, limits.max_file_bytes * 2, filename
+                _read_converted_output, expected, limits.max_file_bytes * 2, filename, fmt
             )
         finally:
             await asyncio.to_thread(shutil.rmtree, tmp_str, True)
+
+
+async def convert_doc_to_docx_bytes(
+    data: bytes, *, filename: str, limits: ParseLimits
+) -> bytes:
+    """Convert .doc (OLE2 or RTF) bytes to .docx bytes via headless LibreOffice."""
+    ext = ".rtf" if data[:64].lstrip()[:5].lower() == b"{\\rtf" else ".doc"
+    return await convert_via_libreoffice(
+        data, src_ext=ext, target_fmt="docx", filename=filename, limits=limits
+    )
+
+
+async def convert_pptx_to_pdf_bytes(
+    data: bytes, *, filename: str, limits: ParseLimits
+) -> bytes:
+    """Convert .pptx bytes to .pdf bytes via headless LibreOffice."""
+    return await convert_via_libreoffice(
+        data, src_ext=".pptx", target_fmt="pdf", filename=filename, limits=limits
+    )
 
 
 class DocExtractor:

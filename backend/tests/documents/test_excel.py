@@ -336,3 +336,185 @@ async def test_excel_sparse_dimension_raw_row_and_col_caps() -> None:
     with patch("app.services.documents.excel._raw_caps", return_value=(10, 50)):
         with pytest.raises(ExcelLimitExceededError):
             await parse_document(buf_tall.getvalue(), "tall.xlsx")
+
+
+async def test_xlsx_charts_merged_cells_uncached_formulas_and_embedded_images() -> None:
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.drawing.image import Image as XLImage
+    from PIL import Image as PILImage
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Dashboard"
+    # Horizontal merged header + vertical merged category
+    ws["A1"] = "Summary"
+    ws.merge_cells("A1:B1")
+    ws["C1"] = "Notes"
+    ws["A2"] = "Q1"
+    ws["B2"] = 100
+    ws["C2"] = "OK"
+    ws["A3"] = "Q2"
+    ws["B3"] = 250
+    ws["C3"] = "=SUM(B2:B3)"  # uncached formula (no <v> saved by openpyxl)
+
+    # Native bar chart referencing Dashboard data
+    chart = BarChart()
+    chart.title = "Quarterly Sales"
+    data_ref = Reference(ws, min_col=2, min_row=1, max_row=3)
+    cats_ref = Reference(ws, min_col=1, min_row=2, max_row=3)
+    chart.add_data(data_ref, titles_from_data=True)
+    chart.set_categories(cats_ref)
+    ws.add_chart(chart, "E2")
+
+    # Embedded PNG image + duplicate copy to verify sha256 deduplication
+    png_buf1 = io.BytesIO()
+    PILImage.new("RGB", (64, 48), (30, 140, 220)).save(png_buf1, format="PNG")
+    png_bytes = png_buf1.getvalue()
+    ws.add_image(XLImage(io.BytesIO(png_bytes)), "E15")
+    ws.add_image(XLImage(io.BytesIO(png_bytes)), "H15")
+
+    # Second sheet with a distinct image
+    ws2 = wb.create_sheet("Visuals")
+    ws2["A1"] = "Item"
+    ws2["B1"] = "Count"
+    ws2["A2"] = "Widgets"
+    ws2["B2"] = 7
+    png_buf2 = io.BytesIO()
+    PILImage.new("RGB", (40, 40), (220, 60, 40)).save(png_buf2, format="PNG")
+    ws2.add_image(XLImage(io.BytesIO(png_buf2.getvalue())), "D2")
+
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    doc = await parse_document(buf.getvalue(), "dashboard.xlsx")
+    # Merged cell keeps value in top-left and stays clean
+    assert "| Summary |  | Notes |" in doc.markdown
+    assert "| Q1 | 100 | OK |" in doc.markdown
+    # Uncached formula emits formula_no_cache warning on sheet 1
+    assert any(w.code == "formula_no_cache" and w.pages == (1,) for w in doc.warnings)
+    # Native chart rendered under Dashboard sheet
+    assert "**Chart: Quarterly Sales (bar)**" in doc.markdown
+    assert "| Q1 | 100 |" in doc.markdown
+    assert "| Q2 | 250 |" in doc.markdown
+    # Embedded images deduplicated by sha256 (2 unique images, referenced in markdown)
+    assert len(doc.images) == 2
+    assert doc.images[0].id == "img-1"
+    assert doc.images[0].page == 1
+    assert doc.images[0].role == "embedded"
+    assert doc.images[1].id == "img-2"
+    assert doc.images[1].page == 2
+    assert "](doc-image://img-1)" in doc.markdown
+    assert "](doc-image://img-2)" in doc.markdown
+    assert doc.metadata["image_count"] == 2
+
+
+async def test_xlsx_chart_warnings_and_image_limit_and_stale_merge_cleanup() -> None:
+    from openpyxl.drawing.image import Image as XLImage
+    from PIL import Image as PILImage
+
+    # 1. Image limit enforcement
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Pics"
+    ws["A1"] = "Label"
+    for idx in range(3):
+        b = io.BytesIO()
+        PILImage.new("RGB", (32, 32), (idx * 80, 40, 120)).save(b, format="PNG")
+        ws.add_image(XLImage(io.BytesIO(b.getvalue())), f"C{idx + 1}")
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    limited = await parse_document(buf.getvalue(), "pics.xlsx", limits=ParseLimits(max_images=2))
+    assert len(limited.images) == 2
+    assert any(w.code == "images_limit_reached" for w in limited.warnings)
+
+    # 2. Unparsed chart XML + stale duplicate inside merged cell range cleaned to top-left only
+    base_wb = openpyxl.Workbook()
+    base_ws = base_wb.active
+    base_ws.title = "Sheet1"
+    base_ws.append(["MergedTitle", "StaleDup", "ColC"])
+    base_ws.append(["Left", "Mid", "Right"])
+    base_buf = io.BytesIO()
+    base_wb.save(base_buf)
+
+    sheet_xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        b"<sheetData>"
+        b'<row r="1">'
+        b'<c r="A1" t="inlineStr"><is><t>MergedTitle</t></is></c>'
+        b'<c r="B1" t="inlineStr"><is><t>StaleDup</t></is></c>'
+        b'<c r="C1" t="inlineStr"><is><t>ColC</t></is></c>'
+        b"</row>"
+        b'<row r="2">'
+        b'<c r="A2" t="inlineStr"><is><t>Left</t></is></c>'
+        b'<c r="B2" t="inlineStr"><is><t>Mid</t></is></c>'
+        b'<c r="C2" t="inlineStr"><is><t>Right</t></is></c>'
+        b"</row>"
+        b"</sheetData>"
+        b'<mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>'
+        b'<drawing r:id="rDrw1"/>'
+        b"</worksheet>"
+    )
+    sheet_rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rDrw1" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '
+        b'Target="../drawings/drawing1.xml"/>'
+        b"</Relationships>"
+    )
+    drawing_xml = (
+        b'<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+        b'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        b'<xdr:twoCellAnchor><xdr:graphicFrame><c:chart r:id="rBadChart"/></xdr:graphicFrame></xdr:twoCellAnchor>'
+        b'<xdr:twoCellAnchor><xdr:graphicFrame><c:chart r:id="rGoodChart"/></xdr:graphicFrame></xdr:twoCellAnchor>'
+        b"</xdr:wsDr>"
+    )
+    drawing_rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rBadChart" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" '
+        b'Target="../charts/chart1.xml"/>'
+        b'<Relationship Id="rGoodChart" '
+        b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" '
+        b'Target="../charts/chart2.xml"/>'
+        b"</Relationships>"
+    )
+    bad_chart = b'<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea/></c:chart></c:chartSpace>'
+    trunc_chart = (
+        b'<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        b"<c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:v>Val</c:v></c:tx>"
+        b'<c:cat><c:strRef><c:strCache><c:ptCount val="3"/>'
+        b'<c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt>'
+        b"</c:strCache></c:strRef></c:cat>"
+        b'<c:val><c:numRef><c:numCache><c:ptCount val="3"/>'
+        b'<c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt>'
+        b"</c:numCache></c:numRef></c:val>"
+        b"</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base_buf.getvalue()), "r") as zin, zipfile.ZipFile(
+        zbuf, "w", compression=zipfile.ZIP_DEFLATED
+    ) as zout:
+        for item in zin.infolist():
+            if item.filename == "xl/worksheets/sheet1.xml":
+                zout.writestr(item.filename, sheet_xml)
+            else:
+                zout.writestr(item.filename, zin.read(item.filename))
+        zout.writestr("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels)
+        zout.writestr("xl/drawings/drawing1.xml", drawing_xml)
+        zout.writestr("xl/drawings/_rels/drawing1.xml.rels", drawing_rels)
+        zout.writestr("xl/charts/chart1.xml", bad_chart)
+        zout.writestr("xl/charts/chart2.xml", trunc_chart)
+
+    parsed = await parse_document(
+        zbuf.getvalue(), "merge_and_bad_chart.xlsx", limits=ParseLimits(max_chart_points=1)
+    )
+    assert "| MergedTitle |  | ColC |" in parsed.markdown
+    assert "StaleDup" not in parsed.markdown
+    assert any(w.code == "chart_unparsed" and w.pages == (1,) for w in parsed.warnings)
+    assert any(w.code == "chart_truncated" and w.pages == (1,) for w in parsed.warnings)
+    assert "| A | 1 |" in parsed.markdown
+    assert "| B | 2 |" not in parsed.markdown

@@ -142,20 +142,80 @@ async def test_digital_pdf_table_dedup_and_image_extraction() -> None:
 
 
 async def test_pdf_scanned_mixed_blank_and_page_limit() -> None:
+    scanned = await parse_document(_make_scanned_pdf(2), "scan.pdf")
+    assert scanned.page_count == 2
+    assert [p.status for p in scanned.pages] == ["rendered_scan", "rendered_scan"]
+    assert len(scanned.images) == 2
+    assert all(img.role == "page_render" for img in scanned.images)
+    assert [img.page for img in scanned.images] == [1, 2]
+    assert "<!-- page:1 -->\n\n![Страница 1 (скан)](doc-image://img-1)" in scanned.markdown
+    assert "<!-- page:2 -->\n\n![Страница 2 (скан)](doc-image://img-2)" in scanned.markdown
+    assert any(w.code == "scanned_pdf_vision" and w.pages == (1, 2) for w in scanned.warnings)
+
+    # Scan pages exceeding limits.max_images emit images_limit_reached + partial_scan for skipped
+    capped = await parse_document(_make_scanned_pdf(3), "scan_cap.pdf", limits=ParseLimits(max_images=2))
+    assert len(capped.images) == 2
+    assert [p.status for p in capped.pages] == ["rendered_scan", "rendered_scan", "skipped_scan"]
+    assert any(w.code == "scanned_pdf_vision" and w.pages == (1, 2) for w in capped.warnings)
+    assert any(w.code == "images_limit_reached" for w in capped.warnings)
+    assert any(w.code == "partial_scan" and w.pages == (3,) for w in capped.warnings)
+
+    # max_images=0 on an all-scan PDF falls back to ScannedPdfError
     with pytest.raises(ScannedPdfError) as exc_info:
-        await parse_document(_make_scanned_pdf(2), "scan.pdf")
+        await parse_document(_make_scanned_pdf(1), "scan_zero.pdf", limits=ParseLimits(max_images=0))
     assert exc_info.value.code == "scanned_pdf"
 
+    # Mixed digital + scanned page renders the scanned page for vision
     mixed = await parse_document(_make_mixed_pdf(), "mixed.pdf")
     assert "Digital page one" in mixed.markdown
-    assert any(w.code == "partial_scan" and w.pages == (2,) for w in mixed.warnings)
-    assert [p.status for p in mixed.pages] == ["ok", "skipped_scan"]
+    assert "<!-- page:2 -->\n\n![Страница 2 (скан)](doc-image://img-1)" in mixed.markdown
+    assert [p.status for p in mixed.pages] == ["ok", "rendered_scan"]
+    assert len(mixed.images) == 1
+    assert mixed.images[0].role == "page_render"
+    assert mixed.images[0].page == 2
+    assert any(w.code == "scanned_pdf_vision" and w.pages == (2,) for w in mixed.warnings)
 
     with pytest.raises(EmptyDocumentError):
         await parse_document(_make_blank_pdf(1), "blank.pdf")
 
     with pytest.raises(TooManyPagesError):
         await parse_document(_make_blank_pdf(5), "many.pdf", limits=ParseLimits(max_pages=3))
+
+
+def _make_vector_only_pdf() -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(400, 400))
+    # Page 1: digital text page
+    c.setFont("Helvetica", 11)
+    c.drawString(40, 340, "Architecture overview text with plenty of characters here.")
+    c.showPage()
+    # Page 2: vector diagram with paths and minimal text (< MIN_CHARS)
+    c.setStrokeColor(colors.navy)
+    c.rect(40, 220, 120, 60, stroke=1, fill=0)
+    c.rect(220, 220, 120, 60, stroke=1, fill=0)
+    c.line(160, 250, 220, 250)
+    c.circle(190, 140, 40, stroke=1, fill=0)
+    c.setFont("Helvetica", 10)
+    c.drawString(75, 245, "API")
+    c.drawString(260, 245, "DB")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+async def test_pdf_vector_only_page_warns_and_renders_for_vision() -> None:
+    doc = await parse_document(_make_vector_only_pdf(), "diagram.pdf")
+    assert doc.page_count == 2
+    assert "Architecture overview text" in doc.markdown
+    assert any(w.code == "vector_only" and w.pages == (2,) for w in doc.warnings)
+    assert len(doc.images) == 1
+    img = doc.images[0]
+    assert img.page == 2
+    assert img.role == "page_render"
+    assert img.alt == "Страница 2 (вектор)"
+    assert img.width and img.height
+    assert "![Страница 2 (вектор)](doc-image://img-1)" in doc.markdown
+    assert doc.metadata["vector_only_pages"] == [2]
 
 
 async def test_pdf_running_header_footer_stripping() -> None:

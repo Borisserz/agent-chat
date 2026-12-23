@@ -462,3 +462,254 @@ async def test_docx_p1_altcontent_txbx_case_url_footnotes_and_styles_once() -> N
     assert "[^1]: Footnote body" in doc.markdown
     assert "[^2]: Endnote body" in doc.markdown
     assert "SEP" not in doc.markdown
+
+
+async def test_docx_charts_headers_footers_comments_smartart_and_merges() -> None:
+    c_ns = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+    a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    dgm_ns = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    chart_xml = (
+        f'<c:chartSpace xmlns:c="{c_ns}" xmlns:a="{a_ns}">'
+        "<c:chart>"
+        "<c:title><c:tx><c:rich><a:p><a:r><a:t>Revenue Growth</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+        "<c:plotArea><c:barChart>"
+        "<c:ser>"
+        "<c:tx><c:v>2026</c:v></c:tx>"
+        "<c:cat><c:strRef><c:strCache><c:ptCount val=\"2\"/>"
+        '<c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:cat>"
+        "<c:val><c:numRef><c:numCache><c:ptCount val=\"2\"/>"
+        '<c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>150</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:val>"
+        "</c:ser>"
+        "</c:barChart></c:plotArea>"
+        "</c:chart></c:chartSpace>"
+    ).encode("utf-8")
+
+    # Chart whose cache is missing and values live in embedded xlsx
+    import openpyxl
+
+    emb_wb = openpyxl.Workbook()
+    emb_ws = emb_wb.active
+    emb_ws.title = "Data"
+    emb_ws.append(["Period", "Cost"])
+    emb_ws.append(["Jan", 10])
+    emb_ws.append(["Feb", 20])
+    emb_buf = io.BytesIO()
+    emb_wb.save(emb_buf)
+    emb_xlsx = emb_buf.getvalue()
+
+    chart_emb_xml = (
+        f'<c:chartSpace xmlns:c="{c_ns}" xmlns:r="{r_ns}">'
+        "<c:chart>"
+        "<c:title><c:tx><c:v>Embedded Costs</c:v></c:tx></c:title>"
+        "<c:plotArea><c:lineChart>"
+        "<c:ser>"
+        "<c:tx><c:strRef><c:f>Data!$B$1</c:f></c:strRef></c:tx>"
+        "<c:cat><c:strRef><c:f>Data!$A$2:$A$3</c:f></c:strRef></c:cat>"
+        "<c:val><c:numRef><c:f>Data!$B$2:$B$3</c:f></c:numRef></c:val>"
+        "</c:ser>"
+        "</c:lineChart></c:plotArea>"
+        "</c:chart>"
+        '<c:externalData r:id="rEmb"/>'
+        "</c:chartSpace>"
+    ).encode("utf-8")
+    chart_emb_rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rEmb" Target="../embeddings/chart_data.xlsx"/>'
+        b"</Relationships>"
+    )
+
+    smartart_ok_xml = (
+        f'<dgm:dataModel xmlns:dgm="{dgm_ns}" xmlns:a="{a_ns}">'
+        "<dgm:ptLst>"
+        '<dgm:pt modelId="1" type="node"><dgm:t><a:p><a:r><a:t>Ingest</a:t></a:r></a:p></dgm:t></dgm:pt>'
+        '<dgm:pt modelId="2" type="node"><dgm:t><a:p><a:r><a:t>Analyze</a:t></a:r></a:p></dgm:t></dgm:pt>'
+        # Duplicate presentation node must be ignored
+        '<dgm:pt modelId="3" type="pres"><dgm:t><a:p><a:r><a:t>Ingest</a:t></a:r></a:p></dgm:t></dgm:pt>'
+        "</dgm:ptLst></dgm:dataModel>"
+    ).encode("utf-8")
+    smartart_empty_xml = (
+        f'<dgm:dataModel xmlns:dgm="{dgm_ns}" xmlns:a="{a_ns}"><dgm:ptLst/></dgm:dataModel>'
+    ).encode("utf-8")
+
+    header1_xml = f'<w:hdr xmlns:w="{_W}"><w:p><w:r><w:t>ACME Confidential</w:t></w:r></w:p></w:hdr>'.encode()
+    header2_xml = f'<w:hdr xmlns:w="{_W}"><w:p><w:r><w:t>ACME   Confidential</w:t></w:r></w:p></w:hdr>'.encode()
+    footer1_xml = f'<w:ftr xmlns:w="{_W}"><w:p><w:r><w:t>Internal Use Only</w:t></w:r></w:p></w:ftr>'.encode()
+
+    comments_xml = (
+        f'<w:comments xmlns:w="{_W}">'
+        '<w:comment w:id="0" w:author="Alice" w:date="2026-04-01T12:00:00Z">'
+        "<w:p><w:r><w:t>Check Q2 numbers.</w:t></w:r></w:p>"
+        "</w:comment>"
+        '<w:comment w:id="1" w:author="Bob">'
+        "<w:p><w:r><w:t>Looks accurate.</w:t></w:r></w:p>"
+        "</w:comment>"
+        "</w:comments>"
+    ).encode("utf-8")
+
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}" xmlns:r="{r_ns}" xmlns:a="{a_ns}" '
+        f'xmlns:c="{c_ns}" xmlns:dgm="{dgm_ns}">'
+        "<w:body>"
+        "<w:p><w:r><w:t>Main report body.</w:t></w:r></w:p>"
+        # Charts: valid cached, embedded-xlsx-backed, and unparseable/missing
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        '<c:chart r:id="rChart1"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        '<c:chart r:id="rChart2"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        '<c:chart r:id="rChartMissing"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        # SmartArt: valid + empty (triggers smartart_unparsed)
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">'
+        '<dgm:relIds r:dm="rDgm1"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">'
+        '<dgm:relIds r:dm="rDgmEmpty"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        # Table with gridSpan + vMerge (including separate continued tc under spanned vMerge)
+        "<w:tbl>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Region</w:t></w:r></w:p></w:tc>'
+        '<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>Metrics</w:t></w:r></w:p></w:tc>'
+        "</w:tr>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'
+        "<w:tc><w:p><w:r><w:t>Sales</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>Profit</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>EMEA</w:t></w:r></w:p></w:tc>'
+        "<w:tc><w:p><w:r><w:t>500</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>120</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:vMerge w:val="continue"/></w:tcPr><w:p/></w:tc>'
+        "<w:tc><w:p><w:r><w:t>600</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>180</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "</w:tbl>"
+        '<w:sectPr><w:headerReference w:type="default" r:id="rHdr1"/>'
+        '<w:headerReference w:type="even" r:id="rHdr2"/>'
+        '<w:footerReference w:type="default" r:id="rFtr1"/></w:sectPr>'
+        "</w:body></w:document>"
+    ).encode("utf-8")
+
+    rels_xml = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rChart1" Target="charts/chart1.xml"/>'
+        b'<Relationship Id="rChart2" Target="charts/chart2.xml"/>'
+        b'<Relationship Id="rDgm1" Target="diagrams/data1.xml"/>'
+        b'<Relationship Id="rDgmEmpty" Target="diagrams/data2.xml"/>'
+        b'<Relationship Id="rHdr1" Target="header1.xml"/>'
+        b'<Relationship Id="rHdr2" Target="header2.xml"/>'
+        b'<Relationship Id="rFtr1" Target="footer1.xml"/>'
+        b"</Relationships>"
+    )
+
+    raw = _wrap_docx(
+        doc_xml,
+        rels_xml=rels_xml,
+        media={
+            "word/charts/chart1.xml": chart_xml,
+            "word/charts/chart2.xml": chart_emb_xml,
+            "word/charts/_rels/chart2.xml.rels": chart_emb_rels,
+            "word/embeddings/chart_data.xlsx": emb_xlsx,
+            "word/diagrams/data1.xml": smartart_ok_xml,
+            "word/diagrams/data2.xml": smartart_empty_xml,
+            "word/header1.xml": header1_xml,
+            "word/header2.xml": header2_xml,
+            "word/footer1.xml": footer1_xml,
+            "word/comments.xml": comments_xml,
+        },
+    )
+
+    doc = await parse_document(raw, "upgraded.docx")
+    # Deduplicated header appears exactly once; footer included cleanly
+    assert doc.markdown.count("ACME Confidential") == 1
+    assert "**Header:** ACME Confidential" in doc.markdown
+    assert "**Footer:** Internal Use Only" in doc.markdown
+
+    # Native cached chart + embedded xlsx chart rendered; missing chart warned
+    assert "**Chart: Revenue Growth (bar)**" in doc.markdown
+    assert "| Q1 | 100 |" in doc.markdown
+    assert "| Q2 | 150 |" in doc.markdown
+    assert "**Chart: Embedded Costs (line)**" in doc.markdown
+    assert "| Jan | 10 |" in doc.markdown
+    assert "| Feb | 20 |" in doc.markdown
+    assert any(w.code == "chart_unparsed" for w in doc.warnings)
+
+    # SmartArt extracted without pres duplication + empty SmartArt warned
+    assert "- Ingest\n- Analyze" in doc.markdown
+    assert doc.markdown.count("Ingest") == 1
+    assert any(w.code == "smartart_unparsed" for w in doc.warnings)
+
+    # Comments section with author & date
+    assert "## Comments" in doc.markdown
+    assert "> **Alice** (2026-04-01): Check Q2 numbers." in doc.markdown
+    assert "> **Bob**: Looks accurate." in doc.markdown
+
+    # Merged header (gridSpan + vMerge) flattened cleanly & vMerge body rows preserved
+    assert "| Region | Metrics / Sales | Metrics / Profit |" in doc.markdown
+    assert "| EMEA | 500 | 120 |" in doc.markdown
+    assert "| EMEA | 600 | 180 |" in doc.markdown
+
+
+async def test_docx_chart_truncation_and_spanned_vmerge_table() -> None:
+    c_ns = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+    pts_cat = "".join(f'<c:pt idx="{i}"><c:v>P{i}</c:v></c:pt>' for i in range(5))
+    pts_val = "".join(f'<c:pt idx="{i}"><c:v>{i * 10}</c:v></c:pt>' for i in range(5))
+    chart_xml = (
+        f'<c:chartSpace xmlns:c="{c_ns}">'
+        "<c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>S1</c:v></c:tx>"
+        f'<c:cat><c:strRef><c:strCache><c:ptCount val="5"/>{pts_cat}</c:strCache></c:strRef></c:cat>'
+        f'<c:val><c:numRef><c:numCache><c:ptCount val="5"/>{pts_val}</c:numCache></c:numRef></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    ).encode("utf-8")
+
+    # Separate <w:tc> cells continuing a horizontally spanned vMerge cell must keep h_cont=True
+    doc_xml = (
+        f'<w:document xmlns:w="{_W}" xmlns:r="{r_ns}" xmlns:a="{a_ns}" xmlns:c="{c_ns}">'
+        "<w:body>"
+        '<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+        '<c:chart r:id="rC1"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>'
+        "<w:tbl>"
+        "<w:tr><w:tc><w:p><w:r><w:t>H1</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>H2</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>H3</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>SpanBlock</w:t></w:r></w:p></w:tc>'
+        "<w:tc><w:p><w:r><w:t>R1</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "<w:tr>"
+        '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'
+        '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'
+        "<w:tc><w:p><w:r><w:t>R2</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "</w:tbl>"
+        "</w:body></w:document>"
+    ).encode("utf-8")
+    rels_xml = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rC1" Target="charts/chart1.xml"/>'
+        b"</Relationships>"
+    )
+    raw = _wrap_docx(doc_xml, rels_xml=rels_xml, media={"word/charts/chart1.xml": chart_xml})
+    doc = await parse_document(raw, "trunc.docx", limits=ParseLimits(max_chart_points=2))
+    assert any(w.code == "chart_truncated" for w in doc.warnings)
+    assert "| P0 | 0 |" in doc.markdown
+    assert "| P1 | 10 |" in doc.markdown
+    assert "| P2 |" not in doc.markdown
+    # Continued row must NOT duplicate SpanBlock into col 2
+    assert "| SpanBlock |  | R1 |" in doc.markdown
+    assert "| SpanBlock |  | R2 |" in doc.markdown
+
+    # XXE/DTD inside chart XML must raise ZipBombError (not silently swallowed)
+    xxe_chart = b'<!DOCTYPE foo [<!ENTITY x "boom">]><c:chartSpace xmlns:c="' + c_ns.encode() + b'"/>'
+    raw_xxe = _wrap_docx(doc_xml, rels_xml=rels_xml, media={"word/charts/chart1.xml": xxe_chart})
+    with pytest.raises(ZipBombError):
+        await parse_document(raw_xxe, "xxe_chart.docx")

@@ -12,10 +12,16 @@ import docx
 import pytest
 
 from app.services.documents import parse_document
-from app.services.documents.convert_doc import convert_doc_to_docx_bytes, find_soffice
+from app.services.documents.convert_doc import (
+    convert_doc_to_docx_bytes,
+    convert_pptx_to_pdf_bytes,
+    convert_via_libreoffice,
+    find_soffice,
+)
 from app.services.documents.types import (
     DocumentCorruptError,
     DocumentTimeoutError,
+    DocumentTooLargeError,
     LibreOfficeNotFoundError,
     ParseLimits,
 )
@@ -187,3 +193,79 @@ async def test_convert_doc_kill_catches_oserror() -> None:
                 _OLE2_DOC, filename="perm.doc", limits=ParseLimits(parse_timeout_s=0.05)
             )
     proc.wait.assert_awaited_once()
+
+
+async def test_convert_pptx_to_pdf_mocked_success() -> None:
+    captured: dict[str, object] = {}
+    pdf_bytes = b"%PDF-1.7\n%fake-pdf\n"
+
+    async def fake_exec(*cmd: str, **kwargs: object) -> MagicMock:
+        captured["cmd"] = cmd
+        outdir = Path(cmd[cmd.index("--outdir") + 1])
+        src = Path(cmd[-1])
+        assert src.suffix == ".pptx"
+        (outdir / f"{src.stem}.pdf").write_bytes(pdf_bytes)
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.pid = 777
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        return proc
+
+    with (
+        patch("app.services.documents.convert_doc.find_soffice", return_value="/usr/bin/soffice"),
+        patch("app.services.documents.convert_doc.asyncio.create_subprocess_exec", side_effect=fake_exec),
+    ):
+        out = await convert_pptx_to_pdf_bytes(b"PK\x03\x04pptx", filename="deck.pptx", limits=ParseLimits())
+
+    assert out == pdf_bytes
+    cmd = captured["cmd"]
+    assert cmd[cmd.index("--convert-to") + 1] == "pdf"
+
+
+async def test_convert_pptx_to_pdf_missing_soffice_and_size_cap() -> None:
+    with patch("app.services.documents.convert_doc.find_soffice", return_value=None):
+        with pytest.raises(LibreOfficeNotFoundError) as exc_info:
+            await convert_pptx_to_pdf_bytes(b"PK\x03\x04pptx", filename="deck.pptx", limits=ParseLimits())
+        assert exc_info.value.http_status == 503
+        assert exc_info.value.code == "converter_unavailable"
+
+    async def fake_exec_big(*cmd: str, **kwargs: object) -> MagicMock:
+        outdir = Path(cmd[cmd.index("--outdir") + 1])
+        src = Path(cmd[-1])
+        (outdir / f"{src.stem}.pdf").write_bytes(b"%PDF-1.7\n" + b"x" * 200)
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.pid = 888
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        return proc
+
+    with (
+        patch("app.services.documents.convert_doc.find_soffice", return_value="/usr/bin/soffice"),
+        patch("app.services.documents.convert_doc.asyncio.create_subprocess_exec", side_effect=fake_exec_big),
+    ):
+        with pytest.raises(DocumentTooLargeError) as exc_info:
+            await convert_via_libreoffice(
+                b"PK\x03\x04pptx",
+                src_ext="pptx",
+                target_fmt="pdf",
+                filename="huge.pptx",
+                limits=ParseLimits(max_file_bytes=50),
+            )
+        assert exc_info.value.http_status == 413
+
+
+@pytest.mark.skipif(find_soffice() is None, reason="LibreOffice soffice not installed")
+async def test_convert_pptx_to_pdf_live_soffice() -> None:
+    from pptx import Presentation
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[0])
+    if slide.shapes.title is not None:
+        slide.shapes.title.text = "Live PPTX Conversion"
+    buf = io.BytesIO()
+    prs.save(buf)
+
+    pdf_bytes = await convert_pptx_to_pdf_bytes(
+        buf.getvalue(), filename="live.pptx", limits=ParseLimits(parse_timeout_s=30.0)
+    )
+    assert pdf_bytes.startswith(b"%PDF-")

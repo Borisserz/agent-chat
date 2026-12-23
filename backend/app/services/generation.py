@@ -18,6 +18,11 @@ from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
 from app.core.runtime import get_runtime
 from app.services.chats import derive_chat_title, get_user_chat, touch_user_chat
+from app.services.documents.errors import (
+    VISION_IMAGES_DROPPED_NOTE_RU,
+    format_vision_unsupported_image_error,
+    format_vision_unsupported_scan_error,
+)
 from app.services.documents.service import (
     DocumentServiceError,
     build_document_context_block,
@@ -28,6 +33,7 @@ from app.services.documents.service import (
 )
 from app.services.documents.storage import get_document_storage
 from app.services.documents.tokens import estimate_document_tokens
+from app.services.vision_support import model_supports_vision
 from app.services.generation_store import (
     DONE,
     ERROR,
@@ -54,6 +60,22 @@ logger = logging.getLogger(__name__)
 
 def sse(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _has_document_warning(doc: Any, code: str) -> bool:
+    return any(
+        isinstance(entry, dict) and entry.get("code") == code
+        for entry in (doc.warnings or [])
+    )
+
+
+def _vision_requirement_error(bound_docs: list[Any], model_name: str) -> str | None:
+    for doc in bound_docs:
+        if doc.kind == "image":
+            return format_vision_unsupported_image_error(model_name, doc.original_filename)
+        if _has_document_warning(doc, "scanned_pdf_vision"):
+            return format_vision_unsupported_scan_error(model_name, doc.original_filename)
+    return None
 
 
 def done_event(usage: tuple[int, int, int] | None) -> dict[str, Any]:
@@ -246,9 +268,10 @@ class GenerationHub:
                     user_msg = await add_chat_message(
                         stream_db, chat_id, "user", generation.message, commit=False
                     )
+                    bound_docs: list[Any] = []
                     if generation.document_ids:
                         try:
-                            await validate_and_bind_documents(
+                            bound_docs = await validate_and_bind_documents(
                                 stream_db,
                                 user_id=generation.user_id,
                                 chat_id=chat_id,
@@ -256,7 +279,6 @@ class GenerationHub:
                                 message_seq=user_msg.seq,
                                 commit=False,
                             )
-                            bound_seq = user_msg.seq
                         except DocumentServiceError as exc:
                             await stream_db.rollback()
                             generation.start_error = exc.message
@@ -264,15 +286,7 @@ class GenerationHub:
                             generation.ready.set()
                             await finish_generation(chat_id, status=ERROR, error=exc.message)
                             return
-                    await stream_db.commit()
-                    await stream_db.refresh(user_msg)
-                    user_msg_inserted = True
-                    title_source = generation.title_override or generation.message
-                    await touch_user_chat(
-                        stream_db,
-                        live_chat,
-                        title=derive_chat_title(title_source),
-                    )
+
                     base_settings = get_settings()
                     doc_budget = effective_document_context_budget(
                         base_settings.document_context_max_tokens,
@@ -287,6 +301,32 @@ class GenerationHub:
                             priority_document_ids=generation.document_ids,
                             max_tokens=doc_budget,
                         )
+                    )
+                    if vision_parts:
+                        vision_supported = await asyncio.to_thread(model_supports_vision, settings)
+                        if vision_supported is False:
+                            vision_err = _vision_requirement_error(bound_docs, settings.model_name)
+                            if vision_err is not None:
+                                await stream_db.rollback()
+                                generation.start_error = vision_err
+                                generation.start_error_status = 422
+                                generation.ready.set()
+                                await finish_generation(chat_id, status=ERROR, error=vision_err)
+                                return
+                            vision_parts = ()
+                            vision_tokens = 0
+                            vision_overflow_note = VISION_IMAGES_DROPPED_NOTE_RU
+
+                    await stream_db.commit()
+                    await stream_db.refresh(user_msg)
+                    user_msg_inserted = True
+                    if bound_docs:
+                        bound_seq = user_msg.seq
+                    title_source = generation.title_override or generation.message
+                    await touch_user_chat(
+                        stream_db,
+                        live_chat,
+                        title=derive_chat_title(title_source),
                     )
                     overflow_note_tokens = (
                         estimate_document_tokens(vision_overflow_note)

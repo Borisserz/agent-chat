@@ -34,12 +34,14 @@ from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
 from app.main import create_app
 from app.models.document import Document
+from app.services.documents.context import _truncate_structured_to_tokens
 from app.services.documents.service import (
     _allocate_budgets,
     _persist_chat_artifact,
     build_document_context_block,
     build_vision_context_parts,
     effective_document_context_budget,
+    estimate_pre_turn_document_tokens,
     sanitize_display_filename,
     select_vision_images,
 )
@@ -95,6 +97,7 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("AUTH_RATE_LIMIT", "1000")
     monkeypatch.setenv("CHAT_RATE_LIMIT", "1000")
     monkeypatch.setenv("UPLOAD_RATE_LIMIT", "1000")
+    monkeypatch.setenv("MODEL_SUPPORTS_VISION", "true")
     get_settings.cache_clear()
     yield target
     get_settings.cache_clear()
@@ -441,16 +444,7 @@ def test_rejections_leave_zero_db_rows_and_zero_files(
     chat = client.post("/api/chats", json={}).json()
     chat_id = chat["id"]
 
-    # 1. 100% scanned PDF -> 422 scanned_pdf
-    r_scan = client.post(
-        f"/api/chats/{chat_id}/documents",
-        files={"file": ("scan.pdf", _make_scanned_pdf(), "application/pdf")},
-    )
-    assert r_scan.status_code == 422
-    assert r_scan.json()["error_code"] == "scanned_pdf"
-    assert r_scan.json()["detail"]
-
-    # 2. .docm -> 422 macro_blocked
+    # 1. .docm and .pptm -> 422 macro_blocked
     r_docm = client.post(
         f"/api/chats/{chat_id}/documents",
         files={"file": ("evil.docm", _make_docm_bytes(), "application/octet-stream")},
@@ -458,7 +452,14 @@ def test_rejections_leave_zero_db_rows_and_zero_files(
     assert r_docm.status_code == 422
     assert r_docm.json()["error_code"] == "macro_blocked"
 
-    # 3. Unsupported .exe -> 415 unsupported_format
+    r_pptm = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("macros.pptm", b"PK\x03\x04fake", "application/octet-stream")},
+    )
+    assert r_pptm.status_code == 422
+    assert r_pptm.json()["error_code"] == "macro_blocked"
+
+    # 2. Unsupported .exe -> 415 unsupported_format
     r_exe = client.post(
         f"/api/chats/{chat_id}/documents",
         files={"file": ("run.exe", b"MZ\x90\x00binary", "application/octet-stream")},
@@ -1256,11 +1257,27 @@ async def test_vision_selection_respects_doc_budget_and_reserves_room_for_text(
     assert len(omitted_single) == 3
 
     # With text docs present and doc_budget=2400, reserve min(1000, 2400//3)=800 -> image_budget=1600 -> only 1 image (1000 tokens).
+    text_doc = Document(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="notes.txt",
+        ext=".txt",
+        mime_type="text/plain; charset=utf-8",
+        size_bytes=200,
+        sha256="f" * 64,
+        storage_key=f"{chat_id}/notes.txt",
+        status="ready",
+        kind="document",
+        parsed_markdown="Some text",
+        char_count=9,
+        token_estimate=50,
+        warnings=[],
+        images=[],
+    )
     async with AsyncSessionLocal() as db:
-        with patch.object(db, "scalars") as mock_scalars, patch.object(
-            db, "scalar", return_value=1
-        ):
-            mock_scalars.return_value = imgs
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [*imgs, text_doc]
             parts, total_tokens, overflow_note = await build_vision_context_parts(
                 db,
                 chat_id,
@@ -1275,6 +1292,272 @@ async def test_vision_selection_respects_doc_budget_and_reserves_room_for_text(
     assert "shot_1.png" in overflow_note
     assert "shot_2.png" in overflow_note
     assert "shot_3.png" in overflow_note
+
+
+async def test_build_vision_context_parts_document_images_priority_budget_and_overflow(
+    tmp_path: Path,
+) -> None:
+    chat_id = uuid4()
+    user_id = uuid4()
+    storage = LocalDocumentStorage(tmp_path / "doc_vision")
+
+    def _put_jpeg(key: str) -> str:
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 80), (40, 100, 200)).save(buf, format="JPEG")
+        storage.put(key, buf.getvalue())
+        return key
+
+    # Standalone image (non-priority, oldest)
+    old_img_id = uuid4()
+    old_img_key = _put_jpeg(f"{chat_id}/{old_img_id}/llm.jpg")
+    old_standalone = Document(
+        id=old_img_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="earlier.png",
+        ext=".png",
+        mime_type="image/png",
+        size_bytes=1000,
+        sha256="1" * 64,
+        storage_key=f"{chat_id}/{old_img_id}.png",
+        status="ready",
+        kind="image",
+        parsed_markdown="",
+        char_count=0,
+        token_estimate=300,
+        warnings=[],
+        images=[{"id": "llm", "storage_key": old_img_key, "mime_type": "image/jpeg"}],
+    )
+
+    # PPTX document (priority) with embedded image on slide 1, slide_render on slide 3, embedded on slide 4
+    pptx_id = uuid4()
+    pptx_emb1_key = _put_jpeg(f"{chat_id}/{pptx_id}/images/img-1.llm.jpg")
+    pptx_ren3_key = _put_jpeg(f"{chat_id}/{pptx_id}/images/img-2.llm.jpg")
+    pptx_emb4_key = _put_jpeg(f"{chat_id}/{pptx_id}/images/img-3.llm.jpg")
+    pptx_doc = Document(
+        id=pptx_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="deck.pptx",
+        ext=".pptx",
+        mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        size_bytes=4000,
+        sha256="2" * 64,
+        storage_key=f"{chat_id}/{pptx_id}.pptx",
+        status="ready",
+        kind="document",
+        parsed_markdown="## Slide 1\n\nIntro",
+        char_count=100,
+        token_estimate=50,
+        page_count=4,
+        warnings=[],
+        images=[
+            {
+                "id": "img-1",
+                "filename": "logo.png",
+                "mime_type": "image/png",
+                "page": 1,
+                "alt": "Diagram A",
+                "role": "embedded",
+                "storage_key": f"{chat_id}/{pptx_id}/images/img-1.png",
+                "llm_storage_key": pptx_emb1_key,
+                "llm_token_estimate": 400,
+            },
+            {
+                "id": "img-2",
+                "filename": "slide-3.png",
+                "mime_type": "image/png",
+                "page": 3,
+                "alt": "Слайд 3 (визуал)",
+                "role": "slide_render",
+                "storage_key": f"{chat_id}/{pptx_id}/images/img-2.png",
+                "llm_storage_key": pptx_ren3_key,
+                "llm_token_estimate": 500,
+            },
+            {
+                "id": "img-3",
+                "filename": "photo.png",
+                "mime_type": "image/png",
+                "page": 4,
+                "alt": "",
+                "role": "embedded",
+                "storage_key": f"{chat_id}/{pptx_id}/images/img-3.png",
+                "llm_storage_key": pptx_emb4_key,
+                "llm_token_estimate": 400,
+            },
+        ],
+    )
+
+    # PDF document (priority) with page_render on page 2 using fallback storage_key (no llm_storage_key)
+    pdf_id = uuid4()
+    pdf_orig_key = f"{chat_id}/{pdf_id}/images/img-1.png"
+    storage.put(pdf_orig_key, _png_bytes((160, 120), (30, 140, 220)))
+    pdf_doc = Document(
+        id=pdf_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="report.pdf",
+        ext=".pdf",
+        mime_type="application/pdf",
+        size_bytes=3000,
+        sha256="3" * 64,
+        storage_key=f"{chat_id}/{pdf_id}.pdf",
+        status="ready",
+        kind="document",
+        parsed_markdown="<!-- page:2 -->",
+        char_count=20,
+        token_estimate=20,
+        page_count=2,
+        warnings=[],
+        images=[
+            {
+                "id": "img-1",
+                "filename": "page-2.png",
+                "mime_type": "image/png",
+                "page": 2,
+                "alt": "",
+                "role": "page_render",
+                "width": 160,
+                "height": 120,
+                "storage_key": pdf_orig_key,
+            }
+        ],
+    )
+
+    # 1. max_images=2 with priority=[pptx_id, pdf_id] -> picks slide_render (slide 3) and page_render (page 2)
+    #    over embedded images and non-priority standalone image!
+    async with AsyncSessionLocal() as db:
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [old_standalone, pptx_doc, pdf_doc]
+            parts, total_tokens, overflow_note = await build_vision_context_parts(
+                db,
+                chat_id,
+                storage,
+                max_images=2,
+                priority_document_ids=[pptx_id, pdf_id],
+                max_tokens=10_000,
+            )
+
+    assert len(parts) == 4  # 2 images * (label + image_url)
+    labels = [p["text"] for p in parts if p["type"] == "text"]
+    assert labels == [
+        "[Документ: deck.pptx, слайд 3 — Слайд 3 (визуал)]",
+        "[Документ: report.pdf, стр. 2]",
+    ]
+    assert all(
+        p["image_url"]["url"].startswith("data:image/jpeg;base64,")
+        for p in parts
+        if p["type"] == "image_url"
+    )
+    assert total_tokens == 500 + 256
+    assert "earlier.png" in overflow_note
+    assert "deck.pptx" in overflow_note
+    assert "слайды 1, 4" in overflow_note
+
+    # 2. Priority standalone image outranks priority document render, and max_tokens enforces budget.
+    async with AsyncSessionLocal() as db:
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [old_standalone, pptx_doc]
+            # doc_budget=1200 with text docs -> reserve 400 -> image_budget=800 -> fits 300 + 500 = 800
+            parts_budget, tokens_budget, overflow_budget = await build_vision_context_parts(
+                db,
+                chat_id,
+                storage,
+                max_images=4,
+                priority_document_ids=[old_img_id, pptx_id],
+                max_tokens=1200,
+            )
+    labels_budget = [p["text"] for p in parts_budget if p["type"] == "text"]
+    assert labels_budget == [
+        "[Изображение: earlier.png (текущее сообщение)]",
+        "[Документ: deck.pptx, слайд 3 — Слайд 3 (визуал)]",
+    ]
+    assert tokens_budget == 800
+    assert "deck.pptx (слайды 1, 4)" in overflow_budget
+
+    # 3. estimate_pre_turn_document_tokens includes document-image vision tokens.
+    pre_turn = estimate_pre_turn_document_tokens([pptx_doc, pdf_doc], model_context_window=100_000)
+    expected_text = pptx_doc.token_estimate + pdf_doc.token_estimate
+    expected_vision = 400 + 500 + 400 + 256
+    assert pre_turn == expected_text + expected_vision
+
+
+async def test_structured_section_aware_truncation_preserves_boundaries() -> None:
+    chat_id = uuid4()
+    user_id = uuid4()
+    slides_md = "\n\n---\n\n".join(
+        [
+            "## Slide 1: Overview\n\n| Metric | Value |\n| --- | --- |\n| ARR | 10M |\n| NRR | 120% |",
+            "## Slide 2: Architecture\n\nKey components and services description for the core platform.",
+            "## Slide 3: Roadmap\n\nQuarter by quarter delivery plan with milestones and staffing details.",
+            "## Slide 4: Risks\n\nCompliance, latency, and vendor dependency mitigations across regions.",
+        ]
+    )
+    pptx_doc = Document(
+        id=uuid4(),
+        chat_id=chat_id,
+        user_id=user_id,
+        original_filename="deck.pptx",
+        ext=".pptx",
+        mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        size_bytes=2048,
+        sha256="d" * 64,
+        storage_key=f"{chat_id}/deck.pptx",
+        status="ready",
+        kind="document",
+        parsed_markdown=slides_md,
+        char_count=len(slides_md),
+        token_estimate=estimate_document_tokens(slides_md),
+        page_count=4,
+        warnings=[],
+        images=[],
+    )
+
+    async with AsyncSessionLocal() as db:
+        with patch.object(db, "scalars") as mock_scalars:
+            mock_scalars.return_value = [pptx_doc]
+            text_block, est = await build_document_context_block(db, chat_id, max_tokens=150)
+
+    assert 'type="pptx" slides="4"' in text_block
+    assert 'truncated="true"' in text_block
+    assert "## Slide 1: Overview" in text_block
+    assert "| NRR | 120% |" in text_block  # Table on Slide 1 kept completely intact
+    assert "## Slide 4: Risks" not in text_block
+    assert "пропущены слайды:" in text_block
+    assert 0 < est <= 160
+
+    # Page markers and sheet markers also truncate cleanly at boundaries.
+    pages_md = "\n\n".join(
+        f"<!-- page:{n} -->\n\nPage {n} body paragraph with important facts number {n}."
+        for n in range(1, 6)
+    )
+    pages_trunc = _truncate_structured_to_tokens(clean_markdown_for_llm(pages_md), 65)
+    assert "[Страница 1]" in pages_trunc
+    assert "[Страница 5]" not in pages_trunc
+    assert "пропущены стр.:" in pages_trunc
+
+    sheets_md = "\n\n".join(
+        f"<!-- sheet: {name} -->\n\n| Metric | Value | Notes |\n| --- | --- | --- |\n| Revenue {name} | 123000 | Confirmed quarter total |"
+        for name in ("Q1", "Q2", "Q3", "Q4")
+    )
+    sheets_trunc = _truncate_structured_to_tokens(clean_markdown_for_llm(sheets_md), 75)
+    assert "[Лист: Q1]" in sheets_trunc
+    assert "| Revenue Q1 | 123000 | Confirmed quarter total |" in sheets_trunc
+    assert "[Лист: Q4]" not in sheets_trunc
+    assert "пропущены листы:" in sheets_trunc
+
+    # Raw HTML comment markers (before clean_markdown_for_llm) also truncate cleanly at boundaries.
+    raw_pages_trunc = _truncate_structured_to_tokens(pages_md, 65)
+    assert "<!-- page:1 -->" in raw_pages_trunc
+    assert "<!-- page:5 -->" not in raw_pages_trunc
+    assert "пропущены стр.:" in raw_pages_trunc
+
+    # Fallback when a single huge section exceeds budget still trims and lists omitted sections.
+    huge_first = "## Slide 1: Huge\n\n" + ("Очень длинный абзац текста. " * 120) + "\n\n---\n\n## Slide 2: End\n\nShort"
+    fallback_trunc = _truncate_structured_to_tokens(huge_first, 80)
+    assert "## Slide 1: Huge" in fallback_trunc
+    assert "## Slide 2: End" not in fallback_trunc
+    assert "пропущен слайд: 2" in fallback_trunc
 
 
 def test_generation_validates_documents_before_inserting_user_message(
@@ -1736,3 +2019,166 @@ def test_generation_start_returns_409_and_404(
         assert exc_404.value.status_code == 404
 
     client.portal.call(_run_404)
+
+
+def _get_doc_images_from_db(doc_id: str) -> list[dict[str, Any]]:
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT images FROM documents WHERE id = :doc_id"),
+                {"doc_id": UUID(doc_id)},
+            ).scalar_one()
+            return list(row or [])
+    finally:
+        engine.dispose()
+
+
+def _make_sample_pptx_with_table_chart_and_image() -> bytes:
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    prs = Presentation()
+    # Slide 1: title + table + embedded PNG image
+    slide1 = prs.slides.add_slide(prs.slide_layouts[5])
+    slide1.shapes.title.text = "Quarterly Review"
+    tbl_shape = slide1.shapes.add_table(2, 2, Inches(0.5), Inches(1.5), Inches(4.0), Inches(1.5))
+    tbl = tbl_shape.table
+    tbl.cell(0, 0).text = "Metric"
+    tbl.cell(0, 1).text = "Value"
+    tbl.cell(1, 0).text = "ARR"
+    tbl.cell(1, 1).text = "12M"
+    slide1.shapes.add_picture(io.BytesIO(_png_bytes((160, 120), (30, 144, 255))), Inches(5.0), Inches(1.5), width=Inches(2.0))
+
+    # Slide 2: title + native bar chart + speaker notes
+    slide2 = prs.slides.add_slide(prs.slide_layouts[5])
+    slide2.shapes.title.text = "Revenue Chart"
+    chart_data = CategoryChartData()
+    chart_data.categories = ["Q1", "Q2"]
+    chart_data.add_series("Sales", (100, 150))
+    chart_shape = slide2.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(0.5), Inches(1.5), Inches(5.0), Inches(3.0), chart_data
+    )
+    chart_shape.chart.has_title = True
+    chart_shape.chart.chart_title.text_frame.text = "Regional Sales"
+    slide2.notes_slide.notes_text_frame.text = "Strong Q2 momentum."
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_pptx_upload_markdown_llm_derivatives_and_multimodal_chat(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, upload_dir = doc_client
+    cfg = client.get("/api/config").json()
+    assert ".pptx" in cfg["upload_allowed_extensions"]
+
+    _signup(client, "pptx-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={
+            "file": (
+                "deck.pptx",
+                _make_sample_pptx_with_table_chart_and_image(),
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            )
+        },
+    )
+    assert up.status_code == 201, up.text
+    meta = up.json()
+    pptx_id = meta["id"]
+    assert meta["status"] == "ready"
+    assert meta["ext"] == ".pptx"
+    assert meta["page_count"] == 2
+    assert meta["image_count"] == 1
+
+    detail = client.get(f"/api/documents/{pptx_id}").json()
+    md = detail["parsed_markdown"]
+    assert "## Slide 1: Quarterly Review" in md
+    assert "| Metric | Value |" in md
+    assert "| ARR | 12M |" in md
+    assert "## Slide 2: Revenue Chart" in md
+    assert "Regional Sales" in md
+    assert "150" in md
+    assert "Strong Q2 momentum." in md
+    assert f"/api/documents/{pptx_id}/images/img-1" in md
+
+    db_images = _get_doc_images_from_db(pptx_id)
+    assert len(db_images) == 1
+    assert db_images[0]["role"] == "embedded"
+    assert db_images[0]["llm_storage_key"].endswith("/images/img-1.llm.jpg")
+    assert db_images[0]["llm_token_estimate"] >= 256
+    assert (upload_dir / db_images[0]["llm_storage_key"]).is_file()
+
+    # Pre-turn context_tokens includes BOTH markdown tokens and cached document image tokens.
+    chat_before = client.get(f"/api/chats/{chat_id}").json()
+    assert chat_before["context_tokens"] == meta["token_estimate"] + db_images[0]["llm_token_estimate"]
+
+    # Chat turn sends slides="..." XML and includes extracted document image in vision parts.
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Разбери презентацию", "document_ids": [pptx_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+
+    ctx = fake_graph.captured_contexts[-1]
+    assert '<document name="deck.pptx" type="pptx" slides="2"' in ctx
+    assert "Regional Sales" in ctx
+    vision_parts = fake_graph.captured_vision_parts[-1]
+    assert len(vision_parts) == 2
+    assert vision_parts[0]["type"] == "text"
+    assert vision_parts[0]["text"].startswith("[Документ: deck.pptx, слайд 1")
+    assert vision_parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+    # Deleting PPTX removes original file, extracted image, and cached .llm.jpg derivative.
+    assert client.delete(f"/api/documents/{pptx_id}").status_code == 204
+    assert not (upload_dir / db_images[0]["llm_storage_key"]).exists()
+    assert not (upload_dir / chat_id / pptx_id).exists()
+
+
+def test_scanned_pdf_upload_ready_with_vision_render(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, fake_graph, upload_dir = doc_client
+    _signup(client, "scanned-pdf-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("scan.pdf", _make_scanned_pdf(), "application/pdf")},
+    )
+    assert up.status_code == 201, up.text
+    meta = up.json()
+    scan_id = meta["id"]
+    assert meta["status"] == "ready"
+    assert meta["image_count"] == 1
+    assert any(w["code"] == "scanned_pdf_vision" for w in meta["warnings"])
+
+    db_images = _get_doc_images_from_db(scan_id)
+    assert len(db_images) == 1
+    assert db_images[0]["role"] == "page_render"
+    assert db_images[0]["page"] == 1
+    assert db_images[0]["llm_storage_key"].endswith(".llm.jpg")
+    assert (upload_dir / db_images[0]["llm_storage_key"]).is_file()
+
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Прочитай скан", "document_ids": [scan_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+
+    vision_parts = fake_graph.captured_vision_parts[-1]
+    assert len(vision_parts) == 2
+    assert vision_parts[0]["type"] == "text"
+    assert vision_parts[0]["text"] == "[Документ: scan.pdf, стр. 1 — Страница 1 (скан)]"
+    assert vision_parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")

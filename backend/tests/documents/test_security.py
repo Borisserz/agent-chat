@@ -8,7 +8,13 @@ import zipfile
 import pytest
 from PIL import Image
 
+from app.services.documents.errors import (
+    MIME_BY_EXT,
+    localize_parse_error,
+    localize_warning,
+)
 from app.services.documents.security import (
+    MACRO_EXTENSIONS,
     MAX_ZIP_ENTRIES,
     detect_and_validate,
     open_safe_zip,
@@ -21,8 +27,10 @@ from app.services.documents.types import (
     DocumentEncryptedError,
     DocumentTooLargeError,
     EmptyDocumentError,
+    ExtractedImage,
     MacroBlockedError,
     ParseLimits,
+    ParseWarning,
     UnsupportedFormatError,
     ZipBombError,
 )
@@ -95,6 +103,25 @@ def _minimal_xlsx_bytes(*, extra: dict[str, bytes] | None = None, content_types:
     return _make_zip(entries)
 
 
+def _minimal_pptx_bytes(*, extra: dict[str, bytes] | None = None, content_types: bytes | None = None) -> bytes:
+    entries = {
+        "[Content_Types].xml": content_types or (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            b'<Override PartName="/ppt/presentation.xml" '
+            b'ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+            b'</Types>'
+        ),
+        "ppt/presentation.xml": (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>'
+        ),
+    }
+    if extra:
+        entries.update(extra)
+    return _make_zip(entries)
+
+
 def test_extension_mapping_and_unsupported() -> None:
     limits = ParseLimits()
     assert detect_and_validate(b"# Title\nhello", "readme.markdown", limits) == "md"
@@ -103,13 +130,113 @@ def test_extension_mapping_and_unsupported() -> None:
     assert detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", "old.doc", limits) == "doc"
     assert detect_and_validate(b"{\\rtf1\\ansi hello}", "rtf_as_doc.doc", limits) == "doc"
     assert detect_and_validate(_minimal_docx_bytes(), "clean.docx", limits) == "docx"
+    assert detect_and_validate(_minimal_pptx_bytes(), "deck.pptx", limits) == "pptx"
     assert detect_and_validate(_minimal_xlsx_bytes(), "data.xlsx", limits) == "xlsx"
     assert detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest", "legacy.xls", limits) == "xls"
 
-    for name in ("deck.pptx", "archive.zip", "noext"):
+    for name in ("deck.key", "archive.zip", "noext"):
         with pytest.raises(UnsupportedFormatError) as exc_info:
             detect_and_validate(b"hello world", name, limits)
         assert exc_info.value.http_status == 415
+
+
+def test_pptx_security_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.services.documents.security as sec
+
+    limits = ParseLimits()
+    assert {".docm", ".xlsm", ".xlsb", ".pptm", ".ppsm", ".potm", ".ppam"} <= MACRO_EXTENSIONS
+    assert detect_and_validate(_minimal_pptx_bytes(), "valid.pptx", limits) == "pptx"
+
+    for bad_name in ("evil.pptm", "evil.ppsm", "evil.potm", "evil.ppam"):
+        with pytest.raises(MacroBlockedError) as exc_info:
+            detect_and_validate(b"PK\x03\x04anything", bad_name, limits)
+        assert exc_info.value.code == "macro_blocked"
+
+    vba_pptx = _minimal_pptx_bytes(extra={"ppt/vbaProject.bin": b"vba"})
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(vba_pptx, "evil.pptx", limits)
+
+    macro_ct = (
+        b'<Types><Override PartName="/ppt/presentation.xml" '
+        b'ContentType="application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml"/></Types>'
+    )
+    with pytest.raises(MacroBlockedError):
+        detect_and_validate(_minimal_pptx_bytes(content_types=macro_ct), "spoofed.pptx", limits)
+
+    # Encrypted OOXML (.pptx wrapped in OLE2 container)
+    with pytest.raises(DocumentEncryptedError):
+        detect_and_validate(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1encrypted", "secret.pptx", limits)
+
+    # Missing ppt/presentation.xml or wrong magic
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(_make_zip({"[Content_Types].xml": b"<Types/>"}), "missing.pptx", limits)
+    with pytest.raises(UnsupportedFormatError):
+        detect_and_validate(b"not a zip", "fake.pptx", limits)
+
+    # DTD / XXE in slide XML and slide rels rejected
+    xxe_slide = _minimal_pptx_bytes(
+        extra={
+            "ppt/slides/slide1.xml": (
+                b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><p:sld>&xxe;</p:sld>'
+            )
+        }
+    )
+    with pytest.raises(ZipBombError):
+        detect_and_validate(xxe_slide, "xxe.pptx", limits)
+
+    xxe_rels = _minimal_pptx_bytes(
+        extra={"ppt/slides/_rels/slide1.xml.rels": "<!DOCTYPE html><Relationships/>".encode("utf-16")}
+    )
+    with pytest.raises(ZipBombError):
+        detect_and_validate(xxe_rels, "xxe_rels.pptx", limits)
+
+    # Cumulative uncompressed budget check catches spoofed ZIP header sizes in PPTX
+    monkeypatch.setattr(sec, "MAX_ZIP_UNCOMPRESSED_BYTES", 200)
+    monkeypatch.setattr(sec, "_DEFAULT_MEMBER_MAX_BYTES", 1000)
+    real_open = sec.open_safe_zip
+
+    def open_with_spoofed_size(data: bytes) -> zipfile.ZipFile:
+        zf = real_open(data)
+        for info in zf.infolist():
+            info.file_size = 0
+        return zf
+
+    monkeypatch.setattr(sec, "open_safe_zip", open_with_spoofed_size)
+    with pytest.raises(ZipBombError):
+        detect_and_validate(_minimal_pptx_bytes(extra={"ppt/big.bin": b"A" * 500}), "spoof.pptx", limits)
+    monkeypatch.undo()
+
+
+def test_core_types_and_errors_localization() -> None:
+    limits = ParseLimits()
+    assert limits.max_chart_series == 20
+    assert limits.max_chart_points == 200
+
+    img = ExtractedImage(id="img-1", filename="img-1.png", mime_type="image/png", data=b"x")
+    assert img.role == "embedded"
+
+    assert (
+        MIME_BY_EXT[".pptx"]
+        == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    )
+    assert "PPTX" in localize_parse_error("unsupported_format")
+    assert ".pptm" in localize_parse_error("macro_blocked")
+    assert "LibreOffice" in localize_parse_error("converter_unavailable")
+
+    for code in (
+        "hidden_slides",
+        "chart_unparsed",
+        "chart_truncated",
+        "slide_render_unavailable",
+        "scanned_pdf_vision",
+        "smartart_unparsed",
+        "formula_no_cache",
+        "excel_sheet_truncated",
+    ):
+        localized = localize_warning(ParseWarning(code=code, message="raw fallback", pages=(2, 5)))
+        assert localized["code"] == code
+        assert localized["message"] != "raw fallback"
+        assert localized["pages"] == [2, 5]
 
 
 def test_xlsx_and_xls_security_validation() -> None:

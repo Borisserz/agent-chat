@@ -63,14 +63,25 @@ def probe_model(settings: RuntimeSettings) -> str:
         return "error"
 
 
-def list_provider_models(settings: RuntimeSettings) -> dict[str, Any]:
+def fetch_provider_models_raw(
+    settings: RuntimeSettings, *, timeout: float | None = None
+) -> list[Any]:
+    """Fetch raw model entries from provider GET /models without truncating."""
     if not settings.model_path.strip():
         raise ValueError("Не задан адрес API")
     url = _provider_base(settings) + "/models"
-    payload = _open(url, settings, timeout=max(8.0, settings.model_health_timeout_seconds))
+    effective_timeout = (
+        timeout if timeout is not None else max(8.0, settings.model_health_timeout_seconds)
+    )
+    payload = _open(url, settings, timeout=effective_timeout)
     rows = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(rows, list):
         raise ValueError("Провайдер вернул неожиданный список моделей")
+    return rows
+
+
+def list_provider_models(settings: RuntimeSettings) -> dict[str, Any]:
+    rows = fetch_provider_models_raw(settings)
     models: list[dict[str, Any]] = []
     seen: set[str] = set()
     truncated = False
