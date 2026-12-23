@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -24,6 +25,7 @@ const DEFAULT_APP_CONFIG: PublicConfig = {
 export type AppConfigContextValue = {
   config: PublicConfig;
   loaded: boolean;
+  reload: () => Promise<void>;
 };
 
 const AppConfigContext = createContext<AppConfigContextValue | null>(null);
@@ -31,6 +33,14 @@ const AppConfigContext = createContext<AppConfigContextValue | null>(null);
 export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig>(DEFAULT_APP_CONFIG);
   const [loaded, setLoaded] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      setConfig(await systemApi.config());
+    } catch {
+      setConfig({ ...DEFAULT_APP_CONFIG, signup_enabled: false });
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,8 +63,8 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AppConfigContextValue>(
-    () => ({ config, loaded }),
-    [config, loaded],
+    () => ({ config, loaded, reload }),
+    [config, loaded, reload],
   );
 
   return (

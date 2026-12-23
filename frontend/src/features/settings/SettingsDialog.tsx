@@ -12,6 +12,7 @@ import {
   IconX,
 } from "../../shared/ui/icons";
 import { ModalDialog } from "../../shared/ui/ModalDialog";
+import { useAppConfig } from "../../shared/providers/AppConfigProvider";
 import type { AuthUser } from "../../types/auth";
 import { ProfileTab } from "./ProfileTab";
 import { ServicesTab } from "./ServicesTab";
@@ -37,7 +38,7 @@ const PERSONAL_ITEMS: NavItem[] = [
 const SYSTEM_ITEMS: NavItem[] = [
   { id: "archive", label: "Пользователи и чаты", hint: "Активные и архивные переписки", icon: <IconShield size={16} /> },
   { id: "usage", label: "Использование", hint: "Токены по пользователям и архиву", icon: <IconBarChart size={16} /> },
-  { id: "connection", label: "Модель и API", hint: "OpenAI-совместимый провайдер", icon: <IconCpu size={16} /> },
+  { id: "connection", label: "Модель и API", hint: "Подключение и список моделей", icon: <IconCpu size={16} /> },
   { id: "services", label: "Сервисы", hint: "Состояние API, БД и модели", icon: <IconActivity size={16} /> },
   { id: "general", label: "Общие", hint: "Регистрация и хранение архива", icon: <IconSliders size={16} /> },
 ];
@@ -74,6 +75,7 @@ export function SettingsDialog({
   const [tab, setTab] = useState<SettingsTab>(() => (isSystemTab(initialTab) && !isAdmin ? "profile" : initialTab));
   const [archiveUserId, setArchiveUserId] = useState<string | null>(null);
   const { health, healthError, checking, refresh } = useHealthStatus(open && isAdmin);
+  const { reload: reloadConfig } = useAppConfig();
 
   useEffect(() => {
     if (!open) {
@@ -96,6 +98,11 @@ export function SettingsDialog({
   const handleRefreshHealth = useCallback(() => {
     void refresh();
   }, [refresh]);
+
+  const handleModelSaved = useCallback(() => {
+    void refresh();
+    void reloadConfig();
+  }, [refresh, reloadConfig]);
 
   const allItems = isAdmin ? [...PERSONAL_ITEMS, ...SYSTEM_ITEMS] : PERSONAL_ITEMS;
   const activeMeta = allItems.find((item) => item.id === tab) ?? PERSONAL_ITEMS[0];
@@ -169,7 +176,7 @@ export function SettingsDialog({
                   tab,
                   initialArchiveUserId: archiveUserId,
                   onInspectUser: handleInspectUser,
-                  onModelSaved: handleRefreshHealth,
+                  onModelSaved: handleModelSaved,
                 })
               : null}
           </div>

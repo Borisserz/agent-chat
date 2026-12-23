@@ -23,6 +23,9 @@ from app.schemas.admin import (
     AdminModelProbeRequest,
     AdminModelPublic,
     AdminModelTestResult,
+    AdminSavedModelCreate,
+    AdminSavedModelPublic,
+    AdminSavedModelUpdate,
     AdminSettingsPublic,
     AdminSettingsUpdate,
     AdminUsagePublic,
@@ -37,6 +40,14 @@ from app.services.messages import (
     sync_messages_with_checkpoint,
 )
 from app.services.provider import list_provider_models, test_provider_model
+from app.services.saved_models import (
+    add_saved_model,
+    delete_saved_model,
+    ensure_saved_models,
+    list_saved_models,
+    sync_catalog_from_runtime,
+    update_saved_model,
+)
 from app.services.usage import collect_usage_for_admin, context_tokens_for_messages, last_chat_usage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -52,6 +63,7 @@ def _settings_public(settings: RuntimeSettings) -> AdminSettingsPublic:
         deleted_chat_retention_days=settings.deleted_chat_retention_days,
         system_prompt=settings.system_prompt,
         model_context_window=settings.model_context_window,
+        model_temperature=settings.model_temperature,
     )
 
 
@@ -230,12 +242,94 @@ async def admin_update_settings(
         updates["system_prompt"] = payload.system_prompt
     if payload.model_context_window is not None:
         updates["model_context_window"] = str(payload.model_context_window)
+    if payload.model_temperature is not None:
+        updates["model_temperature"] = str(payload.model_temperature)
 
     settings = await save_runtime_overrides(db, updates) if updates else get_runtime()
+    if (
+        payload.model_name is not None
+        or payload.model_context_window is not None
+        or payload.model_temperature is not None
+    ):
+        await sync_catalog_from_runtime(
+            db,
+            model_name=payload.model_name,
+            context_window=payload.model_context_window,
+            temperature=payload.model_temperature,
+        )
+        settings = get_runtime()
     checkpointer = getattr(request.app.state, "checkpointer", None)
     if checkpointer is not None and any(key in updates for key in GRAPH_KEYS):
         request.app.state.graph = build_graph(checkpointer)
     return _settings_public(settings)
+
+
+def _rebuild_graph(request: Request) -> None:
+    checkpointer = getattr(request.app.state, "checkpointer", None)
+    if checkpointer is not None:
+        request.app.state.graph = build_graph(checkpointer)
+
+
+@router.get("/saved-models", response_model=list[AdminSavedModelPublic])
+async def admin_list_saved_models(
+    _admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[AdminSavedModelPublic]:
+    await ensure_saved_models(db)
+    return [AdminSavedModelPublic.model_validate(row) for row in await list_saved_models(db)]
+
+
+@router.post("/saved-models", response_model=AdminSavedModelPublic, status_code=201)
+async def admin_add_saved_model(
+    payload: AdminSavedModelCreate,
+    request: Request,
+    _admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminSavedModelPublic:
+    row = await add_saved_model(
+        db,
+        name=payload.name,
+        context_window=payload.context_window,
+        temperature=payload.temperature,
+        enabled=payload.enabled,
+    )
+    if row.enabled:
+        _rebuild_graph(request)
+    return AdminSavedModelPublic.model_validate(row)
+
+
+@router.patch("/saved-models/{model_id}", response_model=AdminSavedModelPublic)
+async def admin_update_saved_model(
+    model_id: uuid.UUID,
+    payload: AdminSavedModelUpdate,
+    request: Request,
+    _admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminSavedModelPublic:
+    row = await update_saved_model(
+        db,
+        model_id,
+        enabled=payload.enabled,
+        context_window=payload.context_window,
+        temperature=payload.temperature,
+    )
+    if payload.enabled is True or (
+        row.enabled and (payload.context_window is not None or payload.temperature is not None)
+    ):
+        _rebuild_graph(request)
+    return AdminSavedModelPublic.model_validate(row)
+
+
+@router.delete("/saved-models/{model_id}", status_code=204)
+async def admin_delete_saved_model(
+    model_id: uuid.UUID,
+    request: Request,
+    _admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await delete_saved_model(db, model_id)
+    _rebuild_graph(request)
+    return Response(status_code=204)
 
 
 @router.post("/models", response_model=AdminModelListPublic)

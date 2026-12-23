@@ -68,7 +68,7 @@ export function SidebarFooter({
               }}
             >
               <IconShield size={15} />
-              <span>Админка</span>
+              <span>Панель администратора</span>
             </button>
           ) : null}
 

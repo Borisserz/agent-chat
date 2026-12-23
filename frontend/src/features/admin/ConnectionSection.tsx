@@ -1,17 +1,18 @@
-/** Admin OpenAI-compatible provider settings: PasswordInput, clear key, validation, isDirty bar. */
+/** Admin provider connection and saved-model catalog with exclusive enable toggles. */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { formatNumber } from "../../core/format";
 import { Button } from "../../shared/ui/Button";
 import { useConfirm } from "../../shared/ui/ConfirmModal";
-import { IconCheck, IconTrash } from "../../shared/ui/icons";
+import { IconPlus, IconTrash } from "../../shared/ui/icons";
 import { Input, PasswordInput } from "../../shared/ui/Input";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type {
   AdminModel,
   AdminModelTest,
+  AdminSavedModel,
   AdminSettings,
 } from "../../types/admin";
 import { AdminEmptyState, DirtySaveBar } from "./AdminPrimitives";
@@ -36,23 +37,37 @@ function validateUrl(raw: string): string | null {
   }
 }
 
+function parseContext(raw: string): number | null {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) return null;
+  return value;
+}
+
+function parseTemperature(raw: string): number | null {
+  const value = Number(raw.replace(",", "."));
+  if (!Number.isFinite(value) || value < 0 || value > 2) return null;
+  return Math.round(value * 100) / 100;
+}
+
 export function ConnectionSection({ onError, onSaved }: Props) {
   const [path, setPath] = useState("");
-  const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [contextWindow, setContextWindow] = useState("40000");
+  const [savedModels, setSavedModels] = useState<AdminSavedModel[]>([]);
+  const [draftName, setDraftName] = useState("");
+  const [draftContext, setDraftContext] = useState("40000");
+  const [draftTemperature, setDraftTemperature] = useState("0.7");
   const [models, setModels] = useState<AdminModel[]>([]);
   const [modelsTruncated, setModelsTruncated] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [test, setTest] = useState<AdminModelTest | null>(null);
-  const [busy, setBusy] = useState<"save" | "list" | "test" | "clear" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const confirm = useConfirm();
 
   const hydrate = useCallback((next: AdminSettings) => {
     setPath(next.model_path);
-    setModel(next.model_name);
     setApiKey("");
-    setContextWindow(String(next.model_context_window || 40000));
+    setDraftContext(String(next.model_context_window || 40000));
+    setDraftTemperature(String(next.model_temperature ?? 0.7));
   }, []);
 
   const {
@@ -69,6 +84,32 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     onSaved,
   });
 
+  const loadSavedModels = useCallback(async () => {
+    const rows = await adminApi.savedModels();
+    setSavedModels(rows);
+    return rows;
+  }, []);
+
+  useEffect(() => {
+    void loadSavedModels().catch((err) => {
+      onError(getErrorMessage(err, "Не удалось загрузить модели"));
+    });
+  }, [loadSavedModels, onError]);
+
+  const reloadAll = useCallback(async () => {
+    await reload();
+    try {
+      await loadSavedModels();
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось загрузить модели"));
+    }
+  }, [loadSavedModels, onError, reload]);
+
+  const savedNames = useMemo(
+    () => new Set(savedModels.map((item) => item.name)),
+    [savedModels],
+  );
+
   const visibleModels = useMemo(() => {
     const needle = modelQuery.trim().toLowerCase();
     if (!needle) return models;
@@ -78,18 +119,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   }, [modelQuery, models]);
 
   const urlError = validateUrl(path);
-  const modelError = !model.trim() ? "Укажите имя модели" : null;
-  const contextValue = Number(contextWindow);
-  const contextError =
-    !Number.isInteger(contextValue) || contextValue < 1
-      ? "Укажите размер окна контекста"
-      : null;
   const isDirty = Boolean(
     settings &&
-      (path.trim() !== settings.model_path ||
-        model.trim() !== settings.model_name ||
-        apiKey.trim().length > 0 ||
-        contextWindow.trim() !== String(settings.model_context_window || 40000)),
+      (path.trim() !== settings.model_path || apiKey.trim().length > 0),
   );
 
   function resetDraft() {
@@ -98,23 +130,21 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     clearSavedNotice();
   }
 
-  function probePayload() {
+  function probePayload(modelName?: string) {
     return {
       model_path: path.trim(),
-      model_name: model.trim(),
+      ...(modelName ? { model_name: modelName } : {}),
       ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
     };
   }
 
-  async function save() {
-    if (urlError || modelError || contextError) return;
+  async function saveConnection() {
+    if (urlError) return;
     setBusy("save");
     try {
       await saveSettings(
         {
           model_path: path.trim(),
-          model_name: model.trim(),
-          model_context_window: contextValue,
           ...(apiKey.trim() ? { model_api_key: apiKey.trim() } : {}),
         },
         "Не удалось сохранить подключение",
@@ -156,13 +186,122 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     }
   }
 
-  async function runTest() {
-    if (urlError || modelError) return;
-    setBusy("test");
+  async function addModel(
+    name: string,
+    contextWindow?: number | null,
+    temperature?: number | null,
+  ) {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      onError("Укажите имя модели");
+      return;
+    }
+    setBusy(`add:${trimmed}`);
+    onError(null);
+    try {
+      await adminApi.addSavedModel({
+        name: trimmed,
+        ...(contextWindow ? { context_window: contextWindow } : {}),
+        ...(temperature !== undefined && temperature !== null
+          ? { temperature }
+          : {}),
+      });
+      await loadSavedModels();
+      setDraftName("");
+      onSaved?.();
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось добавить модель"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function enableModel(model: AdminSavedModel) {
+    if (model.enabled) return;
+    setBusy(`enable:${model.id}`);
+    onError(null);
+    try {
+      await adminApi.updateSavedModel(model.id, { enabled: true });
+      await loadSavedModels();
+      await reload();
+      onSaved?.();
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось включить модель"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveContext(model: AdminSavedModel, raw: string) {
+    const contextWindow = parseContext(raw);
+    if (contextWindow === null || contextWindow === model.context_window) return;
+    setBusy(`context:${model.id}`);
+    onError(null);
+    try {
+      await adminApi.updateSavedModel(model.id, { context_window: contextWindow });
+      await loadSavedModels();
+      if (model.enabled) {
+        await reload();
+        onSaved?.();
+      }
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось сохранить окно контекста"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveTemperature(model: AdminSavedModel, raw: string) {
+    const temperature = parseTemperature(raw);
+    if (temperature === null || temperature === model.temperature) return;
+    setBusy(`temperature:${model.id}`);
+    onError(null);
+    try {
+      await adminApi.updateSavedModel(model.id, { temperature });
+      await loadSavedModels();
+      if (model.enabled) {
+        await reload();
+        onSaved?.();
+      }
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось сохранить температуру"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function removeModel(model: AdminSavedModel) {
+    const ok = await confirm({
+      title: "Удалить модель?",
+      eyebrow: "Модели",
+      message: model.enabled
+        ? `«${model.name}» сейчас включена. После удаления включится другая модель из списка.`
+        : `«${model.name}» будет убрана из списка.`,
+      confirmLabel: "Удалить",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(`delete:${model.id}`);
+    onError(null);
+    try {
+      await adminApi.deleteSavedModel(model.id);
+      await loadSavedModels();
+      await reload();
+      onSaved?.();
+    } catch (err) {
+      onError(getErrorMessage(err, "Не удалось удалить модель"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runTest(modelName: string) {
+    if (urlError || !modelName.trim()) return;
+    setBusy(`test:${modelName}`);
     onError(null);
     setTest(null);
     try {
-      setTest(await adminApi.testModel(probePayload()));
+      setTest(await adminApi.testModel(probePayload(modelName)));
     } catch (err) {
       onError(getErrorMessage(err, "Тест модели не прошёл"));
     } finally {
@@ -182,10 +321,12 @@ export function ConnectionSection({ onError, onSaved }: Props) {
     return (
       <AdminEmptyState
         message="Настройки подключения недоступны"
-        onRetry={reload}
+        onRetry={() => void reloadAll()}
       />
     );
   }
+
+  const enabledModel = savedModels.find((item) => item.enabled) ?? null;
 
   return (
     <div className="admin-stack">
@@ -240,47 +381,15 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             }
           />
         </div>
-
-        <label className="admin-field admin-field-full">
-          <span>Модель</span>
-          <Input
-            value={model}
-            aria-invalid={Boolean(modelError)}
-            onChange={(event) => {
-              setModel(event.target.value);
-              clearSavedNotice();
-            }}
-            placeholder="provider/model-name"
-          />
-          {modelError ? <span className="admin-field-error">{modelError}</span> : null}
-        </label>
-
-        <label className="admin-field">
-          <span>Окно контекста, токены</span>
-          <Input
-            value={contextWindow}
-            aria-invalid={Boolean(contextError)}
-            onChange={(event) => {
-              setContextWindow(event.target.value);
-              clearSavedNotice();
-            }}
-            inputMode="numeric"
-          />
-          {contextError ? (
-            <span className="admin-field-error">{contextError}</span>
-          ) : (
-            <span className="admin-note">Используется кольцом контекста в чате.</span>
-          )}
-        </label>
       </div>
 
       <DirtySaveBar
         dirty={isDirty}
         saving={busy === "save"}
         savedNotice={savedNotice}
-        saveDisabled={Boolean(urlError || modelError || contextError)}
+        saveDisabled={Boolean(urlError)}
         controlsDisabled={busy !== null}
-        onSave={() => void save()}
+        onSave={() => void saveConnection()}
         onReset={resetDraft}
       >
         <Button
@@ -291,15 +400,138 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         >
           {busy === "list" ? "Загружаю…" : "Список моделей"}
         </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void runTest()}
-          disabled={busy !== null || Boolean(urlError || modelError)}
-        >
-          {busy === "test" ? "Проверяю…" : "Тест модели"}
-        </Button>
       </DirtySaveBar>
+
+      <section className="admin-saved-models">
+        <div className="admin-saved-models-head">
+          <div>
+            <h4>Модели</h4>
+            <p className="admin-note">
+              Добавьте несколько моделей и включите ту, которая должна отвечать в чатах.
+            </p>
+          </div>
+          <span className="admin-count-pill">{savedModels.length}</span>
+        </div>
+
+        {savedModels.length === 0 ? (
+          <p className="admin-empty">Пока нет добавленных моделей</p>
+        ) : (
+          <ul className="admin-saved-model-list">
+            {savedModels.map((item) => (
+              <li key={item.id} className={item.enabled ? "is-enabled" : undefined}>
+                <div className="admin-saved-model-copy">
+                  <strong>{item.name}</strong>
+                  <div className="admin-saved-model-params">
+                    <label className="admin-saved-model-context">
+                      <span>Контекст</span>
+                      <input
+                        key={`${item.id}-${item.context_window}`}
+                        defaultValue={String(item.context_window)}
+                        inputMode="numeric"
+                        aria-label={`Окно контекста ${item.name}`}
+                        disabled={busy !== null}
+                        onBlur={(event) => void saveContext(item, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                    <label className="admin-saved-model-context">
+                      <span>Температура</span>
+                      <input
+                        key={`${item.id}-${item.temperature}`}
+                        defaultValue={String(item.temperature)}
+                        inputMode="decimal"
+                        aria-label={`Температура ${item.name}`}
+                        disabled={busy !== null}
+                        onBlur={(event) => void saveTemperature(item, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div className="admin-saved-model-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void runTest(item.name)}
+                    disabled={busy !== null || Boolean(urlError)}
+                  >
+                    {busy === `test:${item.name}` ? "Проверяю…" : "Тест"}
+                  </Button>
+                  <button
+                    type="button"
+                    className="admin-inline-danger-btn"
+                    onClick={() => void removeModel(item)}
+                    disabled={busy !== null || savedModels.length < 2}
+                    aria-label={`Удалить ${item.name}`}
+                  >
+                    <IconTrash size={13} />
+                  </button>
+                  <label className="admin-toggle">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label={`Включить ${item.name}`}
+                      checked={item.enabled}
+                      disabled={busy !== null || item.enabled}
+                      onChange={() => void enableModel(item)}
+                    />
+                    <span className="admin-toggle-track" aria-hidden="true" />
+                  </label>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="admin-saved-model-add">
+          <Input
+            value={draftName}
+            onChange={(event) => setDraftName(event.target.value)}
+            placeholder="provider/model-name"
+            aria-label="Имя новой модели"
+          />
+          <input
+            className="admin-days-input"
+            value={draftContext}
+            onChange={(event) => setDraftContext(event.target.value)}
+            inputMode="numeric"
+            aria-label="Окно контекста новой модели"
+            title="Окно контекста"
+          />
+          <input
+            className="admin-days-input"
+            value={draftTemperature}
+            onChange={(event) => setDraftTemperature(event.target.value)}
+            inputMode="decimal"
+            aria-label="Температура новой модели"
+            title="Температура"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              void addModel(
+                draftName,
+                parseContext(draftContext),
+                parseTemperature(draftTemperature),
+              )
+            }
+            disabled={
+              busy !== null ||
+              !draftName.trim() ||
+              parseContext(draftContext) === null ||
+              parseTemperature(draftTemperature) === null
+            }
+          >
+            <IconPlus size={14} />
+            <span>{busy?.startsWith("add:") ? "Добавляю…" : "Добавить"}</span>
+          </Button>
+        </div>
+      </section>
 
       {test ? (
         <div
@@ -309,7 +541,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
           {test.ok ? (
             <>
               <div className="admin-test-head">
-                <strong>Модель ответила за {test.latency_ms} мс</strong>
+                <strong>
+                  {test.model} ответила за {test.latency_ms} мс
+                </strong>
                 {test.total_tokens ? (
                   <span className="admin-td-num">
                     {formatNumber(test.total_tokens)} токенов
@@ -325,6 +559,8 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             </span>
           )}
         </div>
+      ) : enabledModel ? (
+        <p className="admin-note">Сейчас включена модель {enabledModel.name}.</p>
       ) : null}
 
       {models.length > 0 ? (
@@ -347,30 +583,29 @@ export function ConnectionSection({ onError, onSaved }: Props) {
           ) : (
             <ul className="admin-model-list">
               {visibleModels.map((item) => {
-                const active = item.id === model;
+                const alreadySaved = savedNames.has(item.id);
                 return (
                   <li key={item.id}>
-                    <button
-                      type="button"
-                      className={`admin-model-row${active ? " is-active" : ""}`}
-                      onClick={() => {
-                        setModel(item.id);
-                        if (item.context_length) {
-                          setContextWindow(String(item.context_length));
-                        }
-                        clearSavedNotice();
-                      }}
-                    >
+                    <div className={`admin-model-row${alreadySaved ? " is-active" : ""}`}>
                       <span className="admin-model-id">{item.id}</span>
                       {item.owned_by ? (
                         <span className="admin-model-owner">{item.owned_by}</span>
                       ) : null}
-                      {active ? (
-                        <span className="admin-model-check" aria-hidden="true">
-                          <IconCheck size={15} />
-                        </span>
-                      ) : null}
-                    </button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          void addModel(
+                            item.id,
+                            item.context_length,
+                            parseTemperature(draftTemperature),
+                          )
+                        }
+                        disabled={busy !== null || alreadySaved}
+                      >
+                        {alreadySaved ? "Добавлена" : "Добавить"}
+                      </Button>
+                    </div>
                   </li>
                 );
               })}

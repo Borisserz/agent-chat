@@ -38,6 +38,7 @@ export type AdminSettings = {
   deleted_chat_retention_days: number;
   system_prompt: string;
   model_context_window: number;
+  model_temperature: number;
 };
 
 export type AdminSettingsUpdate = {
@@ -49,6 +50,29 @@ export type AdminSettingsUpdate = {
   deleted_chat_retention_days?: number;
   system_prompt?: string;
   model_context_window?: number;
+  model_temperature?: number;
+};
+
+export type AdminSavedModel = {
+  id: string;
+  name: string;
+  context_window: number;
+  temperature: number;
+  enabled: boolean;
+  created_at: string;
+};
+
+export type AdminSavedModelCreate = {
+  name: string;
+  context_window?: number;
+  temperature?: number;
+  enabled?: boolean;
+};
+
+export type AdminSavedModelUpdate = {
+  enabled?: boolean;
+  context_window?: number;
+  temperature?: number;
 };
 
 export type AdminModel = {
