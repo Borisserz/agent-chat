@@ -368,6 +368,22 @@ describe("shared/markdown/math", () => {
     assert.ok(xss.includes("&lt;") && xss.includes("&gt;"));
     assert.ok(!xss.includes("style="));
   });
+
+  it("renders unbraced text/font commands without double-escaping HTML spans", () => {
+    const mathrm = renderMathExpression("\\mathrm x", false);
+    assert.ok(!mathrm.includes("&lt;span"));
+    assert.equal(
+      mathrm,
+      '<span class="doc-math-inline"><span class="doc-math-text"><span class="doc-math-var">x</span></span></span>',
+    );
+
+    const boldAlpha = renderMathExpression("\\mathbf\\alpha", false);
+    assert.ok(!boldAlpha.includes("&lt;span"));
+    assert.equal(
+      boldAlpha,
+      '<span class="doc-math-inline"><span class="doc-math-bold">α</span></span>',
+    );
+  });
 });
 
 describe("shared/markdown/highlight", () => {

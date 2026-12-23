@@ -1,7 +1,8 @@
 /** Slide-over drawer listing all persistent documents active in the current chat context. */
 
-import { useEffect, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { documentApi } from "../../../api";
+import { useModalDialog } from "../../../shared/hooks/useModalDialog";
 import { usePresence } from "../../../shared/hooks/usePresence";
 import {
   IconDownload,
@@ -12,10 +13,10 @@ import {
 import type { DocumentPublic } from "../../../types/chat";
 import {
   DEFAULT_VISION_MAX_IMAGES_PER_TURN,
+  estimateDocTokens,
   formatDocFormatLabel,
   getActiveVisionImageIds,
   isImageDocument,
-  sumDocumentTokens,
 } from "../lib/documents";
 
 type Props = {
@@ -41,37 +42,37 @@ export function ChatDocumentsDrawer({
 }: Props) {
   const { mounted, state } = usePresence(open, 160);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const { titleId, dialogRef } = useModalDialog({
+    open,
+    onClose,
+    initialFocusRef: closeBtnRef,
+  });
 
-  useEffect(() => {
-    if (!open) return;
-    closeBtnRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Let topmost modals (ConfirmModal / DocumentPreviewDialog) handle Escape first.
-      if (
-        document.querySelector(".confirm-modal") ||
-        document.querySelector(".doc-preview-dialog")
-      ) {
-        return;
-      }
-      event.preventDefault();
-      onClose();
+  const { activeVisionIds, fillPct, meterTone, isTruncated } = useMemo(() => {
+    const byId = new Map<string, DocumentPublic>();
+    for (const doc of documents) byId.set(doc.id, doc);
+    const unique = Array.from(byId.values());
+    const visionIds = getActiveVisionImageIds(unique, maxVisionImages);
+    let rawTotal = 0;
+    for (const doc of unique) {
+      if (doc.status === "parsing" || doc.status === "failed") continue;
+      if (isImageDocument(doc) && !visionIds.has(doc.id)) continue;
+      rawTotal += estimateDocTokens(doc);
+    }
+    const cappedTotal = maxContextTokens > 0 ? Math.min(rawTotal, maxContextTokens) : rawTotal;
+    const pct =
+      cappedTotal === 0
+        ? 0
+        : Math.min(100, Math.max(1, Math.round((cappedTotal / Math.max(1, maxContextTokens)) * 100)));
+    return {
+      activeVisionIds: visionIds,
+      fillPct: pct,
+      meterTone: pct >= 90 ? "high" : pct >= 70 ? "mid" : "calm",
+      isTruncated: rawTotal > maxContextTokens,
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [documents, maxContextTokens, maxVisionImages]);
 
   if (!mounted) return null;
-
-  const totalTokens = sumDocumentTokens(documents, maxContextTokens, maxVisionImages);
-  const rawTotalTokens = sumDocumentTokens(documents, undefined, maxVisionImages);
-  const activeVisionIds = getActiveVisionImageIds(documents, maxVisionImages);
-  const fillPct =
-    totalTokens === 0
-      ? 0
-      : Math.min(100, Math.max(1, Math.round((totalTokens / Math.max(1, maxContextTokens)) * 100)));
-  const meterTone = fillPct >= 90 ? "high" : fillPct >= 70 ? "mid" : "calm";
-  const isTruncated = rawTotalTokens > maxContextTokens;
 
   return (
     <div className="docs-drawer-root" data-state={state}>
@@ -81,15 +82,16 @@ export function ChatDocumentsDrawer({
         onClick={onClose}
       />
       <aside
+        ref={dialogRef}
         className="docs-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Файлы чата"
+        aria-labelledby={titleId}
         data-state={state}
       >
         <header className="docs-drawer-head">
           <div className="docs-drawer-head-copy">
-            <h2 className="docs-drawer-title">
+            <h2 id={titleId} className="docs-drawer-title">
               Файлы
               <span className="docs-drawer-count">{documents.length}</span>
             </h2>

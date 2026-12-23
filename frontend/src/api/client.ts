@@ -13,7 +13,7 @@ const AUTH_EXPIRED_EXCLUDED = new Set([
   "/api/auth/signout-all",
 ]);
 
-function apiUrl(path: string): string {
+export function apiUrl(path: string): string {
   if (!path) return FEATURES.apiBaseUrl || "/";
   if (/^https?:\/\//i.test(path) || path.startsWith("//")) {
     throw new Error(`Refusing cross-origin API request to absolute URL: ${path}`);

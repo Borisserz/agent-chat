@@ -41,6 +41,17 @@ export function DialogShell({
 }: Props) {
   const overlayClass = className ? `ui-dialog ${className}` : "ui-dialog";
   const bodyClass = bodyClassName ? `ui-dialog-body ${bodyClassName}` : "ui-dialog-body";
+  const closeButton = (
+    <button
+      type="button"
+      className="ui-dialog-close"
+      onClick={onClose}
+      aria-label="Закрыть"
+      title="Закрыть (Esc)"
+    >
+      <IconX size={16} />
+    </button>
+  );
 
   return (
     <ModalDialog
@@ -63,26 +74,10 @@ export function DialogShell({
             {headerActions ? (
               <div className="ui-dialog-head-actions">
                 {headerActions}
-                <button
-                  type="button"
-                  className="ui-dialog-close"
-                  onClick={onClose}
-                  aria-label="Закрыть"
-                  title="Закрыть (Esc)"
-                >
-                  <IconX size={16} />
-                </button>
+                {closeButton}
               </div>
             ) : (
-              <button
-                type="button"
-                className="ui-dialog-close"
-                onClick={onClose}
-                aria-label="Закрыть"
-                title="Закрыть (Esc)"
-              >
-                <IconX size={16} />
-              </button>
+              closeButton
             )}
           </header>
 

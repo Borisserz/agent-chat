@@ -208,8 +208,11 @@ function readCommand(s: ParserState, depth: number): string {
   }
   if (cmd in TEXT_COMMANDS) {
     skipSpaces(s);
-    const raw = s.src[s.pos] === "{" ? readBalanced(s, "{", "}") : readGroupOrAtom(s, depth + 1);
-    return `<span class="${TEXT_COMMANDS[cmd]}">${escapeHtml(raw)}</span>`;
+    const body =
+      s.src[s.pos] === "{"
+        ? escapeHtml(readBalanced(s, "{", "}"))
+        : readGroupOrAtom(s, depth + 1);
+    return `<span class="${TEXT_COMMANDS[cmd]}">${body}</span>`;
   }
   if (cmd === "left" || cmd === "right") {
     skipSpaces(s);

@@ -135,6 +135,7 @@ export const ChatComposer = memo(function ChatComposer({
             value={chat}
             onChange={(e) => onChatChange(e.target.value)}
             onPaste={(e) => {
+              if (busy) return;
               const plainText = e.clipboardData?.getData("text/plain") ?? "";
               if (plainText.trim() !== "") return;
               const files: File[] = [];

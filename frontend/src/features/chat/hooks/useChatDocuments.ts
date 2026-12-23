@@ -59,7 +59,8 @@ export function useChatDocuments({
   const activeChatIdRef = useRef<string | null>(activeChatId);
   activeChatIdRef.current = activeChatId;
   const ephemeralChatIdRef = useRef<string | null>(null);
-  const ensureChatPromiseRef = useRef<Promise<string> | null>(null);
+  const ensureChatPromiseRef = useRef<Promise<string | null> | null>(null);
+  const switchGenRef = useRef(0);
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const previewUrlsRef = useRef<Map<string, string>>(new Map());
   const loadSeqRef = useRef(0);
@@ -107,10 +108,12 @@ export function useChatDocuments({
   }, []);
 
   useEffect(() => () => {
+    switchGenRef.current += 1;
     abortAllUploads();
     revokeAllPreviewUrls();
     const ephemeralId = ephemeralChatIdRef.current;
     ephemeralChatIdRef.current = null;
+    ensureChatPromiseRef.current = null;
     if (ephemeralId) {
       void chatApi.remove(ephemeralId).catch(() => {});
     }
@@ -136,6 +139,7 @@ export function useChatDocuments({
   }, []);
 
   const clearForChatSwitch = useCallback(() => {
+    switchGenRef.current += 1;
     loadSeqRef.current += 1;
     abortAllUploads();
     revokeAllPreviewUrls();
@@ -150,26 +154,32 @@ export function useChatDocuments({
     }
   }, []);
 
-  const ensureChatId = useCallback(async (): Promise<string> => {
+  const ensureChatId = useCallback(async (): Promise<string | null> => {
     if (activeChatIdRef.current) return activeChatIdRef.current;
     if (ensureChatPromiseRef.current) return ensureChatPromiseRef.current;
 
-    const promise = chatApi
+    const gen = switchGenRef.current;
+    const promise: Promise<string | null> = chatApi
       .create()
       .then((created) => {
+        if (switchGenRef.current !== gen) {
+          void chatApi.remove(created.id).catch(() => {});
+          return null;
+        }
         // Only adopt the newly created chat if the user hasn't opened another one meanwhile.
         if (activeChatIdRef.current === null) {
           ephemeralChatIdRef.current = created.id;
           activeChatIdRef.current = created.id;
           setActiveChatId(created.id);
-        } else {
-          void chatApi.remove(created.id).catch(() => {});
-          return activeChatIdRef.current;
+          return created.id;
         }
-        return created.id;
+        void chatApi.remove(created.id).catch(() => {});
+        return activeChatIdRef.current;
       })
       .finally(() => {
-        ensureChatPromiseRef.current = null;
+        if (ensureChatPromiseRef.current === promise) {
+          ensureChatPromiseRef.current = null;
+        }
       });
 
     ensureChatPromiseRef.current = promise;
@@ -183,7 +193,7 @@ export function useChatDocuments({
       try {
         const doc = await documentApi.upload(targetChatId, file, controller.signal);
         uploadControllersRef.current.delete(localId);
-        if (activeChatIdRef.current !== targetChatId) {
+        if (controller.signal.aborted || activeChatIdRef.current !== targetChatId) {
           revokePreviewForSlot(localId);
           return;
         }
@@ -202,7 +212,10 @@ export function useChatDocuments({
         }
       } catch (err) {
         uploadControllersRef.current.delete(localId);
-        if (isAbortError(err)) return;
+        if (isAbortError(err) || controller.signal.aborted) {
+          revokePreviewForSlot(localId);
+          return;
+        }
         if (activeChatIdRef.current !== targetChatId) {
           revokePreviewForSlot(localId);
           return;
@@ -244,13 +257,16 @@ export function useChatDocuments({
 
       if (accepted.length === 0) return;
 
-      let targetChatId: string;
+      const gen = switchGenRef.current;
+      let targetChatId: string | null;
       try {
         targetChatId = await ensureChatId();
       } catch (err) {
+        if (switchGenRef.current !== gen) return;
         showToast(getErrorMessage(err, "Не удалось подготовить чат для загрузки"), "warn", 3600);
         return;
       }
+      if (!targetChatId || switchGenRef.current !== gen) return;
 
       const slots: PendingAttachment[] = accepted.map((file) => {
         const localId = uid("doc");
@@ -280,13 +296,16 @@ export function useChatDocuments({
     async (localId: string) => {
       const item = pendingRef.current.find((p) => p.localId === localId);
       if (!item || item.status !== "error") return;
-      let targetChatId: string;
+      const gen = switchGenRef.current;
+      let targetChatId: string | null;
       try {
         targetChatId = await ensureChatId();
       } catch (err) {
+        if (switchGenRef.current !== gen) return;
         showToast(getErrorMessage(err, "Не удалось подготовить чат"), "warn", 3600);
         return;
       }
+      if (!targetChatId || switchGenRef.current !== gen) return;
       setPending((prev) =>
         prev.map((p) =>
           p.localId === localId ? { ...p, status: "uploading", error: undefined } : p,
@@ -309,8 +328,10 @@ export function useChatDocuments({
 
   const removePending = useCallback(
     async (localId: string) => {
-      const item = pendingRef.current.find((p) => p.localId === localId);
-      if (!item) return;
+      const removedIdx = pendingRef.current.findIndex((p) => p.localId === localId);
+      if (removedIdx === -1) return;
+      const item = pendingRef.current[removedIdx];
+      const gen = switchGenRef.current;
 
       const controller = uploadControllersRef.current.get(localId);
       if (controller) {
@@ -319,44 +340,57 @@ export function useChatDocuments({
       }
       revokePreviewForSlot(localId);
 
-      const nextPending = pendingRef.current.filter((p) => p.localId !== localId);
-      let nextDocs = chatDocumentsRef.current;
-      setPending(nextPending);
+      setPending((prev) => prev.filter((p) => p.localId !== localId));
 
       if (item.doc) {
         const docId = item.doc.id;
         try {
           await documentApi.remove(docId);
-          nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
-          setChatDocuments(nextDocs);
+          if (switchGenRef.current !== gen) return;
+          setChatDocuments((prev) => prev.filter((d) => d.id !== docId));
           onDocumentRemoved?.(docId);
+          const nextPending = pendingRef.current.filter((p) => p.localId !== localId);
+          const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
+          maybeCleanupEmptyEphemeral(nextPending, nextDocs);
         } catch (err) {
+          if (switchGenRef.current !== gen) return;
+          setPending((prev) => {
+            if (prev.some((p) => p.localId === localId)) return prev;
+            const copy = [...prev];
+            copy.splice(Math.min(Math.max(removedIdx, 0), copy.length), 0, item);
+            return copy;
+          });
           showToast(getErrorMessage(err, "Не удалось удалить документ"), "warn", 3400);
           return;
         }
+        return;
       }
 
-      maybeCleanupEmptyEphemeral(nextPending, nextDocs);
+      const nextPending = pendingRef.current.filter((p) => p.localId !== localId);
+      maybeCleanupEmptyEphemeral(nextPending, chatDocumentsRef.current);
     },
     [maybeCleanupEmptyEphemeral, onDocumentRemoved, revokePreviewForSlot, showToast],
   );
 
   const removeDocument = useCallback(
     async (docId: string): Promise<boolean> => {
+      const gen = switchGenRef.current;
       try {
         await documentApi.remove(docId);
-        const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
+        if (switchGenRef.current !== gen) return false;
         for (const p of pendingRef.current) {
           if (p.doc?.id === docId) revokePreviewForSlot(p.localId);
         }
+        const nextDocs = chatDocumentsRef.current.filter((d) => d.id !== docId);
         const nextPending = pendingRef.current.filter((p) => p.doc?.id !== docId);
-        setChatDocuments(nextDocs);
-        setPending(nextPending);
+        setChatDocuments((prev) => prev.filter((d) => d.id !== docId));
+        setPending((prev) => prev.filter((p) => p.doc?.id !== docId));
         onDocumentRemoved?.(docId);
         showToast("Файл удалён", "ok", 2200);
         maybeCleanupEmptyEphemeral(nextPending, nextDocs);
         return true;
       } catch (err) {
+        if (switchGenRef.current !== gen) return false;
         showToast(getErrorMessage(err, "Не удалось удалить файл"), "warn", 3400);
         return false;
       }

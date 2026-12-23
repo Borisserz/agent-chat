@@ -1,7 +1,7 @@
 /** Documents API client (mirrors backend/app/api/routers/documents.py). */
 
 import type { DocumentDetail, DocumentPublic } from "../types/chat";
-import { apiJson, apiUpload } from "./client";
+import { apiJson, apiUpload, apiUrl } from "./client";
 
 export const documentApi = {
   upload: (chatId: string, file: File, signal?: AbortSignal): Promise<DocumentPublic> => {
@@ -26,7 +26,7 @@ export const documentApi = {
   remove: (docId: string): Promise<void> =>
     apiJson<void>(`/api/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }),
   downloadUrl: (docId: string): string =>
-    `/api/documents/${encodeURIComponent(docId)}/download`,
+    apiUrl(`/api/documents/${encodeURIComponent(docId)}/download`),
   previewUrl: (docId: string, size: "thumb" | "full" = "thumb"): string =>
-    `/api/documents/${encodeURIComponent(docId)}/preview?size=${size}`,
+    apiUrl(`/api/documents/${encodeURIComponent(docId)}/preview?size=${size}`),
 };

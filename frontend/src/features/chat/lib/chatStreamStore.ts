@@ -295,54 +295,60 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       sending = true;
       let chatId = currentId;
       let createdNow = false;
+      let initialNext: ChatMsg[];
+      let controller: AbortController;
       try {
         if (!chatId) {
-          const created = await deps.api.create();
-          chatId = created.id;
-          createdNow = true;
-          if (deps.getActiveChatId() === currentId) {
-            deps.setActiveChatId(chatId);
+          try {
+            const created = await deps.api.create();
+            chatId = created.id;
+            createdNow = true;
+            if (deps.getActiveChatId() === currentId) {
+              deps.setActiveChatId(chatId);
+            }
+          } catch (err) {
+            deps.showToast(getErrorMessage(err, "Не удалось создать чат"), "warn", 3200);
+            return;
           }
         }
-      } catch (err) {
+
+        const outgoingText =
+          text || (documentIds.length > 0 ? getDefaultAttachmentPrompt(attachments) : "");
+        markBusy(chatId, true);
+        const userMsg: ChatMsg = {
+          id: uid("u"),
+          role: "user",
+          text: outgoingText,
+          createdAt: Date.now(),
+          ...(attachments.length > 0 ? { attachments } : {}),
+        };
+        const botPending: ChatMsg = {
+          id: uid("b"),
+          role: "bot",
+          text: "",
+          pending: true,
+          streaming: true,
+          createdAt: Date.now(),
+        };
+        initialNext = [...baseMsgs, userMsg, botPending];
+        applyChatMsgs(chatId, initialNext);
+        if (deps.getActiveChatId() === chatId) {
+          deps.clearDraft();
+        }
+        const titleSource =
+          baseMsgs.length === 0
+            ? text || attachments[0]?.original_filename || undefined
+            : undefined;
+        if (deps.getActiveChatId() === chatId) {
+          options?.onSent?.(chatId);
+        }
+        deps.persistChatTurn(chatId, titleSource);
+
+        controller = new AbortController();
+        abortMap.set(chatId, controller);
+      } finally {
         sending = false;
-        deps.showToast(getErrorMessage(err, "Не удалось создать чат"), "warn", 3200);
-        return;
       }
-
-      const outgoingText =
-        text || (documentIds.length > 0 ? getDefaultAttachmentPrompt(attachments) : "");
-      markBusy(chatId, true);
-      const userMsg: ChatMsg = {
-        id: uid("u"),
-        role: "user",
-        text: outgoingText,
-        createdAt: Date.now(),
-        ...(attachments.length > 0 ? { attachments } : {}),
-      };
-      const botPending: ChatMsg = {
-        id: uid("b"),
-        role: "bot",
-        text: "",
-        pending: true,
-        streaming: true,
-        createdAt: Date.now(),
-      };
-      const initialNext = [...baseMsgs, userMsg, botPending];
-      applyChatMsgs(chatId, initialNext);
-      if (deps.getActiveChatId() === chatId) {
-        deps.clearDraft();
-      }
-      const titleSource =
-        baseMsgs.length === 0
-          ? text || attachments[0]?.original_filename || undefined
-          : undefined;
-      options?.onSent?.(chatId);
-      deps.persistChatTurn(chatId, titleSource);
-
-      const controller = new AbortController();
-      abortMap.set(chatId, controller);
-      sending = false;
 
       const payload: ChatSendRequest =
         documentIds.length > 0

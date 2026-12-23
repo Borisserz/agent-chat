@@ -20,7 +20,6 @@ export {
   resolveDocumentPreviewMode,
   type DocumentPreviewMode,
   type FrontmatterEntry,
-  type FrontmatterEntry as MarkdownFrontmatterEntry,
   type ParsedFrontmatter,
 } from "../../../shared/documents/helpers";
 

@@ -34,6 +34,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [deleting, setDeleting] = useState(false);
   const docIsImage = doc ? isImageDocument(doc) : false;
 
   useEffect(() => {
@@ -71,10 +72,15 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
   }, [doc?.id, docIsImage, reloadNonce]);
 
   const handleDelete = useCallback(async () => {
-    if (!doc || !onDelete) return;
-    const removed = await onDelete(doc);
-    if (removed) onClose();
-  }, [doc, onClose, onDelete]);
+    if (!doc || !onDelete || deleting) return;
+    setDeleting(true);
+    try {
+      const removed = await onDelete(doc);
+      if (removed) onClose();
+    } finally {
+      setDeleting(false);
+    }
+  }, [deleting, doc, onClose, onDelete]);
 
   const shown = docIsImage ? doc : (detail ?? doc);
   const isImage = shown ? isImageDocument(shown) : false;
@@ -115,6 +121,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
         <button
           type="button"
           className="doc-preview-head-btn is-reveal is-danger"
+          disabled={deleting}
           onClick={() => void handleDelete()}
           aria-label={`Удалить ${shown.original_filename}`}
         >

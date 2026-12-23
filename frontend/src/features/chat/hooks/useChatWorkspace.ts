@@ -84,6 +84,7 @@ export function useChatWorkspace(userId: string | null) {
         setSidebarCollapsed(true);
       }
       documents.clearForChatSwitch();
+      setContextTokens(null);
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
       setFocusMessageId(target?.messageId ?? null);

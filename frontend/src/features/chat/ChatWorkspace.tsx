@@ -230,14 +230,16 @@ export function ChatWorkspace({
 
   const handleDrop = useCallback(
     (event: DragEvent<HTMLElement>) => {
+      if (!hasFiles(event)) return;
       event.preventDefault();
       dragDepthRef.current = 0;
       setDragActive(false);
+      if (workspace.composerBusy) return;
       if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
         void documents.attachFiles(event.dataTransfer.files);
       }
     },
-    [documents.attachFiles],
+    [documents.attachFiles, workspace.composerBusy],
   );
 
   const handleAttachFiles = useCallback(
