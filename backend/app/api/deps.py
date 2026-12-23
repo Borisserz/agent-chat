@@ -1,5 +1,4 @@
 import uuid
-
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status

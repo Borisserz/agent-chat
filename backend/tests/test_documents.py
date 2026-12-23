@@ -1853,13 +1853,19 @@ def test_delete_document_rechecks_archived_chat_under_lock(
 
     calls = 0
 
-    async def _racy_get_user_document(db, user_id, document_id):
+    async def _racy_get_user_document(
+        db, user_id, document_id, include_markdown: bool = True
+    ):
         nonlocal calls
         calls += 1
-        doc = await real_get_user_document(db, user_id, document_id)
+        doc = await real_get_user_document(
+            db, user_id, document_id, include_markdown=include_markdown
+        )
         if calls == 2:
             _set_chat_deleted_at(chat_id, datetime.now(timezone.utc))
-            return await real_get_user_document(db, user_id, document_id)
+            return await real_get_user_document(
+                db, user_id, document_id, include_markdown=include_markdown
+            )
         return doc
 
     with patch("app.api.routers.documents.get_user_document", side_effect=_racy_get_user_document):
@@ -1989,25 +1995,34 @@ def test_generation_start_returns_409_and_404(
 
         hub = GenerationHub()
         graph = BlockingGraph()
-        gen = await hub.start(
-            chat_id=chat_id,
-            user_id=user_id,
-            message="first",
-            graph=graph,
-            checkpointer=None,
-        )
-        await asyncio.wait_for(started.wait(), timeout=5.0)
-        with pytest.raises(GenerationStartError) as exc_409:
-            await hub.start(
+        gen = None
+        try:
+            gen = await hub.start(
                 chat_id=chat_id,
                 user_id=user_id,
-                message="second",
+                message="first",
                 graph=graph,
                 checkpointer=None,
             )
-        assert exc_409.value.status_code == 409
-        gate.set()
-        await gen.finished.wait()
+            await asyncio.wait_for(started.wait(), timeout=5.0)
+            with pytest.raises(GenerationStartError) as exc_409:
+                await hub.start(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    message="second",
+                    graph=graph,
+                    checkpointer=None,
+                )
+            assert exc_409.value.status_code == 409
+            gate.set()
+            await gen.finished.wait()
+        finally:
+            gate.set()
+            if gen is not None and gen.task is not None and not gen.task.done():
+                await asyncio.wait_for(asyncio.shield(gen.task), timeout=5.0)
+            stop_all = getattr(hub, "stop_all", None)
+            if stop_all is not None:
+                await stop_all(timeout=5.0)
 
     assert client.portal is not None
     client.portal.call(_run_409)
@@ -2017,15 +2032,20 @@ def test_generation_start_returns_409_and_404(
 
     async def _run_404() -> None:
         hub = GenerationHub()
-        with pytest.raises(GenerationStartError) as exc_404:
-            await hub.start(
-                chat_id=chat_id,
-                user_id=user_id,
-                message="after-delete",
-                graph=CapturingFakeGraph(),
-                checkpointer=None,
-            )
-        assert exc_404.value.status_code == 404
+        try:
+            with pytest.raises(GenerationStartError) as exc_404:
+                await hub.start(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    message="after-delete",
+                    graph=CapturingFakeGraph(),
+                    checkpointer=None,
+                )
+            assert exc_404.value.status_code == 404
+        finally:
+            stop_all = getattr(hub, "stop_all", None)
+            if stop_all is not None:
+                await stop_all(timeout=5.0)
 
     client.portal.call(_run_404)
 

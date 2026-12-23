@@ -5,9 +5,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.core.runtime import get_runtime
 from app.core.database import AsyncSessionLocal
 from app.core.locks import chat_advisory_lock
+from app.core.runtime import get_runtime
 from app.models.chat import Chat
 from app.services.chats import delete_user_chat, list_expired_deleted_chats
 from app.services.documents.storage import get_document_storage

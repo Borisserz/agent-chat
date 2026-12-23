@@ -337,7 +337,7 @@ def _is_wide_title_row(row: list[dict[str, Any]], mid_lo: float, mid_hi: float) 
     ordered = sorted(row, key=lambda w: float(w["x0"]))
     if float(ordered[0]["x0"]) >= mid_lo or float(ordered[-1]["x1"]) <= mid_hi:
         return False
-    for a, b in zip(ordered, ordered[1:]):
+    for a, b in zip(ordered, ordered[1:], strict=False):
         gap_lo, gap_hi = float(a["x1"]), float(b["x0"])
         if gap_hi - gap_lo >= 20.0 and gap_hi > mid_lo and gap_lo < mid_hi:
             return False
