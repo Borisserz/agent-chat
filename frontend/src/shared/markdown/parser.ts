@@ -402,6 +402,7 @@ const MATH_FENCE_LINE_RE = /^ {0,3}\$\$[ \t]*$/;
 const SINGLE_LINE_MATH_RE = /^ {0,3}\$\$([^\n]+?)\$\$[ \t]*$/;
 const PARTIAL_CLOSING_DOLLAR_RE = /^ {0,3}\$[ \t]*$/;
 const OPEN_SINGLE_LINE_MATH_RE = /^ {0,3}\$\$(.+)$/;
+const UNESCAPED_DOUBLE_DOLLAR_RE = /(?:^|[^\\])(?:\\\\)*\$\$/;
 
 function stabilizeUnclosedMathBlock(suffix: string): { handled: boolean; text: string } {
   const lines = suffix.split("\n");
@@ -425,7 +426,7 @@ function stabilizeUnclosedMathBlock(suffix: string): { handled: boolean; text: s
         continue;
       }
       const openMatch = line.match(OPEN_SINGLE_LINE_MATH_RE);
-      if (openMatch) {
+      if (openMatch && !UNESCAPED_DOUBLE_DOLLAR_RE.test(openMatch[1])) {
         openIdx = i;
         openInlineContent = openMatch[1];
       }

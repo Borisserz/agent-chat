@@ -66,12 +66,11 @@ export function useChatWorkspace(userId: string | null) {
 
   const setDraft = useCallback<Dispatch<SetStateAction<string>>>(
     (next) => {
-      setDraftState((prev) => {
-        const resolved = typeof next === "function" ? next(prev) : next;
-        draftRef.current = resolved;
-        saveChatDraft(resolveDraftOwner(activeChatIdRef.current), resolved, { userId });
-        return resolved;
-      });
+      const owner = resolveDraftOwner(activeChatIdRef.current);
+      const resolved = typeof next === "function" ? next(draftRef.current) : next;
+      draftRef.current = resolved;
+      saveChatDraft(owner, resolved, { userId });
+      setDraftState(resolved);
     },
     [activeChatIdRef, resolveDraftOwner, userId],
   );
@@ -499,7 +498,9 @@ export function useChatWorkspace(userId: string | null) {
           clearChatDraft(null, { userId });
         }
         clearChatDraft(chatId, { userId });
-        if (docIds.length > 0) documents.markPendingSent(docIds);
+        if (docIds.length > 0 && activeChatIdRef.current === chatId) {
+          documents.markPendingSent(docIds);
+        }
       },
       onSendFailed: handleSendFailed,
       onUsage: handleUsage,

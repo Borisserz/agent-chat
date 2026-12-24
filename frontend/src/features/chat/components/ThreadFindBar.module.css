@@ -31,6 +31,10 @@
   animation: find-bar-in var(--dur-fast) var(--ease-out) both;
 }
 
+:global(:root[data-winter="on"]) :global(.chat-stage:has(> .winter-garland--chat)) .bar {
+  top: 2.85rem;
+}
+
 .bar:focus-within {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--border-strong));
   box-shadow: var(--inset-highlight, none), var(--shadow-sheet-focus);

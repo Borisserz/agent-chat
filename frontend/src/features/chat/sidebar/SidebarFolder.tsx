@@ -33,7 +33,7 @@ export const SidebarFolder = memo(function SidebarFolder({
   onDropChat,
 }: Props) {
   const { folderHandlers, folderNameMaxLength } = useSidebarActions();
-  const { draggingChat, endDrag } = useSidebarDnd();
+  const { draggingChat, validChatIds, endDrag } = useSidebarDnd();
   const [dropOver, setDropOver] = useState(false);
   const dragDepthRef = useRef(0);
   const onRename = useCallback(
@@ -94,14 +94,14 @@ export const SidebarFolder = memo(function SidebarFolder({
       event.stopPropagation();
       dragDepthRef.current = 0;
       setDropOver(false);
-      const chatId = readChatDragId(event.dataTransfer, draggingChat);
+      const chatId = readChatDragId(event.dataTransfer, draggingChat, validChatIds);
       if (chatId) {
         onDropChat(chatId, folder.id);
       } else {
         endDrag();
       }
     },
-    [acceptsCurrentDrag, draggingChat, endDrag, folder.id, onDropChat],
+    [acceptsCurrentDrag, draggingChat, endDrag, folder.id, onDropChat, validChatIds],
   );
 
   return (

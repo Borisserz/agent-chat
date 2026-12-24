@@ -407,8 +407,8 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
 
       try {
         const response = await deps.api.send(payload, controller.signal);
-        if (isCurrentRun(chatId, controller) && deps.getActiveChatId() === chatId) {
-          if (!options?.preserveDraft) {
+        if (isCurrentRun(chatId, controller)) {
+          if (deps.getActiveChatId() === chatId && !options?.preserveDraft) {
             deps.clearDraft();
           }
           options?.onSent?.(chatId);

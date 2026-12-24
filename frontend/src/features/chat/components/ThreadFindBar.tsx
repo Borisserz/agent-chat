@@ -68,6 +68,8 @@ function readShortSelectionInRoot(root: HTMLElement | null): string {
   return text;
 }
 
+const STREAM_REINDEX_THROTTLE_MS = 200;
+
 export const ThreadFindBar = memo(function ThreadFindBar({
   messagesRef,
   msgs,
@@ -84,11 +86,22 @@ export const ThreadFindBar = memo(function ThreadFindBar({
   const activeIndexRef = useRef(-1);
   const openRef = useRef(open);
   openRef.current = open;
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const reindexTimerRef = useRef<number | null>(null);
+  const lastReindexTimeRef = useRef(0);
   const hasMessages = msgs.length > 0;
   const hasMessagesRef = useRef(hasMessages);
   hasMessagesRef.current = hasMessages;
   const onJumpToMatchRef = useRef(onJumpToMatch);
   onJumpToMatchRef.current = onJumpToMatch;
+
+  const cancelReindexTimer = useCallback(() => {
+    if (reindexTimerRef.current !== null) {
+      window.clearTimeout(reindexTimerRef.current);
+      reindexTimerRef.current = null;
+    }
+  }, []);
 
   const focusInput = useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -100,13 +113,14 @@ export const ThreadFindBar = memo(function ThreadFindBar({
   }, []);
 
   const close = useCallback(() => {
+    cancelReindexTimer();
     setOpen(false);
     setMatchCount(0);
     setActiveIndex(-1);
     matchesRef.current = [];
     activeIndexRef.current = -1;
     clearFindHighlights();
-  }, []);
+  }, [cancelReindexTimer]);
 
   const activateMatch = useCallback(
     (matches: ThreadFindDomMatch[], idx: number, shouldReveal: boolean) => {
@@ -214,27 +228,41 @@ export const ThreadFindBar = memo(function ThreadFindBar({
 
   // Re-run search when query changes or bar opens.
   useEffect(() => {
+    cancelReindexTimer();
     if (!open) {
       clearFindHighlights();
       return;
     }
     const raf = window.requestAnimationFrame(() => {
+      lastReindexTimeRef.current = Date.now();
       runSearch(query, { resetIndex: true, shouldReveal: true });
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [open, query, runSearch]);
+  }, [open, query, runSearch, cancelReindexTimer]);
 
-  // Gently re-index when messages update while bar is open (without stealing scroll).
+  // Gently re-index when messages update while bar is open (throttled during streaming,
+  // decoupled from open/query via refs so typing never triggers a duplicate scan).
   useEffect(() => {
-    if (!open || !query.trim()) return;
-    const raf = window.requestAnimationFrame(() => {
-      runSearch(query, { resetIndex: false, shouldReveal: false });
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [msgs, open, query, runSearch]);
+    if (!openRef.current || !queryRef.current.trim()) return;
+    if (reindexTimerRef.current !== null) return;
+    const elapsed = Date.now() - lastReindexTimeRef.current;
+    const delay = Math.max(0, STREAM_REINDEX_THROTTLE_MS - elapsed);
+    reindexTimerRef.current = window.setTimeout(() => {
+      reindexTimerRef.current = null;
+      if (!openRef.current || !queryRef.current.trim()) return;
+      lastReindexTimeRef.current = Date.now();
+      runSearch(queryRef.current, { resetIndex: false, shouldReveal: false });
+    }, delay);
+  }, [msgs, runSearch]);
 
-  // Always clear CSS highlights on unmount.
-  useEffect(() => () => clearFindHighlights(), []);
+  // Always clear timers and CSS highlights on unmount.
+  useEffect(
+    () => () => {
+      cancelReindexTimer();
+      clearFindHighlights();
+    },
+    [cancelReindexTimer],
+  );
 
   const handleInputKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement>) => {

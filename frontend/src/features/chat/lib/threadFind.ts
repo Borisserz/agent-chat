@@ -187,6 +187,13 @@ export function applyFindHighlights(matches: ThreadFindDomMatch[], activeIndex: 
   }
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  );
+}
+
 function scrollMatchRangeToCenter(match: ThreadFindDomMatch): void {
   if (!match.node.isConnected) return;
   const maxLen = match.node.data.length;
@@ -194,6 +201,7 @@ function scrollMatchRangeToCenter(match: ThreadFindDomMatch): void {
   const end = Math.min(Math.max(start, match.end), maxLen);
   if (end <= start) return;
 
+  const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
   const scroller = match.node.parentElement?.closest<HTMLElement>(".messages") ?? null;
   const range = match.node.ownerDocument.createRange();
   range.setStart(match.node, start);
@@ -207,11 +215,11 @@ function scrollMatchRangeToCenter(match: ThreadFindDomMatch): void {
       (rect.top - scrollerRect.top) -
       scroller.clientHeight / 2 +
       rect.height / 2;
-    scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    scroller.scrollTo({ top: Math.max(0, targetTop), behavior });
     return;
   }
 
-  match.node.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" });
+  match.node.parentElement?.scrollIntoView({ block: "center", behavior });
 }
 
 export function revealDomMatch(match: ThreadFindDomMatch): void {

@@ -257,4 +257,72 @@ describe("features/chat/lib/chatStreamStore preserveDraft retry", () => {
     assert.equal(composerDraft, "Новый черновик пользователя");
     assert.equal(activeMsgs[activeMsgs.length - 1].text, "Повторный ответ");
   });
+
+  it("calls onSent to clear sent chat draft after mid-send chat switch without clearing the newly active composer", async () => {
+    const { storage } = makeMemoryStorage();
+    saveChatDraft("chat-a", "Отправленный текст", { userId: "u1", storage });
+    saveChatDraft("chat-b", "Черновик в чате Б", { userId: "u1", storage });
+
+    let activeChatId: string | null = "chat-a";
+    let activeMsgs: ChatMsg[] = [];
+    let activeDraft = "Отправленный текст";
+    let draftClears = 0;
+    const onSentIds: string[] = [];
+
+    let resolveSend!: (res: Response) => void;
+    const sendPromiseGate = new Promise<Response>((resolve) => {
+      resolveSend = resolve;
+    });
+
+    const store = createChatStreamStore({
+      api: {
+        create: async () => ({ id: "unused" }),
+        get: async () => ({ messages: [], generating: false }),
+        send: () => sendPromiseGate,
+        stream: async () => new Response(""),
+        stop: async () => ({}),
+        remove: async () => ({}),
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "Ответ А" });
+        onEvent({ type: "done" });
+      },
+      getActiveChatId: () => activeChatId,
+      setActiveChatId: (id) => {
+        activeChatId = id;
+      },
+      getActiveMsgs: () => activeMsgs,
+      setActiveMsgs: (next) => {
+        activeMsgs = next;
+      },
+      clearDraft: () => {
+        draftClears += 1;
+        activeDraft = "";
+      },
+      persistChatTurn: () => {},
+      refreshHistory: async () => [],
+      getMessageMaxLength: () => 4000,
+      showToast: () => {},
+    });
+
+    const pendingSend = store.send("Отправленный текст", {
+      onSent: (chatId) => {
+        onSentIds.push(chatId);
+        clearChatDraft(chatId, { userId: "u1", storage });
+      },
+    });
+
+    // User switches to Chat B while POST /api/chat for Chat A is still in flight.
+    activeChatId = "chat-b";
+    activeDraft = loadChatDraft("chat-b", { userId: "u1", storage });
+
+    resolveSend(new Response(""));
+    await pendingSend;
+
+    assert.deepEqual(onSentIds, ["chat-a"]);
+    assert.equal(draftClears, 0);
+    assert.equal(activeDraft, "Черновик в чате Б");
+    assert.equal(loadChatDraft("chat-a", { userId: "u1", storage }), "");
+    assert.equal(loadChatDraft("chat-b", { userId: "u1", storage }), "Черновик в чате Б");
+  });
 });

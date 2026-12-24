@@ -238,7 +238,10 @@ export const ChatMessages = memo(function ChatMessages({
       if (fold instanceof HTMLDetailsElement && !fold.open) {
         fold.open = true;
       }
-      node.scrollIntoView({ block: "center", behavior: "smooth" });
+      const reduced =
+        typeof window !== "undefined" &&
+        Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+      node.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
       if (onFocusCompleteRef.current) {
         focusTimerRef.current = window.setTimeout(() => {
           focusTimerRef.current = null;

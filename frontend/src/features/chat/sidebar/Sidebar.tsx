@@ -289,8 +289,8 @@ export const Sidebar = memo(function Sidebar({
   }, [draggingChat, endDrag]);
 
   const dndValue = useMemo(
-    () => ({ draggingChat, startDrag, endDrag }),
-    [draggingChat, startDrag, endDrag],
+    () => ({ draggingChat, validChatIds, startDrag, endDrag }),
+    [draggingChat, validChatIds, startDrag, endDrag],
   );
 
   const handleDropChat = useCallback(

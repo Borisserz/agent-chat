@@ -162,6 +162,22 @@ describe("chat markdown: math & GitHub callouts", () => {
     assert.ok(tightMath.includes("Формула:"));
     assert.ok(tightMath.includes('<div class="doc-math-block">'));
     assert.ok(tightMath.includes("doc-math-frac"));
+
+    // Closed same-line `$$...$$` followed by prose on the same line must never swallow later prose.
+    const inlineClosedWithProse = joinHtml(
+      parseMarkdownBlocks("$$x^2$$ is positive\n\nСледующий абзац **текст", { streaming: true }),
+    );
+    assert.ok(inlineClosedWithProse.includes("is positive"));
+    assert.ok(inlineClosedWithProse.includes("<strong>текст</strong>"));
+    assert.ok(!inlineClosedWithProse.includes('<div class="doc-math-block">'));
+
+    // Even when LaTeX ends with `\\` right before `$$`, trailing prose is not swallowed.
+    const escapedBackslashBeforeClose = joinHtml(
+      parseMarkdownBlocks("$$a \\\\$$ и обычный текст\n\nЕщё строка", { streaming: true }),
+    );
+    assert.ok(escapedBackslashBeforeClose.includes("обычный текст"));
+    assert.ok(escapedBackslashBeforeClose.includes("Ещё строка"));
+    assert.ok(!escapedBackslashBeforeClose.includes('<div class="doc-math-block">'));
   });
 
   it("renders all five GitHub callout variants in chat mode while keeping document-only features scoped", () => {

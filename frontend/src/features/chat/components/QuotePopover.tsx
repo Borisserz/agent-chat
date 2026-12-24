@@ -4,12 +4,13 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
-import { computeQuotePopoverCoords } from "../lib/quoteText";
+import { computeQuotePopoverCoords, type PopoverBounds } from "../lib/quoteText";
 import styles from "./QuotePopover.module.css";
 
 type Props = {
@@ -93,6 +94,7 @@ export const QuotePopover = memo(function QuotePopover({
 }: Props) {
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const lastAnchorRef = useRef<Pick<PopoverBounds, "selectionRect" | "containerRect"> | null>(null);
   const pointerSelectingRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -112,6 +114,7 @@ export const QuotePopover = memo(function QuotePopover({
 
   const dismiss = useCallback(() => {
     clearTimers();
+    lastAnchorRef.current = null;
     setPopover(null);
   }, [clearTimers]);
 
@@ -150,21 +153,24 @@ export const QuotePopover = memo(function QuotePopover({
       setPopover(null);
       return;
     }
+    const selectionRect = {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      width: rect.width,
+    };
+    const boundsContainerRect = {
+      top: containerRect.top,
+      bottom: containerRect.bottom,
+      left: containerRect.left,
+      right: containerRect.right,
+    };
+    lastAnchorRef.current = { selectionRect, containerRect: boundsContainerRect };
     const measuredWidth = popoverRef.current?.offsetWidth || POPOVER_FALLBACK_WIDTH;
     const measuredHeight = popoverRef.current?.offsetHeight || POPOVER_FALLBACK_HEIGHT;
     const coords = computeQuotePopoverCoords({
-      selectionRect: {
-        top: rect.top,
-        bottom: rect.bottom,
-        left: rect.left,
-        width: rect.width,
-      },
-      containerRect: {
-        top: containerRect.top,
-        bottom: containerRect.bottom,
-        left: containerRect.left,
-        right: containerRect.right,
-      },
+      selectionRect,
+      containerRect: boundsContainerRect,
       viewport: {
         width: window.innerWidth,
         height: window.innerHeight,
@@ -181,6 +187,42 @@ export const QuotePopover = memo(function QuotePopover({
       placement: coords.placement,
     });
   }, [enabled, messagesRef]);
+
+  // Re-clamp once mounted with actual rendered dimensions so edges never clip.
+  useLayoutEffect(() => {
+    if (!popover || !popoverRef.current || !lastAnchorRef.current) return;
+    const actualWidth = popoverRef.current.offsetWidth;
+    const actualHeight = popoverRef.current.offsetHeight;
+    if (actualWidth <= 0 || actualHeight <= 0) return;
+    const coords = computeQuotePopoverCoords({
+      selectionRect: lastAnchorRef.current.selectionRect,
+      containerRect: lastAnchorRef.current.containerRect,
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      popoverSize: {
+        width: actualWidth,
+        height: actualHeight,
+      },
+    });
+    if (
+      Math.abs(coords.left - popover.left) > 0.5 ||
+      Math.abs(coords.top - popover.top) > 0.5 ||
+      coords.placement !== popover.placement
+    ) {
+      setPopover((prev) =>
+        prev
+          ? {
+              ...prev,
+              top: coords.top,
+              left: coords.left,
+              placement: coords.placement,
+            }
+          : null,
+      );
+    }
+  }, [popover]);
 
   useEffect(() => {
     dismiss();
@@ -210,7 +252,7 @@ export const QuotePopover = memo(function QuotePopover({
         return;
       }
       const root = messagesRef.current;
-      if (target && root?.contains(target)) {
+      if (event.button === 0 && target && root?.contains(target)) {
         pointerSelectingRef.current = true;
       }
       dismiss();
@@ -265,6 +307,10 @@ export const QuotePopover = memo(function QuotePopover({
       dismiss();
     };
 
+    const onWindowBlur = () => {
+      pointerSelectingRef.current = false;
+    };
+
     const root = messagesRef.current;
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("mouseup", onMouseUp);
@@ -273,6 +319,7 @@ export const QuotePopover = memo(function QuotePopover({
     document.addEventListener("selectionchange", onSelectionChange);
     root?.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize);
+    window.addEventListener("blur", onWindowBlur);
 
     return () => {
       clearTimers();
@@ -283,6 +330,7 @@ export const QuotePopover = memo(function QuotePopover({
       document.removeEventListener("selectionchange", onSelectionChange);
       root?.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [enabled, messagesRef, clearTimers, dismiss, evaluateSelection]);
 
@@ -298,9 +346,15 @@ export const QuotePopover = memo(function QuotePopover({
     onQuoteRef.current(chosen);
   }, [dismiss, popover?.text]);
 
-  const handleQuoteMouseDown = useCallback(
+  const handleQuoteMouseDown = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    // Prevent mouseDown from collapsing the active selection before onClick runs.
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
+
+  const handleQuoteClick = useCallback(
     (event: ReactMouseEvent<HTMLButtonElement>) => {
-      // Prevent mouseDown from collapsing the active selection before reading it.
       event.preventDefault();
       event.stopPropagation();
       triggerQuote();
@@ -323,12 +377,7 @@ export const QuotePopover = memo(function QuotePopover({
         type="button"
         className={styles.button}
         onMouseDown={handleQuoteMouseDown}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            triggerQuote();
-          }
-        }}
+        onClick={handleQuoteClick}
         title="Цитировать выделенный текст"
       >
         <QuoteGlyph className={styles.icon} />

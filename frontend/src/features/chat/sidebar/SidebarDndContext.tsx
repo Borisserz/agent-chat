@@ -5,12 +5,16 @@ import type { DraggingChat } from "./sidebarDnd";
 
 export type SidebarDndValue = {
   draggingChat: DraggingChat | null;
+  validChatIds: ReadonlySet<string>;
   startDrag: (chat: DraggingChat) => void;
   endDrag: () => void;
 };
 
+const EMPTY_CHAT_IDS: ReadonlySet<string> = new Set();
+
 const NOOP_DND: SidebarDndValue = {
   draggingChat: null,
+  validChatIds: EMPTY_CHAT_IDS,
   startDrag: () => {},
   endDrag: () => {},
 };
