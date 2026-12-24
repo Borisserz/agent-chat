@@ -32,7 +32,7 @@ type NavItem = {
 
 const PERSONAL_ITEMS: NavItem[] = [
   { id: "profile", label: "Профиль", hint: "Учётная запись и роль", icon: <IconUsers size={16} /> },
-  { id: "theme", label: "Оформление", hint: "Светлая, тёмная или системная", icon: <IconPalette size={16} /> },
+  { id: "theme", label: "Оформление", hint: "Тема и зимнее оформление", icon: <IconPalette size={16} /> },
 ];
 
 const SYSTEM_ITEMS: NavItem[] = [

@@ -17,6 +17,7 @@ import {
   IconPanelLeft,
   IconPlus,
 } from "../../shared/ui/icons";
+import { WinterGarland, WinterSnowman } from "../../shared/winter";
 import type { AuthUser } from "../../types/auth";
 import { ChatComposer } from "./components/ChatComposer";
 import { ChatDocumentsDrawer } from "./components/ChatDocumentsDrawer";
@@ -398,6 +399,7 @@ export function ChatWorkspace({
             </header>
 
             <div className="chat-stage">
+              <WinterGarland streaming={workspace.composerBusy} placement="chat" />
               <ChatMessages
                 msgs={workspace.msgs}
                 messagesRef={messagesRef}
@@ -460,6 +462,14 @@ export function ChatWorkspace({
                 onSend={workspace.send}
                 onStop={workspace.stopActive}
               />
+
+              {!isEmptyHome ? (
+                <WinterSnowman
+                  variant="corner"
+                  busy={workspace.composerBusy}
+                  messageCount={workspace.msgs.length}
+                />
+              ) : null}
             </div>
           </div>
         </main>

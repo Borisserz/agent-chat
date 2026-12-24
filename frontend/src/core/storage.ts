@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   chatFresh: "agentChat.chatFresh",
   releaseSeen: "agentChat.releaseSeen",
   theme: "agentChat.theme",
+  winter: "agentChat.winter",
 } as const;
 
 export function getBrowserStorage(

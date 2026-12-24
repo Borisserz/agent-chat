@@ -325,6 +325,19 @@ export function IconPalette(p: IconProps) {
   );
 }
 
+export function IconSnowflake(p: IconProps) {
+  const s = strokeProps(p);
+  return (
+    <svg {...base(p)}>
+      <path {...s} d="M12 2.5v19M3.8 7.25l16.4 9.5M20.2 7.25l-16.4 9.5" />
+      <path
+        {...s}
+        d="M9.6 5.2L12 7l2.4-1.8M9.6 18.8L12 17l2.4 1.8M16.7 6.5l-.4 3 2.8 1.2M7.3 17.5l.4-3-2.8-1.2M19.1 13.3l-2.8 1.2.4 3M4.9 10.7l2.8-1.2-.4-3"
+      />
+    </svg>
+  );
+}
+
 export function IconActivity(p: IconProps) {
   const s = strokeProps(p);
   return (

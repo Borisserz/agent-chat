@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, type CSSProperties, type RefObject } from "rea
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
+import { WinterSnowman } from "../../../shared/winter";
 import type { ChatMsg, DocumentPublic } from "../../../types/chat";
 import { AttachmentChip } from "../../../shared/documents";
 
@@ -244,6 +245,7 @@ export const ChatMessages = memo(function ChatMessages({
     <div className="messages" ref={messagesRef}>
       {msgs.length === 0 ? (
         <div className="empty empty-hero">
+          <WinterSnowman variant="hero" />
           <h2>Чем могу помочь?</h2>
         </div>
       ) : null}

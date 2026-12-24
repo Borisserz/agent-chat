@@ -1,0 +1,1227 @@
+/* Winter ambiance styles: canopy sheen, snow canvas, garland, snowman, and settings card (eager). */
+
+/* ——— Atmospheric canopy & frosted composer sheen ——— */
+
+:root[data-winter="on"] {
+  --bg-canopy:
+    radial-gradient(
+      ellipse 88% 44% at 50% -16%,
+      rgba(125, 168, 232, 0.14) 0%,
+      rgba(186, 214, 248, 0.06) 42%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 42% 28% at 14% -6%,
+      rgba(148, 189, 240, 0.09) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 42% 28% at 86% -6%,
+      rgba(165, 200, 246, 0.08) 0%,
+      transparent 72%
+    );
+}
+
+:root[data-theme="dark"][data-winter="on"] {
+  --bg-canopy:
+    radial-gradient(
+      ellipse 92% 48% at 50% -18%,
+      rgba(107, 155, 245, 0.18) 0%,
+      rgba(147, 197, 253, 0.06) 44%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 46% 32% at 15% -6%,
+      rgba(167, 206, 252, 0.09) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 46% 30% at 85% -8%,
+      rgba(129, 173, 248, 0.08) 0%,
+      transparent 70%
+    );
+}
+
+:root[data-winter="on"] .composer:focus-within {
+  border-color: color-mix(in oklch, var(--accent) 42%, var(--border-strong));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    var(--shadow-sheet-focus),
+    0 0 0 1px color-mix(in oklch, var(--accent) 28%, transparent),
+    0 0 22px -6px rgba(107, 155, 245, 0.24);
+}
+
+:root[data-theme="dark"][data-winter="on"] .composer:focus-within {
+  border-color: color-mix(in oklch, #a8c9ff 40%, var(--border-strong));
+  box-shadow:
+    inset 0 1px 0 rgba(214, 232, 255, 0.18),
+    var(--shadow-sheet-focus),
+    0 0 0 1px color-mix(in oklch, #93bfff 32%, transparent),
+    0 0 26px -6px rgba(107, 155, 245, 0.28);
+}
+
+/* ——— Full-viewport non-blocking snowfall canvas ——— */
+
+.winter-snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+}
+
+/* ——— Nordic fairy-light catenary garland ——— */
+
+.winter-garland {
+  pointer-events: none;
+  overflow: visible;
+  user-select: none;
+}
+
+.winter-garland--chat {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  z-index: 11;
+}
+
+.winter-garland--auth {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 42px;
+  z-index: 15;
+}
+
+.winter-garland-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.winter-garland-wire {
+  stroke: #475569;
+  stroke-width: 1.5;
+  opacity: 0.72;
+}
+
+.winter-garland-wire-braid {
+  stroke: #8ea4c4;
+  stroke-width: 0.85;
+  stroke-dasharray: 3.5 3.5;
+  opacity: 0.65;
+}
+
+:root[data-theme="dark"] .winter-garland-wire {
+  stroke: #2f3b52;
+  opacity: 0.92;
+}
+
+:root[data-theme="dark"] .winter-garland-wire-braid {
+  stroke: #64799e;
+  opacity: 0.55;
+}
+
+.winter-garland-cord {
+  stroke: #4b5a73;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+:root[data-theme="dark"] .winter-garland-cord {
+  stroke: #5c6e8f;
+}
+
+.winter-garland-socket rect {
+  fill: #4c5b75;
+  stroke: #283347;
+  stroke-width: 0.55;
+}
+
+:root[data-theme="dark"] .winter-garland-socket rect {
+  fill: #5f6f8a;
+  stroke: #1b2230;
+}
+
+.winter-garland-bulb {
+  transform-origin: 0 0;
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.winter-garland-halo {
+  filter: blur(4px);
+  mix-blend-mode: normal;
+  opacity: 0.24;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+:root[data-theme="dark"] .winter-garland-halo {
+  filter: blur(5px);
+  opacity: 0.42;
+}
+
+.winter-garland-glass {
+  stroke-width: 0.9;
+  stroke: rgba(24, 34, 52, 0.34);
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+
+:root[data-theme="dark"] .winter-garland-glass {
+  stroke: rgba(255, 255, 255, 0.22);
+  filter: drop-shadow(0 0 4px var(--bulb-color, rgba(255, 255, 255, 0.45)));
+}
+
+/* Light-mode deeper jewel glass contrast on #f8f9fb */
+.winter-garland-bulb--amber .winter-garland-glass {
+  fill: #e8a43b;
+  stroke: #a66a16;
+}
+
+.winter-garland-bulb--cobalt .winter-garland-glass {
+  fill: #3e74db;
+  stroke: #214896;
+}
+
+.winter-garland-bulb--pearl .winter-garland-glass {
+  fill: #dce7f8;
+  stroke: #7a94bd;
+}
+
+.winter-garland-bulb--mint .winter-garland-glass {
+  fill: #2db886;
+  stroke: #187856;
+}
+
+.winter-garland-bulb--cranberry .winter-garland-glass {
+  fill: #dd585b;
+  stroke: #962c2e;
+}
+
+/* Dark-mode luminous Nordic glass bulbs */
+:root[data-theme="dark"] .winter-garland-bulb--amber .winter-garland-glass {
+  fill: #f6c478;
+  stroke: rgba(255, 232, 189, 0.55);
+}
+
+:root[data-theme="dark"] .winter-garland-bulb--cobalt .winter-garland-glass {
+  fill: #6b9bf5;
+  stroke: rgba(196, 219, 255, 0.55);
+}
+
+:root[data-theme="dark"] .winter-garland-bulb--pearl .winter-garland-glass {
+  fill: #e8f1ff;
+  stroke: rgba(255, 255, 255, 0.65);
+}
+
+:root[data-theme="dark"] .winter-garland-bulb--mint .winter-garland-glass {
+  fill: #6ee7b7;
+  stroke: rgba(209, 250, 229, 0.55);
+}
+
+:root[data-theme="dark"] .winter-garland-bulb--cranberry .winter-garland-glass {
+  fill: #f28482;
+  stroke: rgba(254, 215, 215, 0.5);
+}
+
+.winter-garland-filament {
+  fill: rgba(255, 255, 255, 0.62);
+}
+
+:root[data-theme="dark"] .winter-garland-filament {
+  fill: rgba(255, 255, 255, 0.85);
+}
+
+.winter-garland-specular {
+  stroke: rgba(255, 255, 255, 0.72);
+  stroke-width: 1.05;
+  stroke-linecap: round;
+}
+
+.winter-garland-bulb.is-active .winter-garland-glass {
+  filter: brightness(1.16) drop-shadow(0 0 8px var(--bulb-color, #93bfff));
+}
+
+:root[data-theme="dark"] .winter-garland-bulb.is-active .winter-garland-glass {
+  filter: brightness(1.24) drop-shadow(0 0 11px var(--bulb-color, #93bfff));
+}
+
+.winter-garland-hit {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.winter-garland-hit:focus-visible rect {
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 2 2;
+  rx: 6;
+}
+
+@keyframes winter-garland-twinkle {
+  0%,
+  100% {
+    opacity: 0.94;
+  }
+  50% {
+    opacity: 0.76;
+  }
+}
+
+@keyframes winter-garland-stream {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  42% {
+    filter: brightness(1.32) drop-shadow(0 0 9px #6b9bf5);
+  }
+}
+
+.winter-garland:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-glass {
+  animation: winter-garland-twinkle 4.2s ease-in-out infinite;
+  animation-delay: calc(var(--bulb-i, 0) * -0.42s);
+}
+
+.winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-glass {
+  animation: winter-garland-stream 1.85s ease-in-out infinite;
+  animation-delay: calc(var(--bulb-i, 0) * 0.11s);
+}
+
+/* ——— Interactive Snowman (Hero & Corner Companion) ——— */
+
+.winter-snowman {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.winter-snowman-hero {
+  width: 184px;
+  margin-bottom: 0.1rem;
+  z-index: 2;
+}
+
+.winter-snowman-corner {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  width: 76px;
+  z-index: 10;
+}
+
+@media (max-width: 1120px) {
+  .winter-snowman-corner {
+    display: none;
+  }
+}
+
+.winter-snowman-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* Hover-only caption for hero snowman */
+.winter-snowman-hint {
+  margin-top: 0.15rem;
+  padding: 0.16rem 0.56rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--sheet) 88%, transparent);
+  backdrop-filter: blur(6px);
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.winter-snowman-hero:hover .winter-snowman-hint,
+.winter-snowman-hero:focus-within .winter-snowman-hint {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Accessible hotspot groups */
+.winter-snowman-body,
+.winter-snowman-head-click,
+.winter-snowman-hat,
+.winter-snowman-nose,
+.winter-snowman-mound {
+  cursor: pointer;
+  outline: none;
+}
+
+.winter-snowman-body:focus-visible,
+.winter-snowman-head-click:focus-visible,
+.winter-snowman-hat:focus-visible,
+.winter-snowman-nose:focus-visible,
+.winter-snowman-mound:focus-visible {
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+
+/* Transform origins for SVG parts */
+.winter-snowman-main {
+  transform-box: fill-box;
+  transform-origin: 50% 95%;
+}
+
+.winter-snowman-head-rig {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  transition: transform 240ms var(--ease-out);
+}
+
+.winter-snowman-hat {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+}
+
+.winter-snowman-nose {
+  transform-box: fill-box;
+  transform-origin: 15% 50%;
+}
+
+.winter-snowman-scarf-tail {
+  transform-box: fill-box;
+  transform-origin: 35% 5%;
+}
+
+.winter-snowman-arm-left {
+  transform-box: fill-box;
+  transform-origin: 95% 85%;
+}
+
+.winter-snowman-arm-right {
+  transform-box: fill-box;
+  transform-origin: 5% 85%;
+}
+
+.winter-snowman-companion {
+  transform-box: fill-box;
+  transform-origin: 50% 95%;
+}
+
+.winter-snowman-cheek {
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+/* ——— Snowman Light Theme (#f8f9fb) crisp contour & ambient shading ——— */
+
+.winter-snowman-stop-hi {
+  stop-color: #ffffff;
+}
+
+.winter-snowman-stop-mid {
+  stop-color: #e4edf8;
+}
+
+.winter-snowman-stop-lo {
+  stop-color: #aec4e2;
+}
+
+.winter-snowman-bottom-ball,
+.winter-snowman-torso-ball,
+.winter-snowman-head-ball {
+  stroke: #7f99be;
+  stroke-width: 1.05;
+}
+
+.winter-snowman-rim {
+  stroke: #ffffff;
+  opacity: 0.9;
+}
+
+.winter-snowman-belly-shade {
+  opacity: 0.34;
+}
+
+.winter-snowman-ground-shadow {
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.winter-snowman-mound-hi {
+  stop-color: #eef4fc;
+}
+
+.winter-snowman-mound-mid {
+  stop-color: #d4e2f3;
+}
+
+.winter-snowman-mound-lo {
+  stop-color: #b4cae6;
+}
+
+.winter-snowman-mound-shape {
+  stroke: #7693bc;
+  stroke-width: 1.1;
+  stroke-opacity: 0.78;
+}
+
+.winter-snowman-mound-crest {
+  stroke: #ffffff;
+  opacity: 0.88;
+}
+
+.winter-snowman-mound:hover .winter-snowman-mound-shape {
+  filter: brightness(0.98) drop-shadow(0 2px 6px rgba(36, 86, 198, 0.14));
+}
+
+.winter-snowman-svg {
+  filter: drop-shadow(0 4px 10px rgba(24, 42, 74, 0.08));
+}
+
+/* ——— Snowman Dark Theme (#0c0d11) moonlight rim-light ——— */
+
+:root[data-theme="dark"] .winter-snowman-stop-hi {
+  stop-color: #f6f9ff;
+}
+
+:root[data-theme="dark"] .winter-snowman-stop-mid {
+  stop-color: #dbe6f6;
+}
+
+:root[data-theme="dark"] .winter-snowman-stop-lo {
+  stop-color: #8ea8cf;
+}
+
+:root[data-theme="dark"] .winter-snowman-bottom-ball,
+:root[data-theme="dark"] .winter-snowman-torso-ball,
+:root[data-theme="dark"] .winter-snowman-head-ball {
+  stroke: rgba(186, 214, 255, 0.45);
+  stroke-width: 0.95;
+}
+
+:root[data-theme="dark"] .winter-snowman-rim {
+  stroke: #e8f2ff;
+  opacity: 0.95;
+}
+
+:root[data-theme="dark"] .winter-snowman-belly-shade {
+  opacity: 0.24;
+}
+
+:root[data-theme="dark"] .winter-snowman-ground-shadow {
+  opacity: 0.55;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound-hi {
+  stop-color: #d6e4f7;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound-mid {
+  stop-color: #9cb3d4;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound-lo {
+  stop-color: #556a8c;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound-shape {
+  stroke: rgba(186, 214, 255, 0.42);
+  stroke-opacity: 0.85;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound-crest {
+  stroke: #f0f6ff;
+  opacity: 0.72;
+}
+
+:root[data-theme="dark"] .winter-snowman-mound:hover .winter-snowman-mound-shape {
+  filter: brightness(1.06) drop-shadow(0 0 8px rgba(139, 182, 252, 0.25));
+}
+
+:root[data-theme="dark"] .winter-snowman-svg {
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.36));
+}
+
+/* Snowman subtle idle breathing & scarf flutter */
+@keyframes winter-scarf-flutter {
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(3.8deg);
+  }
+}
+
+@keyframes winter-mound-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes winter-lantern-flicker {
+  0%,
+  100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  75% {
+    opacity: 0.8;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes winter-snowman-bounce {
+  0% {
+    transform: scale(1, 1) translateY(0);
+  }
+  20% {
+    transform: scale(1.08, 0.9) translateY(2px);
+  }
+  46% {
+    transform: scale(0.94, 1.07) translateY(-9px);
+  }
+  70% {
+    transform: scale(1.03, 0.97) translateY(0);
+  }
+  86% {
+    transform: scale(0.98, 1.02) translateY(-2px);
+  }
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+}
+
+@keyframes winter-hat-tip {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  32% {
+    transform: translateY(-10px) rotate(-14deg);
+  }
+  62% {
+    transform: translateY(-6px) rotate(-8deg);
+  }
+  84% {
+    transform: translateY(1px) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes winter-nose-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-11deg);
+  }
+  40% {
+    transform: rotate(10deg);
+  }
+  60% {
+    transform: rotate(-7deg);
+  }
+  80% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes winter-arm-wave-left {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  28% {
+    transform: rotate(18deg);
+  }
+  58% {
+    transform: rotate(-8deg);
+  }
+  82% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes winter-arm-wave-right {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-22deg);
+  }
+  52% {
+    transform: rotate(9deg);
+  }
+  76% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes winter-companion-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.35);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.07);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes winter-poof {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.04, 0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes winter-orbit-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateY(-4px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.winter-snowman:not(.is-reduced) .winter-snowman-scarf-tail {
+  animation: winter-scarf-flutter 3.6s ease-in-out infinite;
+}
+
+.winter-snowman:not(.is-reduced) .winter-snowman-mound-spark {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: winter-mound-twinkle 2.8s ease-in-out infinite;
+}
+
+.winter-snowman:not(.is-reduced) .winter-snowman-mound-spark.is-delay {
+  animation-delay: 1.2s;
+}
+
+.winter-snowman:not(.is-reduced) .winter-snowman-lantern-aura,
+.winter-snowman:not(.is-reduced) .winter-snowman-lantern-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: winter-lantern-flicker 2.2s ease-in-out infinite;
+}
+
+/* Interactive state animations */
+.winter-snowman.is-bouncing:not(.is-reduced) .winter-snowman-main {
+  animation: winter-snowman-bounce 560ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.winter-snowman.is-hat-tipping:not(.is-reduced) .winter-snowman-hat {
+  animation: winter-hat-tip 620ms cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+.winter-snowman.is-nose-wiggling:not(.is-reduced) .winter-snowman-nose {
+  animation: winter-nose-wiggle 480ms ease-in-out;
+}
+
+.winter-snowman.is-blushing .winter-snowman-cheek {
+  opacity: 1 !important;
+  transform: scale(1.38);
+}
+
+.winter-snowman.is-waving:not(.is-reduced) .winter-snowman-arm-left {
+  animation: winter-arm-wave-left 620ms ease-in-out;
+}
+
+.winter-snowman.is-waving:not(.is-reduced) .winter-snowman-arm-right {
+  animation: winter-arm-wave-right 620ms ease-in-out;
+}
+
+.winter-snowman.is-poofing:not(.is-reduced) .winter-snowman-main {
+  animation: winter-poof 420ms var(--ease-out);
+}
+
+/* Companion spring pop-in */
+.winter-snowman:not(.is-reduced) .winter-snowman-companion {
+  animation: winter-companion-pop 460ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+}
+
+.winter-snowman:not(.is-reduced) .winter-snowman-companion-right {
+  animation-delay: 40ms;
+}
+
+/* Busy thinking head tilt & orbiting frost crystals */
+.winter-snowman.is-busy .winter-snowman-head-rig {
+  transform: rotate(-6deg);
+}
+
+.winter-snowman-orbit-star {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.winter-snowman-orbit-star path {
+  fill: #3b72db;
+}
+
+:root[data-theme="dark"] .winter-snowman-orbit-star path {
+  fill: #9ec2ff;
+  filter: drop-shadow(0 0 4px rgba(107, 155, 245, 0.65));
+}
+
+.winter-snowman.is-busy:not(.is-reduced) .winter-snowman-orbit-star {
+  animation: winter-orbit-float 1.6s ease-in-out infinite;
+}
+
+.winter-snowman.is-busy:not(.is-reduced) .winter-snowman-orbit-star.is-s2 {
+  animation-delay: -0.52s;
+}
+
+.winter-snowman.is-busy:not(.is-reduced) .winter-snowman-orbit-star.is-s3 {
+  animation-delay: -1.04s;
+}
+
+/* ——— Settings -> Appearance: WinterSettingsCard (eagerly loaded, zero admin.css dep) ——— */
+
+.winter-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.05rem 1.15rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
+}
+
+.winter-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+}
+
+.winter-settings-head-main {
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+  min-width: 0;
+}
+
+.winter-settings-icon {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklch, var(--accent) 26%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.winter-settings-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.winter-settings-copy strong {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.winter-settings-copy small {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* Switch toggle */
+.winter-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 2.35rem;
+  height: 1.32rem;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-3);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.winter-switch.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.winter-switch-thumb {
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(16, 19, 26, 0.22);
+  transform: translateX(0);
+  transition: transform var(--dur-fast) var(--ease-tactile);
+}
+
+.winter-switch.is-on .winter-switch-thumb {
+  transform: translateX(1.02rem);
+}
+
+:root[data-theme="dark"] .winter-switch.is-on .winter-switch-thumb {
+  background: #0c0d11;
+}
+
+.winter-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Live miniature visual preview */
+.winter-settings-preview {
+  position: relative;
+  width: 100%;
+  height: 88px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 92% 62% at 50% -18%, rgba(36, 86, 198, 0.14), transparent 72%),
+    linear-gradient(180deg, #eff4fc 0%, #f8f9fb 100%);
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+:root[data-theme="dark"] .winter-settings-preview {
+  background:
+    radial-gradient(ellipse 92% 64% at 50% -18%, rgba(107, 155, 245, 0.22), transparent 70%),
+    linear-gradient(180deg, #101420 0%, #0c0d11 100%);
+}
+
+.winter-settings-preview.is-off {
+  opacity: 0.56;
+}
+
+.winter-preview-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.winter-preview-ui {
+  fill: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.winter-preview-ui.is-muted {
+  fill: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.winter-preview-flake {
+  fill: #6e8ec4;
+  opacity: 0.62;
+}
+
+.winter-preview-flake.is-near {
+  fill: #4f74b8;
+  opacity: 0.85;
+}
+
+:root[data-theme="dark"] .winter-preview-flake {
+  fill: #cfe0ff;
+  opacity: 0.58;
+}
+
+:root[data-theme="dark"] .winter-preview-flake.is-near {
+  fill: #f0f6ff;
+  opacity: 0.9;
+}
+
+.winter-preview-wind line {
+  stroke: rgba(79, 116, 184, 0.42);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+:root[data-theme="dark"] .winter-preview-wind line {
+  stroke: rgba(196, 219, 255, 0.34);
+}
+
+.winter-preview-wire {
+  stroke: #4c5b75;
+  stroke-width: 1.25;
+  opacity: 0.75;
+}
+
+:root[data-theme="dark"] .winter-preview-wire {
+  stroke: #56688a;
+  opacity: 0.88;
+}
+
+.winter-preview-socket {
+  fill: #3d4b63;
+}
+
+:root[data-theme="dark"] .winter-preview-socket {
+  fill: #6a7c9c;
+}
+
+.winter-preview-bulb.is-amber {
+  fill: #e8a43b;
+}
+
+.winter-preview-bulb.is-cobalt {
+  fill: #3e74db;
+}
+
+.winter-preview-bulb.is-pearl {
+  fill: #dce7f8;
+  stroke: #7a94bd;
+  stroke-width: 0.6;
+}
+
+.winter-preview-bulb.is-mint {
+  fill: #2db886;
+}
+
+.winter-preview-bulb.is-cranberry {
+  fill: #dd585b;
+}
+
+:root[data-theme="dark"] .winter-preview-bulb.is-amber {
+  fill: #f6c478;
+}
+
+:root[data-theme="dark"] .winter-preview-bulb.is-cobalt {
+  fill: #6b9bf5;
+}
+
+:root[data-theme="dark"] .winter-preview-bulb.is-pearl {
+  fill: #e8f1ff;
+  stroke: none;
+}
+
+:root[data-theme="dark"] .winter-preview-bulb.is-mint {
+  fill: #6ee7b7;
+}
+
+:root[data-theme="dark"] .winter-preview-bulb.is-cranberry {
+  fill: #f28482;
+}
+
+.winter-preview-mound {
+  fill: #d4e2f3;
+  stroke: #86a0c4;
+  stroke-width: 0.7;
+}
+
+.winter-preview-snow-body {
+  fill: #f5f8fd;
+  stroke: #7f99be;
+  stroke-width: 0.85;
+}
+
+:root[data-theme="dark"] .winter-preview-mound {
+  fill: #7d96ba;
+  stroke: rgba(186, 214, 255, 0.45);
+}
+
+:root[data-theme="dark"] .winter-preview-snow-body {
+  fill: #e4edf9;
+  stroke: rgba(186, 214, 255, 0.55);
+}
+
+.winter-preview-beanie {
+  fill: #2a5dcc;
+}
+
+.winter-preview-pom {
+  fill: #dce8ff;
+  stroke: #5679b8;
+  stroke-width: 0.5;
+}
+
+.winter-preview-scarf {
+  fill: #b03246;
+}
+
+.winter-preview-eye {
+  fill: #1b2230;
+}
+
+.winter-preview-carrot {
+  fill: #f06c1f;
+}
+
+/* Controls list */
+.winter-settings-controls {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+  padding-top: 0.2rem;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.winter-settings-controls.is-disabled {
+  opacity: 0.52;
+}
+
+.winter-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  padding: 0.42rem 0;
+}
+
+.winter-settings-row + .winter-settings-row {
+  border-top: 1px solid var(--rule);
+}
+
+.winter-settings-label {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* Segmented control */
+.winter-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.winter-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  padding: 0.26rem 0.62rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.winter-seg-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.winter-seg-btn.is-active {
+  background: var(--sheet);
+  border-color: var(--border);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 19, 26, 0.08);
+}
+
+:root[data-theme="dark"] .winter-seg-btn.is-active {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.winter-seg-btn:disabled {
+  cursor: not-allowed;
+}
+
+.winter-settings-note {
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .winter-settings-row {
+    flex-wrap: wrap;
+  }
+
+  .winter-seg {
+    width: 100%;
+  }
+
+  .winter-seg-btn {
+    flex: 1;
+    text-align: center;
+  }
+}
+
+/* ——— Reduced Motion Accessibility ——— */
+
+@media (prefers-reduced-motion: reduce) {
+  .winter-garland-bulb-anchor .winter-garland-glass,
+  .winter-garland.is-streaming .winter-garland-bulb-anchor .winter-garland-glass,
+  .winter-snowman .winter-snowman-scarf-tail,
+  .winter-snowman .winter-snowman-mound-spark,
+  .winter-snowman .winter-snowman-lantern-aura,
+  .winter-snowman .winter-snowman-lantern-flame,
+  .winter-snowman .winter-snowman-main,
+  .winter-snowman .winter-snowman-hat,
+  .winter-snowman .winter-snowman-nose,
+  .winter-snowman .winter-snowman-arm-left,
+  .winter-snowman .winter-snowman-arm-right,
+  .winter-snowman .winter-snowman-companion,
+  .winter-snowman .winter-snowman-orbit-star {
+    animation: none !important;
+  }
+
+  .winter-snowman.is-busy .winter-snowman-head-rig {
+    transform: none;
+  }
+}
