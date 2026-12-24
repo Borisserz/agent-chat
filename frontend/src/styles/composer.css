@@ -184,6 +184,7 @@
   border-left: 2.5px solid color-mix(in srgb, var(--accent) 76%, transparent);
   background: color-mix(in srgb, var(--bg-app) 58%, var(--surface-2));
   user-select: none;
+  -webkit-user-select: none;
   animation: composer-quote-enter 150ms var(--ease-out) both;
 }
 

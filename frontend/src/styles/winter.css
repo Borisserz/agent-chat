@@ -109,6 +109,8 @@
   pointer-events: none;
   overflow: visible;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .winter-garland--chat {
@@ -405,6 +407,8 @@
   flex-direction: column;
   align-items: center;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -433,6 +437,16 @@
   width: 100%;
   height: auto;
   overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+.winter-snowman::selection,
+.winter-snowman *::selection,
+.winter-garland::selection,
+.winter-garland *::selection {
+  background: transparent;
 }
 
 /* Accessible hotspot groups */

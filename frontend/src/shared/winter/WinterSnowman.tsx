@@ -1099,6 +1099,8 @@ export function WinterSnowman(props: {
       data-outfit={outfit}
       data-variant={variant}
       data-family={isHero ? familyCount : undefined}
+      draggable={false}
+      onMouseDown={(e) => e.preventDefault()}
     >
       <svg
         ref={svgRef}
