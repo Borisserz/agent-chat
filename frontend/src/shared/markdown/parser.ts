@@ -25,7 +25,57 @@ export type MarkdownBlock =
       key: string;
       html: string;
       table?: ParsedTableData;
+      copyText?: string;
     };
+
+const HTML_ENTITY_MAP: Record<string, string> = {
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&nbsp;": " ",
+  "&amp;": "&",
+};
+
+/** Convert rendered inline/block HTML into clean plain text without requiring a DOM. */
+export function htmlToPlainText(html: string): string {
+  if (!html) return "";
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    .replace(/<\/p>\s*<p\b[^>]*>/gi, "\n\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(
+      /&(?:lt|gt|quot|#39|#x27|nbsp|amp);/gi,
+      (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity,
+    )
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function escapeTsvCell(html: string): string {
+  const plain = htmlToPlainText(html);
+  if (/[\t\n\r"]/.test(plain)) {
+    return `"${plain.replace(/"/g, '""')}"`;
+  }
+  return plain;
+}
+
+/** Serialize parsed table cells as Excel-ready TSV, omitting all-empty header rows. */
+export function tableDataToTsv(table: ParsedTableData): string {
+  const lines: string[] = [];
+  const headerCells = table.headers.map(escapeTsvCell);
+  if (headerCells.some((cell) => cell.length > 0)) {
+    lines.push(headerCells.join("\t"));
+  }
+  for (const row of table.rows) {
+    lines.push(table.headers.map((_, idx) => escapeTsvCell(row[idx] ?? "")).join("\t"));
+  }
+  return lines.join("\n");
+}
 
 let activeTableCapture: ParsedTableData | null = null;
 
@@ -512,11 +562,13 @@ export function parseMarkdownBlocks(
       activeTableCapture = null;
     }
     if (!html) continue;
+    const copyText = token.type === "blockquote" ? htmlToPlainText(html) : "";
     blocks.push({
       kind: "html",
       key: token.type === "table" ? `t${tableOrdinal++}` : `p${htmlOrdinal++}`,
       html,
       ...(tableData ? { table: tableData } : {}),
+      ...(copyText ? { copyText } : {}),
     });
   }
 

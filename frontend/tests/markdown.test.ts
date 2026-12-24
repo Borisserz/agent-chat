@@ -6,7 +6,11 @@ import {
   loadHighlightEngine,
 } from "../src/shared/markdown/highlight.ts";
 import { matchInlineMath, renderMathExpression } from "../src/shared/markdown/math.ts";
-import { parseMarkdownBlocks } from "../src/shared/markdown/parser.ts";
+import {
+  htmlToPlainText,
+  parseMarkdownBlocks,
+  tableDataToTsv,
+} from "../src/shared/markdown/parser.ts";
 
 describe("shared/markdown/parser", () => {
   it("parses h1-h6 headings mapped to h2-h6", () => {
@@ -493,6 +497,63 @@ describe("shared/markdown/math", () => {
     assert.ok(blocks[0].table.rows[0][2].includes('href="https://example.com"'));
     assert.ok(blocks[0].html.includes('class="is-align-right"'));
     assert.ok(blocks[0].html.includes('class="is-align-center"'));
+  });
+
+  it("extracts clean copyText on blockquotes and callouts only", () => {
+    const md = [
+      "Обычный абзац без кнопки.",
+      "",
+      "> Первая строка письма  ",
+      "> Вторая строка",
+      ">",
+      "> Второй абзац с **важным** &amp;lt;tag&amp;gt;.",
+      "",
+      "> [!NOTE] Важное замечание",
+      "> Деталь 1",
+    ].join("\n");
+    const blocks = parseMarkdownBlocks(md);
+    assert.equal(blocks.length, 3);
+    assert.ok(blocks[0].kind === "html" && blocks[0].copyText === undefined);
+    assert.ok(blocks[1].kind === "html" && blocks[1].copyText);
+    assert.equal(
+      blocks[1].copyText,
+      "Первая строка письма\nВторая строка\n\nВторой абзац с важным &lt;tag&gt;.",
+    );
+    assert.ok(!blocks[1].copyText.includes("> "));
+    assert.ok(blocks[2].kind === "html" && blocks[2].copyText);
+    assert.ok(blocks[2].copyText.includes("Важное замечание"));
+    assert.ok(blocks[2].copyText.includes("Деталь 1"));
+  });
+
+  it("serializes tables to Excel-ready TSV and converts HTML lists/entities cleanly", () => {
+    assert.equal(
+      htmlToPlainText("<ul><li>One</li><li>Two &amp; Three</li></ul><p>End&nbsp;here</p>"),
+      "- One\n- Two & Three\nEnd here",
+    );
+
+    const tsv = tableDataToTsv({
+      headers: ["Name", "Note", "Link"],
+      align: ["left", "left", "left"],
+      rows: [
+        [
+          "<strong>Alpha</strong>",
+          "line1<br>line2",
+          '<a href="https://example.com">docs</a>',
+        ],
+        ["Say &quot;hi&quot;", "a\tb", "<code>42</code>"],
+      ],
+    });
+    assert.equal(
+      tsv,
+      'Name\tNote\tLink\nAlpha\t"line1\nline2"\tdocs\n"Say ""hi"""\t"a\tb"\t42',
+    );
+
+    const headerless = tableDataToTsv({
+      headers: ["", ""],
+      align: [null, null],
+      rows: [["10", "20"], ["30", "40"]],
+    });
+    assert.equal(headerless, "10\t20\n30\t40");
   });
 });
 

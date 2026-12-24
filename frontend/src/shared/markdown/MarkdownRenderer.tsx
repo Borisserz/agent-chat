@@ -2,6 +2,7 @@
 
 import { memo, useMemo } from "react";
 import { sanitizeDocumentHtml, sanitizeHtml } from "../../core/sanitize";
+import { CopyButton } from "../ui/CopyButton";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdownBlocks } from "./parser";
 import { TableBlock } from "./TableBlock";
@@ -53,7 +54,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     <div
       className={`msg-body msg-md${streaming ? " is-streaming" : ""}${className ? ` ${className}` : ""}`}
     >
-      {blocks.map((block) =>
+      {blocks.map((block, idx) =>
         block.kind === "code" ? (
           <div key={block.key} className="msg-md-block msg-md-code-wrap">
             <CodeBlock
@@ -70,7 +71,29 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
               streaming={streaming}
               allowDocumentImages={allowDocumentImages}
               documentId={documentId}
+              onCopied={onCopied}
             />
+          </div>
+        ) : block.copyText ? (
+          <div key={block.key} className="msg-md-block md-quote-wrap">
+            <MdHtmlBlock
+              html={block.html}
+              allowDocumentImages={allowDocumentImages}
+              documentId={documentId}
+            />
+            {!(streaming && idx === blocks.length - 1) ? (
+              <div className="md-block-copy">
+                <CopyButton
+                  text={block.copyText}
+                  label="Копировать"
+                  copiedLabel="Скопировано"
+                  title="Копировать цитату"
+                  revealLabel
+                  className="md-block-copy-btn"
+                  onCopied={onCopied}
+                />
+              </div>
+            ) : null}
           </div>
         ) : (
           <MdHtmlBlock

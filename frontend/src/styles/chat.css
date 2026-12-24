@@ -479,6 +479,19 @@
 }
 
 /* Tables: auto layout + clean borders + row hover */
+.msg-table-card {
+  position: relative;
+  margin: 0.9rem 0 0.5rem;
+}
+
+.msg-table-card > .msg-table-wrap {
+  margin: 0;
+}
+
+.msg-table-card .msg-table th:last-child {
+  padding-right: 2.4rem;
+}
+
 .msg-table-wrap {
   position: relative;
   width: 100%;

@@ -363,6 +363,48 @@
   color: var(--ink-2);
 }
 
+.md-quote-wrap {
+  position: relative;
+}
+
+.md-quote-wrap .md-quote,
+.md-quote-wrap .doc-callout {
+  padding-right: 2.5rem;
+}
+
+.md-block-copy {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.md-quote-wrap:hover .md-block-copy,
+.md-quote-wrap:focus-within .md-block-copy,
+.msg-table-card:hover .md-block-copy,
+.msg-table-card:focus-within .md-block-copy,
+.md-block-copy:has(.is-copied, .is-error) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.md-block-copy-btn {
+  background: color-mix(in oklch, var(--sheet) 90%, transparent);
+  border-color: var(--border);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 1px 4px color-mix(in oklch, var(--ink) 8%, transparent);
+}
+
+@media (hover: none) {
+  .md-block-copy {
+    opacity: 0.78;
+    pointer-events: auto;
+  }
+}
+
 .md-hr {
   border: none;
   border-top: 1px solid var(--rule);

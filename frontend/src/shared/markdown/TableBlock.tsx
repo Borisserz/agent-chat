@@ -2,7 +2,8 @@
 
 import { memo, useMemo, useRef } from "react";
 import { sanitizeDocumentHtml, sanitizeHtml } from "../../core/sanitize";
-import type { ParsedTableData } from "./parser";
+import { CopyButton } from "../ui/CopyButton";
+import { tableDataToTsv, type ParsedTableData } from "./parser";
 
 function alignClassName(align: "left" | "center" | "right" | null): string | undefined {
   if (align === "center") return "is-align-center";
@@ -108,6 +109,7 @@ type Props = {
   streaming: boolean;
   allowDocumentImages: boolean;
   documentId?: string;
+  onCopied?: () => void;
 };
 
 export const TableBlock = memo(function TableBlock({
@@ -115,31 +117,48 @@ export const TableBlock = memo(function TableBlock({
   streaming,
   allowDocumentImages,
   documentId,
+  onCopied,
 }: Props) {
   const initialRowCountRef = useRef(table.rows.length);
+  const tsvText = useMemo(() => (table.incomplete ? "" : tableDataToTsv(table)), [table]);
 
   return (
-    <div className={`msg-table-wrap${table.incomplete ? " is-streaming-table" : ""}`}>
-      <table className="msg-table">
-        <TableHeader
-          headers={table.headers}
-          align={table.align}
-          allowDocumentImages={allowDocumentImages}
-          documentId={documentId}
-        />
-        <tbody>
-          {table.rows.map((row, rowIdx) => (
-            <TableRow
-              key={rowIdx}
-              row={row}
-              align={table.align}
-              isNew={streaming && rowIdx >= initialRowCountRef.current}
-              allowDocumentImages={allowDocumentImages}
-              documentId={documentId}
-            />
-          ))}
-        </tbody>
-      </table>
+    <div className="msg-table-card">
+      <div className={`msg-table-wrap${table.incomplete ? " is-streaming-table" : ""}`}>
+        <table className="msg-table">
+          <TableHeader
+            headers={table.headers}
+            align={table.align}
+            allowDocumentImages={allowDocumentImages}
+            documentId={documentId}
+          />
+          <tbody>
+            {table.rows.map((row, rowIdx) => (
+              <TableRow
+                key={rowIdx}
+                row={row}
+                align={table.align}
+                isNew={streaming && rowIdx >= initialRowCountRef.current}
+                allowDocumentImages={allowDocumentImages}
+                documentId={documentId}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!table.incomplete && tsvText ? (
+        <div className="md-block-copy">
+          <CopyButton
+            text={tsvText}
+            label="Копировать"
+            copiedLabel="Скопировано"
+            title="Копировать таблицу для Excel"
+            revealLabel
+            className="md-block-copy-btn"
+            onCopied={onCopied}
+          />
+        </div>
+      ) : null}
     </div>
   );
 });
