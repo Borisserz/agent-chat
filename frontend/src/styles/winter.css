@@ -109,6 +109,9 @@
   stroke: #475569;
   stroke-width: 1.5;
   opacity: 0.72;
+  transition:
+    stroke var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
 }
 
 .winter-garland-wire-braid {
@@ -118,9 +121,30 @@
   opacity: 0.65;
 }
 
+.winter-garland-wire-hit {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.winter-garland.is-dragging .winter-garland-wire-hit,
+.winter-garland.is-dragging .winter-garland-hit {
+  cursor: grabbing;
+}
+
+.winter-garland.is-dragging .winter-garland-wire {
+  stroke: #64748b;
+  opacity: 0.94;
+}
+
 :root[data-theme="dark"] .winter-garland-wire {
   stroke: #2f3b52;
   opacity: 0.92;
+}
+
+:root[data-theme="dark"] .winter-garland.is-dragging .winter-garland-wire {
+  stroke: #6e86b0;
+  opacity: 1;
 }
 
 :root[data-theme="dark"] .winter-garland-wire-braid {
@@ -169,7 +193,11 @@
 .winter-garland-glass {
   stroke-width: 0.9;
   stroke: rgba(24, 34, 52, 0.34);
-  transition: filter var(--dur-fast) var(--ease-out);
+  transition:
+    fill 160ms var(--ease-out),
+    stroke 160ms var(--ease-out),
+    filter 160ms var(--ease-out),
+    opacity 160ms var(--ease-out);
 }
 
 :root[data-theme="dark"] .winter-garland-glass {
@@ -231,6 +259,9 @@
 
 .winter-garland-filament {
   fill: rgba(255, 255, 255, 0.62);
+  transition:
+    fill 160ms var(--ease-out),
+    opacity 160ms var(--ease-out);
 }
 
 :root[data-theme="dark"] .winter-garland-filament {
@@ -241,19 +272,58 @@
   stroke: rgba(255, 255, 255, 0.72);
   stroke-width: 1.05;
   stroke-linecap: round;
+  transition: opacity 160ms var(--ease-out);
 }
 
-.winter-garland-bulb.is-active .winter-garland-glass {
+.winter-garland-bulb.is-active:not(.is-off) .winter-garland-glass {
   filter: brightness(1.16) drop-shadow(0 0 8px var(--bulb-color, #93bfff));
 }
 
-:root[data-theme="dark"] .winter-garland-bulb.is-active .winter-garland-glass {
+:root[data-theme="dark"] .winter-garland-bulb.is-active:not(.is-off) .winter-garland-glass {
   filter: brightness(1.24) drop-shadow(0 0 11px var(--bulb-color, #93bfff));
+}
+
+/* Extinguished glass bulbs (overrides color, active, twinkle, and streaming rules) */
+.winter-garland-bulb.is-off .winter-garland-halo {
+  opacity: 0 !important;
+}
+
+.winter-garland .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass,
+.winter-garland:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass,
+.winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass {
+  fill: rgba(160, 174, 196, 0.42);
+  stroke: rgba(94, 110, 136, 0.52);
+  filter: none !important;
+  animation: none !important;
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .winter-garland .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass,
+:root[data-theme="dark"] .winter-garland:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass,
+:root[data-theme="dark"] .winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb.is-off .winter-garland-glass {
+  fill: rgba(58, 68, 86, 0.55);
+  stroke: rgba(130, 148, 178, 0.36);
+  filter: none !important;
+  animation: none !important;
+  opacity: 1;
+}
+
+.winter-garland-bulb.is-off .winter-garland-filament {
+  fill: rgba(24, 30, 42, 0.45);
+}
+
+:root[data-theme="dark"] .winter-garland-bulb.is-off .winter-garland-filament {
+  fill: rgba(148, 163, 184, 0.22);
+}
+
+.winter-garland-bulb.is-off .winter-garland-specular {
+  opacity: 0.35;
 }
 
 .winter-garland-hit {
   pointer-events: auto;
   cursor: pointer;
+  touch-action: none;
   outline: none;
 }
 
@@ -284,12 +354,12 @@
   }
 }
 
-.winter-garland:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-glass {
+.winter-garland:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb:not(.is-off) .winter-garland-glass {
   animation: winter-garland-twinkle 4.2s ease-in-out infinite;
   animation-delay: calc(var(--bulb-i, 0) * -0.42s);
 }
 
-.winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-glass {
+.winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb:not(.is-off) .winter-garland-glass {
   animation: winter-garland-stream 1.85s ease-in-out infinite;
   animation-delay: calc(var(--bulb-i, 0) * 0.11s);
 }
