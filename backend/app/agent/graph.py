@@ -17,6 +17,10 @@ cancel_generation: ContextVar[asyncio.Event | None] = ContextVar(
     "cancel_generation",
     default=None,
 )
+active_user_context: ContextVar[str] = ContextVar(
+    "active_user_context",
+    default="",
+)
 active_document_context: ContextVar[str] = ContextVar(
     "active_document_context",
     default="",
@@ -81,6 +85,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
             for part in (
                 NO_EMOJI_SYSTEM_INSTRUCTION,
                 settings.system_prompt.strip(),
+                active_user_context.get().strip(),
                 active_document_context.get().strip(),
             )
             if part

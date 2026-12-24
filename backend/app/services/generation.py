@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessageChunk
 from app.agent.emoji_filter import StreamingEmojiFilter
 from app.agent.graph import (
     active_document_context,
+    active_user_context,
     active_vision_parts,
     cancel_generation,
     extract_content_text,
@@ -112,6 +113,7 @@ class ChatGeneration:
     chat_id: uuid.UUID
     user_id: uuid.UUID
     message: str
+    user_context: str = ""
     document_ids: list[uuid.UUID] = field(default_factory=list)
     title_override: str | None = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -168,6 +170,7 @@ class GenerationHub:
         message: str,
         graph: Any,
         checkpointer: Any,
+        user_context: str = "",
         document_ids: list[uuid.UUID] | None = None,
         title_override: str | None = None,
     ) -> ChatGeneration:
@@ -188,6 +191,7 @@ class GenerationHub:
                 chat_id=chat_id,
                 user_id=user_id,
                 message=message,
+                user_context=user_context,
                 document_ids=list(dict.fromkeys(document_ids or [])),
                 title_override=title_override,
             )
@@ -447,6 +451,7 @@ class GenerationHub:
                 generation.cancel_event,
                 state.doc_ctx_text,
                 state.vision_parts,
+                generation.user_context,
             )
         )
         emoji_filter = StreamingEmojiFilter()
@@ -696,10 +701,12 @@ async def _run_graph_stream(
     cancel_event: asyncio.Event,
     document_context: str = "",
     vision_parts: tuple[dict[str, Any], ...] = (),
+    user_context: str = "",
 ) -> None:
     token = cancel_generation.set(cancel_event)
     doc_token = active_document_context.set(document_context)
     vision_token = active_vision_parts.set(vision_parts)
+    user_token = active_user_context.set(user_context)
     try:
         async for mode, data in graph.astream(
             {"messages": [{"role": "user", "content": message}]},
@@ -711,6 +718,7 @@ async def _run_graph_stream(
     except Exception as exc:
         await queue.put(exc)
     finally:
+        active_user_context.reset(user_token)
         active_vision_parts.reset(vision_token)
         active_document_context.reset(doc_token)
         cancel_generation.reset(token)

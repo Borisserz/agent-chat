@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.user_context import build_user_context_block
 from app.api.deps import get_current_user, get_generation_hub, get_graph
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -137,6 +138,11 @@ async def chat(
             message=message,
             graph=graph,
             checkpointer=getattr(request.app.state, "checkpointer", None),
+            user_context=build_user_context_block(
+                name=user.name,
+                email=user.email,
+                role=user.role,
+            ),
             document_ids=document_ids,
             title_override=title_override,
         )
