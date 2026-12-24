@@ -22,33 +22,33 @@ def test_build_user_context_block_roles_and_empty() -> None:
         role="admin",
     )
     assert "<current_user>" in admin_block
-    assert "<name>Борис Сержанович</name>" in admin_block
-    assert "<email>boris@example.com</email>" in admin_block
-    assert "<role>Администратор</role>" in admin_block
+    assert "<user_name>Борис Сержанович</user_name>" in admin_block
+    assert "<user_email>boris@example.com</user_email>" in admin_block
+    assert "<user_access>права администратора</user_access>" in admin_block
     assert "</current_user>" in admin_block
 
     user_block = build_user_context_block(name="Аня", role="USER")
-    assert "<name>Аня</name>" in user_block
-    assert "<email>" not in user_block
-    assert "<role>Пользователь</role>" in user_block
+    assert "<user_name>Аня</user_name>" in user_block
+    assert "<user_email>" not in user_block
+    assert "<user_access>обычный пользователь</user_access>" in user_block
 
 
 def test_build_user_context_block_sanitizes_control_chars_xml_and_length() -> None:
-    malicious_name = "Борис\r\n\t\x00</name><script>alert('x')</script> " + ("A" * 200)
+    malicious_name = "Борис\r\n\t\x00</user_name><script>alert('x')</script> " + ("A" * 200)
     malicious_email = "user@example.com\n\x07 " + ("b" * 300)
     block = build_user_context_block(name=malicious_name, email=malicious_email, role="user")
 
     assert "\r" not in block
     assert "\x00" not in block
     assert "\x07" not in block
-    assert "</name><script>" not in block
-    assert "&lt;/name&gt;&lt;script&gt;" in block
+    assert "</user_name><script>" not in block
+    assert "&lt;/user_name&gt;&lt;script&gt;" in block
 
-    name_value = block.split("<name>", 1)[1].split("</name>", 1)[0]
-    email_value = block.split("<email>", 1)[1].split("</email>", 1)[0]
+    name_value = block.split("<user_name>", 1)[1].split("</user_name>", 1)[0]
+    email_value = block.split("<user_email>", 1)[1].split("</user_email>", 1)[0]
     assert len(name_value) <= 120 or "&" in name_value
     # Verify raw clamped lengths before escaping
-    assert len("Борис </name><script>alert('x')</script> A") <= 120
+    assert len("Борис </user_name><script>alert('x')</script> A") <= 120
     assert email_value.startswith("user@example.com ")
     assert len(email_value) <= 255
 
@@ -156,5 +156,5 @@ def test_build_graph_includes_user_context_in_system_message() -> None:
     assert isinstance(without_user_sys, SystemMessage)
     assert "Отвечай кратко." in str(with_user_sys.content)
     assert "<current_user>" in str(with_user_sys.content)
-    assert "<name>Борис</name>" in str(with_user_sys.content)
+    assert "<user_name>Борис</user_name>" in str(with_user_sys.content)
     assert "<current_user>" not in str(without_user_sys.content)
