@@ -480,6 +480,7 @@
 
 /* Tables: auto layout + clean borders + row hover */
 .msg-table-wrap {
+  position: relative;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -490,6 +491,55 @@
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--sheet);
+}
+
+.msg-table-wrap.is-streaming-table::after {
+  content: "";
+  position: sticky;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--accent) 70%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: msg-table-progress 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.msg-md .msg-table tbody tr.is-new-row {
+  animation: msg-table-row-in 160ms var(--ease-out) both;
+}
+
+@keyframes msg-table-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes msg-table-progress {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-md .msg-table tbody tr.is-new-row,
+  .msg-table-wrap.is-streaming-table::after {
+    animation: none;
+  }
 }
 
 .msg-md .msg-table {

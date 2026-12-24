@@ -4,6 +4,7 @@ import { memo, useMemo } from "react";
 import { sanitizeDocumentHtml, sanitizeHtml } from "../../core/sanitize";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdownBlocks } from "./parser";
+import { TableBlock } from "./TableBlock";
 
 const MdHtmlBlock = memo(function MdHtmlBlock({
   html,
@@ -60,6 +61,15 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
               language={block.language}
               incomplete={block.incomplete}
               onCopied={onCopied}
+            />
+          </div>
+        ) : block.table ? (
+          <div key={block.key} className="msg-md-block">
+            <TableBlock
+              table={block.table}
+              streaming={streaming}
+              allowDocumentImages={allowDocumentImages}
+              documentId={documentId}
             />
           </div>
         ) : (

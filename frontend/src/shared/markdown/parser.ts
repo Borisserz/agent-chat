@@ -5,6 +5,13 @@ import { FEATURES } from "../../core/config";
 import { escapeHtml, isSafeDocumentImageSrc } from "../../core/sanitize";
 import { matchInlineMath, renderMathExpression } from "./math";
 
+export type ParsedTableData = {
+  headers: string[];
+  align: Array<"left" | "center" | "right" | null>;
+  rows: string[][];
+  incomplete?: boolean;
+};
+
 export type MarkdownBlock =
   | {
       kind: "code";
@@ -17,7 +24,10 @@ export type MarkdownBlock =
       kind: "html";
       key: string;
       html: string;
+      table?: ParsedTableData;
     };
+
+let activeTableCapture: ParsedTableData | null = null;
 
 function alignClass(align: Tokens.TableCell["align"]): string {
   if (align === "center") return ' class="is-align-center"';
@@ -183,21 +193,23 @@ function createMarkedInstance(allowDocumentImages: boolean, documentId?: string)
         return `<li class="src-li">${inlineHtml}${nestedHtml}</li>`;
       },
       table(this, token: Tokens.Table) {
-        const head = token.header
-          .map(
-            (cell, idx) =>
-              `<th${alignClass(token.align[idx])}>${this.parser.parseInline(cell.tokens)}</th>`,
-          )
+        const align: Array<"left" | "center" | "right" | null> = token.header.map(
+          (_, idx) => token.align[idx] ?? null,
+        );
+        const headers = token.header.map((cell) => this.parser.parseInline(cell.tokens));
+        const rows = token.rows.map((row) =>
+          token.header.map((_, idx) =>
+            row[idx] ? this.parser.parseInline(row[idx].tokens) : "",
+          ),
+        );
+        activeTableCapture = { headers, align, rows };
+        const head = headers
+          .map((cellHtml, idx) => `<th${alignClass(align[idx])}>${cellHtml}</th>`)
           .join("");
-        const body = token.rows
-          .map((row) => {
-            const cells = token.header
-              .map(
-                (_, idx) =>
-                  `<td${alignClass(token.align[idx])}>${
-                    row[idx] ? this.parser.parseInline(row[idx].tokens) : ""
-                  }</td>`,
-              )
+        const body = rows
+          .map((rowCells) => {
+            const cells = rowCells
+              .map((cellHtml, idx) => `<td${alignClass(align[idx])}>${cellHtml}</td>`)
               .join("");
             return `<tr>${cells}</tr>`;
           })
@@ -322,14 +334,6 @@ function normalizeTableCodePipes(src: string): string {
   return lines.join("\n");
 }
 
-function isPipeRow(line: string): boolean {
-  return /^\s*\|.+\|\s*$/.test(line);
-}
-
-function isPipeSep(line: string): boolean {
-  return /^\s*\|[\s:|-]+\|\s*$/.test(line) && line.includes("-");
-}
-
 function isUnclosedFence(token: Tokens.Code): boolean {
   if (token.codeBlockStyle === "indented") return false;
   const openMatch = token.raw.match(/^ {0,3}(`{3,}|~{3,})/);
@@ -341,6 +345,8 @@ function isUnclosedFence(token: Tokens.Code): boolean {
   return !closeRe.test(lines[lines.length - 1]);
 }
 
+const PARTIAL_TABLE_SEP_RE = /^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{0,}:?)*\s*\|?\s*$/;
+
 function stabilizeProseForStream(raw: string): string {
   let text = raw
     .replace(/!\[[^\]]*\]\([^)\n]*$/g, "")
@@ -348,22 +354,59 @@ function stabilizeProseForStream(raw: string): string {
     .replace(/(?:^|\n)#{1,6}[ \t]*$/, "")
     .replace(/(?:^|\n)[ \t]*(`{1,2}|~{1,2})[ \t]*$/, "");
 
+  const hadTrailingNewline = /\n[ \t]*$/.test(text);
   const lines = text.split("\n");
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
     lines.pop();
   }
-  while (lines.length > 0) {
-    const last = lines[lines.length - 1];
-    const prev = lines.length >= 2 ? lines[lines.length - 2] : "";
-    if (/^\s*\|/.test(last) && !isPipeRow(last)) {
-      lines.pop();
-      continue;
+
+  let paraStart = 0;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].trim() === "") {
+      paraStart = i + 1;
+      break;
     }
-    if (isPipeRow(last) && !isPipeSep(last) && !isPipeSep(prev) && !isPipeRow(prev)) {
-      lines.pop();
-      continue;
+  }
+
+  let sepIdx = -1;
+  for (let i = paraStart + 1; i < lines.length; i += 1) {
+    if (isTableSepLine(lines[i])) {
+      sepIdx = i;
+      break;
     }
-    break;
+  }
+
+  if (sepIdx !== -1) {
+    const lastIdx = lines.length - 1;
+    if (lastIdx === sepIdx) {
+      if (!hadTrailingNewline) {
+        lines.length = sepIdx - 1;
+      }
+    } else if (!hadTrailingNewline) {
+      const isPipedTable = lines[sepIdx - 1].trimStart().startsWith("|");
+      const last = lines[lastIdx];
+      if (isPipedTable ? last.trimStart().startsWith("|") : last.includes("|")) {
+        lines.pop();
+      }
+    }
+  } else {
+    while (lines.length > paraStart) {
+      const last = lines[lines.length - 1];
+      if (last.trimStart().startsWith("|")) {
+        lines.pop();
+        continue;
+      }
+      if (
+        !hadTrailingNewline &&
+        lines.length - 1 > paraStart &&
+        lines[lines.length - 2].includes("|") &&
+        PARTIAL_TABLE_SEP_RE.test(last)
+      ) {
+        lines.pop();
+        continue;
+      }
+      break;
+    }
   }
   text = lines.join("\n");
 
@@ -457,13 +500,31 @@ export function parseMarkdownBlocks(
       });
       continue;
     }
-    const html = renderer.parser([token]).trim();
+    let html = "";
+    let tableData: ParsedTableData | undefined;
+    activeTableCapture = null;
+    try {
+      html = renderer.parser([token]).trim();
+      if (token.type === "table" && activeTableCapture !== null) {
+        tableData = activeTableCapture;
+      }
+    } finally {
+      activeTableCapture = null;
+    }
     if (!html) continue;
     blocks.push({
       kind: "html",
       key: token.type === "table" ? `t${tableOrdinal++}` : `p${htmlOrdinal++}`,
       html,
+      ...(tableData ? { table: tableData } : {}),
     });
+  }
+
+  if (opts.streaming && blocks.length > 0 && !/\n[ \t]*\n[ \t]*$/.test(normalized)) {
+    const lastBlock = blocks[blocks.length - 1];
+    if (lastBlock.kind === "html" && lastBlock.table) {
+      lastBlock.table = { ...lastBlock.table, incomplete: true };
+    }
   }
 
   return blocks;

@@ -411,6 +411,89 @@ describe("shared/markdown/math", () => {
     );
     assert.ok(inlineSum.indexOf('class="doc-math-op-sup"') < inlineSum.indexOf('class="doc-math-op-sub"'));
   });
+
+  it("streams 4-column piped table rows only after newline without flickering", () => {
+    const header = "| A | B | C | D |\n| --- | --- | --- | --- |\n";
+    const partialSteps = [
+      "| 1 |",
+      "| 1 | 2",
+      "| 1 | 2 |",
+      "| 1 | 2 | 3 |",
+      "| 1 | 2 | 3 | 4 |",
+    ];
+    for (const partial of partialSteps) {
+      const blocks = parseMarkdownBlocks(header + partial, { streaming: true });
+      assert.equal(blocks.length, 1);
+      assert.ok(blocks[0].kind === "html" && blocks[0].table);
+      assert.equal(blocks[0].table.headers.length, 4);
+      assert.equal(blocks[0].table.rows.length, 0, `partial row leaked for: ${partial}`);
+      assert.equal(blocks[0].table.incomplete, true);
+    }
+
+    const rowDone = parseMarkdownBlocks(header + "| 1 | 2 | 3 | 4 |\n", { streaming: true });
+    assert.equal(rowDone.length, 1);
+    assert.ok(rowDone[0].kind === "html" && rowDone[0].table);
+    assert.equal(rowDone[0].table.rows.length, 1);
+    assert.deepEqual(rowDone[0].table.rows[0], ["1", "2", "3", "4"]);
+    assert.equal(rowDone[0].table.incomplete, true);
+
+    const nextPartial = parseMarkdownBlocks(
+      header + "| 1 | 2 | 3 | 4 |\n| 5 | 6 |",
+      { streaming: true },
+    );
+    assert.ok(nextPartial[0].kind === "html" && nextPartial[0].table);
+    assert.equal(nextPartial[0].table.rows.length, 1);
+
+    const closedTable = parseMarkdownBlocks(
+      header + "| 1 | 2 | 3 | 4 |\n\n",
+      { streaming: true },
+    );
+    assert.ok(closedTable[0].kind === "html" && closedTable[0].table);
+    assert.equal(closedTable[0].table.incomplete, undefined);
+  });
+
+  it("hides incomplete table separator and outer-pipeless streaming rows until newline", () => {
+    const partialSep = parseMarkdownBlocks(
+      "Вступление\n\n| A | B | C | D |\n| --- | ---",
+      { streaming: true },
+    );
+    assert.equal(partialSep.length, 1);
+    assert.ok(partialSep[0].kind === "html" && !partialSep[0].table);
+    assert.ok(partialSep[0].html.includes("Вступление"));
+
+    const pipelessPending = parseMarkdownBlocks("A | B\n--- | ---\n1 | 2", { streaming: true });
+    assert.equal(pipelessPending.length, 1);
+    assert.ok(pipelessPending[0].kind === "html" && pipelessPending[0].table);
+    assert.equal(pipelessPending[0].table.rows.length, 0);
+
+    const pipelessDone = parseMarkdownBlocks("A | B\n--- | ---\n1 | 2\n", { streaming: true });
+    assert.equal(pipelessDone.length, 1);
+    assert.ok(pipelessDone[0].kind === "html" && pipelessDone[0].table);
+    assert.equal(pipelessDone[0].table.rows.length, 1);
+
+    const pipelessPartialSep = parseMarkdownBlocks("A | B\n--- | --", { streaming: true });
+    assert.equal(pipelessPartialSep.length, 1);
+    assert.ok(pipelessPartialSep[0].kind === "html" && !pipelessPartialSep[0].table);
+  });
+
+  it("renders final table row when streaming is false and exposes aligned inline cells", () => {
+    const md = [
+      "| Col | Num | Link |",
+      "| :--- | ---: | :---: |",
+      "| **ok** | `42` | [docs](https://example.com) |",
+    ].join("\n");
+    const blocks = parseMarkdownBlocks(md, { streaming: false });
+    assert.equal(blocks.length, 1);
+    assert.ok(blocks[0].kind === "html" && blocks[0].table);
+    assert.equal(blocks[0].table.incomplete, undefined);
+    assert.deepEqual(blocks[0].table.align, ["left", "right", "center"]);
+    assert.equal(blocks[0].table.rows.length, 1);
+    assert.ok(blocks[0].table.rows[0][0].includes("<strong>ok</strong>"));
+    assert.ok(blocks[0].table.rows[0][1].includes('<code class="md-inline-code">42</code>'));
+    assert.ok(blocks[0].table.rows[0][2].includes('href="https://example.com"'));
+    assert.ok(blocks[0].html.includes('class="is-align-right"'));
+    assert.ok(blocks[0].html.includes('class="is-align-center"'));
+  });
 });
 
 describe("shared/markdown/highlight", () => {
