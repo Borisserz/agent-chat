@@ -10,6 +10,7 @@ import {
 export const NEW_CHAT_DRAFT_KEY = "__new__";
 
 const STORAGE_KEY_BASE = "agentChat.chatDrafts";
+const STORAGE_KEY_QUOTES = "agentChat.chatQuotes";
 const MAX_STORED_DRAFTS = 60;
 
 export type DraftStorageLike = {
@@ -28,9 +29,9 @@ export function resolveDraftKey(chatId: string | null | undefined): string {
   return trimmed || NEW_CHAT_DRAFT_KEY;
 }
 
-function getStorageKey(userId?: string | null): string {
+function getStorageKey(userId?: string | null, base: string = STORAGE_KEY_BASE): string {
   const id = (userId ?? "").trim();
-  return id ? `${STORAGE_KEY_BASE}.${id}` : STORAGE_KEY_BASE;
+  return id ? `${base}.${id}` : base;
 }
 
 function resolveStorage(options?: DraftStorageOptions): DraftStorageLike | null {
@@ -146,4 +147,49 @@ export function clearAllChatDrafts(options?: DraftStorageOptions): boolean {
   const storage = resolveStorage(options);
   if (!storage) return false;
   return removeStorage(getStorageKey(options?.userId), storage);
+}
+
+export function loadChatQuote(
+  chatId: string | null | undefined,
+  options?: DraftStorageOptions,
+): string {
+  const storage = resolveStorage(options);
+  if (!storage) return "";
+  const map = readDraftMap(storage, getStorageKey(options?.userId, STORAGE_KEY_QUOTES));
+  return map[resolveDraftKey(chatId)] ?? "";
+}
+
+export function saveChatQuote(
+  chatId: string | null | undefined,
+  text: string,
+  options?: DraftStorageOptions,
+): boolean {
+  const storage = resolveStorage(options);
+  if (!storage) return false;
+  const storageKey = getStorageKey(options?.userId, STORAGE_KEY_QUOTES);
+  const key = resolveDraftKey(chatId);
+  const map = readDraftMap(storage, storageKey);
+  const normalized = text.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) {
+    if (!(key in map)) return true;
+    delete map[key];
+    return writeDraftMap(storage, storageKey, map);
+  }
+  // Refresh insertion order so active quotes survive eviction.
+  delete map[key];
+  map[key] = normalized;
+  return writeDraftMap(storage, storageKey, map);
+}
+
+export function clearChatQuote(
+  chatId: string | null | undefined,
+  options?: DraftStorageOptions,
+): boolean {
+  return saveChatQuote(chatId, "", options);
+}
+
+export function clearAllChatQuotes(options?: DraftStorageOptions): boolean {
+  const storage = resolveStorage(options);
+  if (!storage) return false;
+  return removeStorage(getStorageKey(options?.userId, STORAGE_KEY_QUOTES), storage);
 }

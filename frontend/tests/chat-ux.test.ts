@@ -3,17 +3,22 @@ import { describe, it } from "node:test";
 import { createChatStreamStore } from "../src/features/chat/lib/chatStreamStore.ts";
 import {
   clearAllChatDrafts,
+  clearAllChatQuotes,
   clearChatDraft,
+  clearChatQuote,
   loadChatDraft,
+  loadChatQuote,
   migrateChatDraft,
   NEW_CHAT_DRAFT_KEY,
   resolveDraftKey,
   saveChatDraft,
+  saveChatQuote,
   type DraftStorageLike,
 } from "../src/features/chat/lib/draftStorage.ts";
 import {
   appendQuoteToDraft,
   appendReusePrompt,
+  composeMessageWithQuote,
   computeQuotePopoverCoords,
   formatAsBlockquote,
   formatUserFoldPreview,
@@ -115,6 +120,29 @@ describe("features/chat/lib/draftStorage", () => {
     assert.equal(clearChatDraft("chat-a", { storage: throwingStorage }), true);
     assert.equal(clearAllChatDrafts({ storage: throwingStorage }), false);
   });
+
+  it("persists and isolates pending quotes per chatId and userId", () => {
+    const { storage, raw } = makeMemoryStorage();
+    assert.equal(saveChatQuote(null, "  Цитата для нового\r\nчата  ", { userId: "u1", storage }), true);
+    assert.equal(saveChatQuote("chat-a", "Цитата А", { userId: "u1", storage }), true);
+    assert.equal(saveChatQuote("chat-a", "Цитата другого", { userId: "u2", storage }), true);
+
+    assert.equal(loadChatQuote(null, { userId: "u1", storage }), "Цитата для нового\nчата");
+    assert.equal(loadChatQuote("chat-a", { userId: "u1", storage }), "Цитата А");
+    assert.equal(loadChatQuote("chat-b", { userId: "u1", storage }), "");
+    assert.equal(loadChatQuote("chat-a", { userId: "u2", storage }), "Цитата другого");
+
+    clearChatQuote("chat-a", { userId: "u1", storage });
+    assert.equal(loadChatQuote("chat-a", { userId: "u1", storage }), "");
+    assert.equal(loadChatQuote(null, { userId: "u1", storage }), "Цитата для нового\nчата");
+
+    clearAllChatQuotes({ userId: "u1", storage });
+    assert.equal(loadChatQuote(null, { userId: "u1", storage }), "");
+    assert.equal(loadChatQuote("chat-a", { userId: "u2", storage }), "Цитата другого");
+
+    clearAllChatQuotes({ userId: "u2", storage });
+    assert.equal(raw.size, 0);
+  });
 });
 
 describe("features/chat/lib/quoteText", () => {
@@ -139,6 +167,20 @@ describe("features/chat/lib/quoteText", () => {
       "Мой вопрос\n\n> Строка 1\n> Строка 2\n\n",
     );
     assert.equal(appendQuoteToDraft("Остаётся", "   "), "Остаётся");
+  });
+
+  it("composes pinned quote with draft text cleanly on send", () => {
+    assert.equal(composeMessageWithQuote("", "Привет"), "Привет");
+    assert.equal(composeMessageWithQuote("   \n ", "Привет"), "Привет");
+    assert.equal(
+      composeMessageWithQuote("Цитата из ответа", "  Мой вопрос  "),
+      "> Цитата из ответа\n\nМой вопрос",
+    );
+    assert.equal(
+      composeMessageWithQuote("Строка 1\r\nСтрока 2", "Поясни"),
+      "> Строка 1\n> Строка 2\n\nПоясни",
+    );
+    assert.equal(composeMessageWithQuote("Только цитата", "   "), "> Только цитата");
   });
 
   it("guards reuse-prompt against silently destroying existing different draft", () => {

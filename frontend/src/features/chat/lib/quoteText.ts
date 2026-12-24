@@ -16,6 +16,14 @@ export function appendQuoteToDraft(currentDraft: string, rawSelection: string): 
   return `${base}\n\n${block}`;
 }
 
+export function composeMessageWithQuote(quote: string, draft: string): string {
+  const block = formatAsBlockquote(quote);
+  if (!block) return draft;
+  const trimmedDraft = draft.trim();
+  if (!trimmedDraft) return block.trimEnd();
+  return `${block}${trimmedDraft}`;
+}
+
 export function appendReusePrompt(currentDraft: string, promptText: string): string {
   const next = promptText.replace(/^\r?\n+/, "");
   if (!next.trim()) return currentDraft;

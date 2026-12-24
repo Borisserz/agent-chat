@@ -19,9 +19,13 @@ import {
 } from "../lib/documents";
 import {
   clearChatDraft,
+  clearChatQuote,
   loadChatDraft,
+  loadChatQuote,
   saveChatDraft,
+  saveChatQuote,
 } from "../lib/draftStorage";
+import { composeMessageWithQuote } from "../lib/quoteText";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
@@ -38,6 +42,9 @@ export function useChatWorkspace(userId: string | null) {
   const [draft, setDraftState] = useState(() => loadChatDraft(null, { userId }));
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const [pendingQuote, setPendingQuoteState] = useState(() => loadChatQuote(null, { userId }));
+  const pendingQuoteRef = useRef(pendingQuote);
+  pendingQuoteRef.current = pendingQuote;
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
@@ -75,11 +82,30 @@ export function useChatWorkspace(userId: string | null) {
     [activeChatIdRef, resolveDraftOwner, userId],
   );
 
+  const setPendingQuote = useCallback(
+    (next: string) => {
+      const owner = resolveDraftOwner(activeChatIdRef.current);
+      const normalized = next.replace(/\r\n?/g, "\n").trim();
+      pendingQuoteRef.current = normalized;
+      saveChatQuote(owner, normalized, { userId });
+      setPendingQuoteState(normalized);
+    },
+    [activeChatIdRef, resolveDraftOwner, userId],
+  );
+
+  const clearPendingQuote = useCallback(() => {
+    setPendingQuote("");
+  }, [setPendingQuote]);
+
   const restoreDraftForChat = useCallback(
     (chatId: string | null) => {
-      const loaded = loadChatDraft(resolveDraftOwner(chatId), { userId });
-      draftRef.current = loaded;
-      setDraftState(loaded);
+      const owner = resolveDraftOwner(chatId);
+      const loadedDraft = loadChatDraft(owner, { userId });
+      const loadedQuote = loadChatQuote(owner, { userId });
+      draftRef.current = loadedDraft;
+      pendingQuoteRef.current = loadedQuote;
+      setDraftState(loadedDraft);
+      setPendingQuoteState(loadedQuote);
     },
     [resolveDraftOwner, userId],
   );
@@ -182,7 +208,9 @@ export function useChatWorkspace(userId: string | null) {
       const prevChatId = activeChatIdRef.current;
       const isSwitchingChat = prevChatId !== item.id;
       if (isSwitchingChat) {
-        saveChatDraft(resolveDraftOwner(prevChatId), draftRef.current, { userId });
+        const prevOwner = resolveDraftOwner(prevChatId);
+        saveChatDraft(prevOwner, draftRef.current, { userId });
+        saveChatQuote(prevOwner, pendingQuoteRef.current, { userId });
       }
       workspaceSwitchGenRef.current += 1;
       ensureChatPromiseRef.current = null;
@@ -250,8 +278,11 @@ export function useChatWorkspace(userId: string | null) {
       setHistory([]);
       setFolders([]);
       const loadedDraft = loadChatDraft(null, { userId });
+      const loadedQuote = loadChatQuote(null, { userId });
       draftRef.current = loadedDraft;
+      pendingQuoteRef.current = loadedQuote;
       setDraftState(loadedDraft);
+      setPendingQuoteState(loadedQuote);
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
     }
@@ -284,6 +315,7 @@ export function useChatWorkspace(userId: string | null) {
       history.deleteChat(chatId, (deletedChatId, wasActive) => {
         session.detach(deletedChatId);
         clearChatDraft(deletedChatId, { userId });
+        clearChatQuote(deletedChatId, { userId });
         if (wasActive) {
           workspaceSwitchGenRef.current += 1;
           ensureChatPromiseRef.current = null;
@@ -349,18 +381,23 @@ export function useChatWorkspace(userId: string | null) {
     [documents.allDocuments, effectiveMaxDocTokens, maxVisionImages],
   );
   const documentTokens = documentSummary.cappedTotal;
+  const composedMessage = useMemo(
+    () => composeMessageWithQuote(pendingQuote, draft),
+    [pendingQuote, draft],
+  );
+  const composedLength = composedMessage.trim().length;
   const contextEstimate = useMemo(() => {
-    const draftTokens = draft ? estimateTextTokens(draft) : 0;
+    const draftTokens = composedMessage ? estimateTextTokens(composedMessage) : 0;
     const localChatTokens = historyTokens + draftTokens;
     // Avoid double-counting server context_tokens when documents are present in context.
     const chatTokens =
-      !draft && contextTokens != null && documentTokens === 0
+      !composedMessage && contextTokens != null && documentTokens === 0
         ? Math.max(contextTokens, historyTokens)
         : localChatTokens;
     return buildContextEstimate(chatTokens, modelContextWindow, documentTokens);
-  }, [historyTokens, draft, contextTokens, modelContextWindow, documentTokens]);
+  }, [historyTokens, composedMessage, contextTokens, modelContextWindow, documentTokens]);
 
-  const overLimit = draft.trim().length > config.message_max_length;
+  const overLimit = composedLength > config.message_max_length;
   const canSend =
     !composerBusy &&
     !creatingChat &&
@@ -372,8 +409,9 @@ export function useChatWorkspace(userId: string | null) {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setSidebarCollapsed(true);
     }
-    const prevChatId = activeChatIdRef.current;
-    saveChatDraft(resolveDraftOwner(prevChatId), draftRef.current, { userId });
+    const prevOwner = resolveDraftOwner(activeChatIdRef.current);
+    saveChatDraft(prevOwner, draftRef.current, { userId });
+    saveChatQuote(prevOwner, pendingQuoteRef.current, { userId });
     workspaceSwitchGenRef.current += 1;
     ensureChatPromiseRef.current = null;
     setCreatingChat(false);
@@ -488,7 +526,8 @@ export function useChatWorkspace(userId: string | null) {
       ephemeralChatIdRef.current === activeChatIdRef.current;
     const readyDocs = documents.readyPending.map((item) => item.doc);
     const docIds = readyDocs.map((doc) => doc.id);
-    void session.send(draft, {
+    const payloadText = composeMessageWithQuote(pendingQuoteRef.current, draftRef.current);
+    void session.send(payloadText, {
       documentIds: docIds,
       attachments: readyDocs,
       ensureChatId: ensureActiveChatId,
@@ -496,8 +535,14 @@ export function useChatWorkspace(userId: string | null) {
         documents.promoteEphemeralChat(chatId);
         if (wasNewChat) {
           clearChatDraft(null, { userId });
+          clearChatQuote(null, { userId });
         }
         clearChatDraft(chatId, { userId });
+        clearChatQuote(chatId, { userId });
+        if (activeChatIdRef.current === chatId) {
+          pendingQuoteRef.current = "";
+          setPendingQuoteState("");
+        }
         if (docIds.length > 0 && activeChatIdRef.current === chatId) {
           documents.markPendingSent(docIds);
         }
@@ -510,7 +555,6 @@ export function useChatWorkspace(userId: string | null) {
     documents.markPendingSent,
     documents.promoteEphemeralChat,
     documents.readyPending,
-    draft,
     ensureActiveChatId,
     handleSendFailed,
     handleUsage,
@@ -562,6 +606,10 @@ export function useChatWorkspace(userId: string | null) {
     chatTitle: history.chatTitle,
     draft,
     setDraft,
+    pendingQuote,
+    setPendingQuote,
+    clearPendingQuote,
+    composedLength,
     busyChatIds: session.busyChatIds,
     composerBusy,
     otherBusyIds,

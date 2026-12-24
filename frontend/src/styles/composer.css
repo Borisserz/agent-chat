@@ -135,9 +135,9 @@
 .composer {
   position: relative;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   width: 100%;
   padding: 0.5rem 0.55rem 0.5rem 1rem;
   border: 1px solid var(--border);
@@ -149,8 +149,96 @@
     border-color var(--dur-fast) var(--ease-out);
 }
 
-.composer.is-multiline {
+.composer-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.composer.is-multiline .composer-row {
   align-items: flex-end;
+}
+
+@keyframes composer-quote-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.composer-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0.05rem 0 0.45rem -0.35rem;
+  padding: 0.4rem 0.42rem 0.4rem 0.68rem;
+  border-radius: 5px 10px 10px 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 76%, transparent);
+  background: color-mix(in srgb, var(--bg-app) 58%, var(--surface-2));
+  user-select: none;
+  animation: composer-quote-enter 150ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-quote {
+    animation: none;
+  }
+}
+
+.composer-quote-icon {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+  color: color-mix(in srgb, var(--accent) 76%, var(--muted));
+  opacity: 0.85;
+}
+
+.composer-quote-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.83rem;
+  line-height: 1.42;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.composer-quote-close {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.composer-quote-close:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.composer-quote-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .composer:focus-within {

@@ -1,7 +1,7 @@
 /** Chat composer: unlocked textarea, shortcuts (Enter/Esc/ArrowUp), ContextRing, and morphing Send/Stop button. */
 
 import { memo, useCallback, useRef, type RefObject } from "react";
-import { IconPaperclip, IconSend, IconStop } from "../../../shared/ui/icons";
+import { IconPaperclip, IconSend, IconStop, IconX } from "../../../shared/ui/icons";
 import type { DocumentPublic } from "../../../types/chat";
 import type { PendingAttachment } from "../hooks/useChatDocuments";
 import type { ContextEstimate } from "../lib/contextEstimate";
@@ -14,6 +14,8 @@ type Props = {
   busy: boolean;
   canSend: boolean;
   chat: string;
+  pendingQuote?: string;
+  composedLength?: number;
   chatRef: RefObject<HTMLTextAreaElement | null>;
   fileInputRef: RefObject<HTMLInputElement | null>;
   acceptExtensions: string;
@@ -25,6 +27,7 @@ type Props = {
   contextEstimate: ContextEstimate;
   lastUserMessage?: string;
   onChatChange: (value: string) => void;
+  onClearQuote?: () => void;
   onAttachFiles: (files: FileList | File[]) => void;
   onPreviewDocument: (doc: DocumentPublic) => void;
   onRetryAttachment: (localId: string) => void;
@@ -82,6 +85,8 @@ export const ChatComposer = memo(function ChatComposer({
   busy,
   canSend,
   chat,
+  pendingQuote,
+  composedLength,
   chatRef,
   fileInputRef,
   acceptExtensions,
@@ -93,6 +98,7 @@ export const ChatComposer = memo(function ChatComposer({
   contextEstimate,
   lastUserMessage,
   onChatChange,
+  onClearQuote,
   onAttachFiles,
   onPreviewDocument,
   onRetryAttachment,
@@ -104,7 +110,9 @@ export const ChatComposer = memo(function ChatComposer({
   const pasteSeqRef = useRef(0);
   useFlipVertical(wrapRef, showEmptyStage, 220);
 
-  const length = chat.trim().length;
+  const quoteText = pendingQuote?.trim() ?? "";
+  const hasQuote = quoteText.length > 0;
+  const length = composedLength ?? chat.trim().length;
   const showCount = length > Math.floor(maxLength * 0.8) || overLimit;
   const isStopMode = Boolean(busy && onStop);
 
@@ -134,129 +142,172 @@ export const ChatComposer = memo(function ChatComposer({
               : `${length} / ${maxLength}`}
           </p>
         ) : null}
-        <div className={`composer${multiline ? " is-multiline" : ""}`}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={acceptExtensions}
-            className="composer-file-input"
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onAttachFiles(e.target.files);
+        <div className={`composer${multiline ? " is-multiline" : ""}${hasQuote ? " has-quote" : ""}`}>
+          {hasQuote ? (
+            <div className="composer-quote" role="note" aria-label="Прикреплённая цитата">
+              <svg
+                className="composer-quote-icon"
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3.5 3.5v4.2c0 1.4 1.1 2.5 2.5 2.5h6.2m0 0-2.6-2.6m2.6 2.6-2.6 2.6"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="composer-quote-text" title={quoteText}>
+                {quoteText}
+              </span>
+              {onClearQuote ? (
+                <button
+                  type="button"
+                  className="composer-quote-close"
+                  onClick={onClearQuote}
+                  aria-label="Убрать цитату"
+                  title="Убрать цитату"
+                >
+                  <IconX size={13} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="composer-row">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={acceptExtensions}
+              className="composer-file-input"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  onAttachFiles(e.target.files);
+                }
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="composer-attach-btn"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Прикрепить файл или изображение"
+              title="Прикрепить файл или изображение"
+            >
+              <IconPaperclip size={17} />
+            </button>
+            <textarea
+              ref={chatRef}
+              className="composer-input"
+              rows={1}
+              placeholder={
+                busy
+                  ? "Можно набрать следующий вопрос…"
+                  : hasQuote
+                    ? "Спросите о цитате…"
+                    : pendingAttachments.length > 0
+                      ? "Спросите про файл или отправьте…"
+                      : "Напишите сообщение…"
               }
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            className="composer-attach-btn"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Прикрепить файл или изображение"
-            title="Прикрепить файл или изображение"
-          >
-            <IconPaperclip size={17} />
-          </button>
-          <textarea
-            ref={chatRef}
-            className="composer-input"
-            rows={1}
-            placeholder={
-              busy
-                ? "Можно набрать следующий вопрос…"
-                : pendingAttachments.length > 0
-                  ? "Спросите про файл или отправьте…"
-                  : "Напишите сообщение…"
-            }
-            aria-label="Сообщение"
-            value={chat}
-            onChange={(e) => onChatChange(e.target.value)}
-            onPaste={(e) => {
-              if (busy) return;
-              const now = new Date();
-              const files: File[] = [];
-              const items = e.clipboardData?.items;
-              if (items && items.length > 0) {
-                for (const item of Array.from(items)) {
-                  if (item.kind === "file" && item.type.startsWith("image/")) {
-                    const file = item.getAsFile();
-                    if (file) {
+              aria-label="Сообщение"
+              value={chat}
+              onChange={(e) => onChatChange(e.target.value)}
+              onPaste={(e) => {
+                if (busy) return;
+                const now = new Date();
+                const files: File[] = [];
+                const items = e.clipboardData?.items;
+                if (items && items.length > 0) {
+                  for (const item of Array.from(items)) {
+                    if (item.kind === "file" && item.type.startsWith("image/")) {
+                      const file = item.getAsFile();
+                      if (file) {
+                        pasteSeqRef.current += 1;
+                        files.push(normalizeClipboardImageFile(file, now, pasteSeqRef.current));
+                      }
+                    }
+                  }
+                }
+                if (files.length === 0 && e.clipboardData?.files?.length) {
+                  for (const file of Array.from(e.clipboardData.files)) {
+                    if (file.type.startsWith("image/")) {
                       pasteSeqRef.current += 1;
                       files.push(normalizeClipboardImageFile(file, now, pasteSeqRef.current));
                     }
                   }
                 }
-              }
-              if (files.length === 0 && e.clipboardData?.files?.length) {
-                for (const file of Array.from(e.clipboardData.files)) {
-                  if (file.type.startsWith("image/")) {
-                    pasteSeqRef.current += 1;
-                    files.push(normalizeClipboardImageFile(file, now, pasteSeqRef.current));
-                  }
+                if (files.length === 0) return;
+                const plainText = e.clipboardData?.getData("text/plain") ?? "";
+                if (plainText.trim() !== "" && !isSingleFilenameOrUrl(plainText)) return;
+                e.preventDefault();
+                onAttachFiles(files);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && busy && onStop) {
+                  e.preventDefault();
+                  onStop();
+                  return;
                 }
-              }
-              if (files.length === 0) return;
-              const plainText = e.clipboardData?.getData("text/plain") ?? "";
-              if (plainText.trim() !== "" && !isSingleFilenameOrUrl(plainText)) return;
-              e.preventDefault();
-              onAttachFiles(files);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && busy && onStop) {
-                e.preventDefault();
-                onStop();
-                return;
-              }
-              if (
-                e.key === "ArrowUp" &&
-                chat === "" &&
-                lastUserMessage &&
-                !e.shiftKey &&
-                !e.metaKey &&
-                !e.ctrlKey &&
-                !e.altKey
-              ) {
-                e.preventDefault();
-                onChatChange(lastUserMessage);
-                return;
-              }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (canSend) onSend();
-              }
-            }}
-          />
-          <div className="composer-actions">
-            <ContextRing estimate={contextEstimate} />
-            <div className={`composer-send-wrap${isStopMode ? " is-generating" : ""}`}>
-              {isStopMode ? (
-                <svg
-                  className="composer-stop-ring"
-                  viewBox="0 0 40 40"
-                  aria-hidden="true"
+                if (e.key === "Escape" && !busy && hasQuote && onClearQuote) {
+                  e.preventDefault();
+                  onClearQuote();
+                  return;
+                }
+                if (
+                  e.key === "ArrowUp" &&
+                  chat === "" &&
+                  lastUserMessage &&
+                  !e.shiftKey &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  onChatChange(lastUserMessage);
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (canSend) onSend();
+                }
+              }}
+            />
+            <div className="composer-actions">
+              <ContextRing estimate={contextEstimate} />
+              <div className={`composer-send-wrap${isStopMode ? " is-generating" : ""}`}>
+                {isStopMode ? (
+                  <svg
+                    className="composer-stop-ring"
+                    viewBox="0 0 40 40"
+                    aria-hidden="true"
+                  >
+                    <circle cx="20" cy="20" r="18.5" className="composer-stop-track" />
+                    <circle cx="20" cy="20" r="18.5" className="composer-stop-arc" />
+                  </svg>
+                ) : null}
+                <button
+                  className={`send${isStopMode ? " is-stop" : ""}`}
+                  type="button"
+                  disabled={isStopMode ? false : !canSend}
+                  onClick={isStopMode ? onStop : onSend}
+                  aria-label={isStopMode ? "Остановить генерацию" : "Отправить"}
+                  title={isStopMode ? "Остановить (Esc)" : "Отправить (Enter)"}
                 >
-                  <circle cx="20" cy="20" r="18.5" className="composer-stop-track" />
-                  <circle cx="20" cy="20" r="18.5" className="composer-stop-arc" />
-                </svg>
-              ) : null}
-              <button
-                className={`send${isStopMode ? " is-stop" : ""}`}
-                type="button"
-                disabled={isStopMode ? false : !canSend}
-                onClick={isStopMode ? onStop : onSend}
-                aria-label={isStopMode ? "Остановить генерацию" : "Отправить"}
-                title={isStopMode ? "Остановить (Esc)" : "Отправить (Enter)"}
-              >
-                <span className="send-glyph send-glyph-send" aria-hidden="true">
-                  <IconSend size={16} />
-                </span>
-                <span className="send-glyph send-glyph-stop" aria-hidden="true">
-                  <IconStop size={14} />
-                </span>
-              </button>
+                  <span className="send-glyph send-glyph-send" aria-hidden="true">
+                    <IconSend size={16} />
+                  </span>
+                  <span className="send-glyph send-glyph-stop" aria-hidden="true">
+                    <IconStop size={14} />
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

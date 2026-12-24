@@ -34,7 +34,7 @@ import {
   formatAllowedExtensionsLabel,
   getAllAllowedUploadExtensions,
 } from "./lib/documents";
-import { appendQuoteToDraft, appendReusePrompt } from "./lib/quoteText";
+import { appendReusePrompt } from "./lib/quoteText";
 import { Sidebar, type SidebarFooterConfig } from "./sidebar/Sidebar";
 import { SidebarActionsProvider } from "./sidebar/SidebarActionsContext";
 
@@ -177,10 +177,12 @@ export function ChatWorkspace({
 
   const handleQuoteSelection = useCallback(
     (selectedText: string) => {
-      workspace.setDraft((prev) => appendQuoteToDraft(prev, selectedText));
+      const normalized = selectedText.replace(/\r\n?/g, "\n").trim();
+      if (!normalized) return;
+      workspace.setPendingQuote(normalized);
       focusComposerEnd();
     },
-    [workspace.setDraft, focusComposerEnd],
+    [workspace.setPendingQuote, focusComposerEnd],
   );
 
   const handleFindJump = useCallback(
@@ -490,6 +492,8 @@ export function ChatWorkspace({
                 busy={workspace.composerBusy}
                 canSend={workspace.canSend}
                 chat={workspace.draft}
+                pendingQuote={workspace.pendingQuote}
+                composedLength={workspace.composedLength}
                 chatRef={chatRef}
                 fileInputRef={fileInputRef}
                 acceptExtensions={acceptExtensions}
@@ -501,6 +505,7 @@ export function ChatWorkspace({
                 showEmptyStage={isEmptyHome && !workspace.composerBusy}
                 lastUserMessage={lastUserMessage}
                 onChatChange={workspace.setDraft}
+                onClearQuote={workspace.clearPendingQuote}
                 onAttachFiles={handleAttachFiles}
                 onPreviewDocument={workspace.setPreviewDoc}
                 onRetryAttachment={handleRetryAttachment}
