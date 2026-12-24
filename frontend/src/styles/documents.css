@@ -73,12 +73,12 @@
 }
 
 .doc-chip.is-error {
-  border-color: color-mix(in oklch, var(--danger) 42%, var(--border));
-  background: color-mix(in oklch, var(--danger) 6%, var(--sheet));
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: color-mix(in srgb, var(--danger) 6%, var(--sheet));
 }
 
 .doc-chip.is-uploading {
-  border-color: color-mix(in oklch, var(--accent) 32%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }
 
 .doc-chip-main {
@@ -135,8 +135,8 @@ button.doc-chip-main:focus-visible {
 
 .doc-chip.is-error .doc-chip-ext {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 10%, transparent);
-  border-color: color-mix(in oklch, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
 }
 
 .doc-chip-copy {
@@ -212,7 +212,7 @@ button.doc-chip-main:focus-visible {
   height: 13px;
   margin-left: 0.15rem;
   border-radius: 50%;
-  border: 1.8px solid color-mix(in oklch, var(--accent) 24%, transparent);
+  border: 1.8px solid color-mix(in srgb, var(--accent) 24%, transparent);
   border-top-color: var(--accent);
   flex-shrink: 0;
   animation: doc-spin 0.75s linear infinite;
@@ -232,7 +232,7 @@ button.doc-chip-main:focus-visible {
   display: grid;
   place-items: center;
   padding: 1.5rem;
-  background: color-mix(in oklch, var(--bg-app) 82%, transparent);
+  background: color-mix(in srgb, var(--bg-app) 82%, transparent);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   pointer-events: none;
@@ -246,7 +246,7 @@ button.doc-chip-main:focus-visible {
   gap: 0.45rem;
   padding: 2rem 2.75rem;
   border-radius: var(--radius-lg);
-  border: 1.5px dashed color-mix(in oklch, var(--accent) 62%, var(--border-strong));
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 62%, var(--border-strong));
   background: var(--sheet);
   color: var(--ink);
   box-shadow: var(--shadow-lift);
@@ -585,7 +585,7 @@ button.doc-chip-main:focus-visible {
 .docs-drawer-foot {
   padding: 0.8rem 1rem 1rem;
   border-top: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
   flex-shrink: 0;
 }
 

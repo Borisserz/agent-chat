@@ -1,7 +1,14 @@
 /** Personal account profile tab inside SettingsDialog. */
 
+import { useState } from "react";
+import { AUTH_EXPIRED_EVENT, authApi } from "../../api";
+import { ApiError, getErrorMessage } from "../../core/errors";
 import { getInitials } from "../../core/format";
+import { useToast } from "../../shared/providers/ToastProvider";
 import { Badge } from "../../shared/ui/Badge";
+import { Button } from "../../shared/ui/Button";
+import { useConfirm } from "../../shared/ui/ConfirmModal";
+import { IconLogOut } from "../../shared/ui/icons";
 import type { AuthUser } from "../../types/auth";
 
 type ProfileTabProps = {
@@ -9,6 +16,10 @@ type ProfileTabProps = {
 };
 
 export function ProfileTab({ currentUser }: ProfileTabProps) {
+  const confirm = useConfirm();
+  const showToast = useToast();
+  const [signingOutAll, setSigningOutAll] = useState(false);
+
   if (!currentUser) {
     return (
       <div className="admin-stack">
@@ -16,6 +27,41 @@ export function ProfileTab({ currentUser }: ProfileTabProps) {
       </div>
     );
   }
+
+  const handleSignOutAll = async () => {
+    if (signingOutAll) return;
+    const confirmed = await confirm({
+      eyebrow: "Безопасность",
+      title: "Выйти на всех устройствах?",
+      message:
+        "Все активные сессии, включая текущую, будут немедленно завершены. Для продолжения работы потребуется войти снова.",
+      confirmLabel: "Выйти везде",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    setSigningOutAll(true);
+    try {
+      await authApi.signoutAll();
+      window.dispatchEvent(
+        new CustomEvent(AUTH_EXPIRED_EVENT, {
+          detail: { silent: true, notice: "Вы вышли на всех устройствах." },
+        }),
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+        return;
+      }
+      showToast(
+        getErrorMessage(err, "Не удалось завершить сессии на всех устройствах"),
+        "danger",
+        3600,
+      );
+      setSigningOutAll(false);
+    }
+  };
 
   return (
     <div className="admin-stack">
@@ -46,6 +92,22 @@ export function ProfileTab({ currentUser }: ProfileTabProps) {
             <dd>{currentUser.role === "admin" ? "Администратор" : "Пользователь"}</dd>
           </div>
         </dl>
+        <div className="settings-profile-security">
+          <div className="settings-profile-security-copy">
+            <strong>Активные сессии</strong>
+            <span>Завершить сессии на всех устройствах, включая текущее</span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="settings-profile-signout-btn"
+            disabled={signingOutAll}
+            onClick={() => void handleSignOutAll()}
+          >
+            <IconLogOut size={14} />
+            <span>{signingOutAll ? "Выходим…" : "Выйти на всех устройствах"}</span>
+          </Button>
+        </div>
       </div>
     </div>
   );

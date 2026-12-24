@@ -175,9 +175,11 @@ const mathInlineExt = {
 
 function createMarkedInstance(allowDocumentImages: boolean, documentId?: string): Marked {
   const instance = new Marked({ gfm: true, breaks: true });
-  if (allowDocumentImages) {
-    instance.use({ extensions: [docMarkerBlock, mathBlockExt, mathInlineExt] });
-  }
+  instance.use({
+    extensions: allowDocumentImages
+      ? [docMarkerBlock, mathBlockExt, mathInlineExt]
+      : [mathBlockExt, mathInlineExt],
+  });
   instance.use({
     renderer: {
       heading(this, { tokens, depth }: Tokens.Heading) {
@@ -195,7 +197,7 @@ function createMarkedInstance(allowDocumentImages: boolean, documentId?: string)
         return `<p class="src-p">${this.parser.parseInline(tokens)}</p>`;
       },
       blockquote(this, { tokens }: Tokens.Blockquote) {
-        if (allowDocumentImages && tokens.length > 0 && tokens[0].type === "paragraph") {
+        if (tokens.length > 0 && tokens[0].type === "paragraph") {
           const firstP = tokens[0] as Tokens.Paragraph;
           const match = firstP.text.match(CALLOUT_HEADER_RE);
           if (match) {
@@ -396,13 +398,97 @@ function isUnclosedFence(token: Tokens.Code): boolean {
 }
 
 const PARTIAL_TABLE_SEP_RE = /^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{0,}:?)*\s*\|?\s*$/;
+const MATH_FENCE_LINE_RE = /^ {0,3}\$\$[ \t]*$/;
+const SINGLE_LINE_MATH_RE = /^ {0,3}\$\$([^\n]+?)\$\$[ \t]*$/;
+const PARTIAL_CLOSING_DOLLAR_RE = /^ {0,3}\$[ \t]*$/;
+const OPEN_SINGLE_LINE_MATH_RE = /^ {0,3}\$\$(.+)$/;
+
+function stabilizeUnclosedMathBlock(suffix: string): { handled: boolean; text: string } {
+  const lines = suffix.split("\n");
+  let openIdx = -1;
+  let openInlineContent = "";
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (MATH_FENCE_LINE_RE.test(line)) {
+      if (openIdx === -1) {
+        openIdx = i;
+        openInlineContent = "";
+      } else {
+        openIdx = -1;
+        openInlineContent = "";
+      }
+      continue;
+    }
+    if (openIdx === -1 && /^ {0,3}\$\$/.test(line)) {
+      if (SINGLE_LINE_MATH_RE.test(line)) {
+        continue;
+      }
+      const openMatch = line.match(OPEN_SINGLE_LINE_MATH_RE);
+      if (openMatch) {
+        openIdx = i;
+        openInlineContent = openMatch[1];
+      }
+    }
+  }
+
+  if (openIdx === -1) {
+    return { handled: false, text: suffix };
+  }
+
+  const before = lines.slice(0, openIdx).join("\n");
+  const trailingLines = lines.slice(openIdx + 1);
+
+  if (openInlineContent) {
+    if (trailingLines.length === 0) {
+      let body = openInlineContent;
+      if (body.endsWith("$") && !body.endsWith("\\$")) {
+        body = body.slice(0, -1);
+      }
+      if (!body.trim()) {
+        return { handled: true, text: before.trimEnd() };
+      }
+      return {
+        handled: true,
+        text: `${before ? `${before}\n` : ""}$$${body}$$`,
+      };
+    }
+    if (PARTIAL_CLOSING_DOLLAR_RE.test(trailingLines[trailingLines.length - 1])) {
+      trailingLines.pop();
+    }
+    const body = [openInlineContent, ...trailingLines].join("\n");
+    if (!body.trim()) {
+      return { handled: true, text: before.trimEnd() };
+    }
+    return {
+      handled: true,
+      text: `${before ? `${before}\n` : ""}$$\n${body}\n$$`,
+    };
+  }
+
+  if (
+    trailingLines.length > 0 &&
+    PARTIAL_CLOSING_DOLLAR_RE.test(trailingLines[trailingLines.length - 1])
+  ) {
+    trailingLines.pop();
+  }
+  const body = trailingLines.join("\n");
+  if (!body.trim()) {
+    return { handled: true, text: before.trimEnd() };
+  }
+  return {
+    handled: true,
+    text: `${before ? `${before}\n` : ""}$$\n${body}\n$$`,
+  };
+}
 
 function stabilizeProseForStream(raw: string): string {
   let text = raw
     .replace(/!\[[^\]]*\]\([^)\n]*$/g, "")
     .replace(/!\[[^\]]*$/g, "")
     .replace(/(?:^|\n)#{1,6}[ \t]*$/, "")
-    .replace(/(?:^|\n)[ \t]*(`{1,2}|~{1,2})[ \t]*$/, "");
+    .replace(/(?:^|\n)[ \t]*(`{1,2}|~{1,2})[ \t]*$/, "")
+    .replace(/(?:^|\n)[ \t]*\${1,2}[ \t]*$/, "");
 
   const hadTrailingNewline = /\n[ \t]*$/.test(text);
   const lines = text.split("\n");
@@ -502,10 +588,10 @@ function stabilizeTrailingProse(normalized: string): string {
     return normalized;
   }
 
-  // Stabilize only text after the last completed fenced code block.
+  // Stabilize only text after the last completed fenced code or display math block.
   let prefixLen = 0;
   for (let i = initialTokens.length - 1; i >= 0; i -= 1) {
-    if (initialTokens[i].type === "code") {
+    if (initialTokens[i].type === "code" || initialTokens[i].type === "mathBlock") {
       prefixLen = initialTokens
         .slice(0, i + 1)
         .reduce((acc, tok) => acc + tok.raw.length, 0);
@@ -514,6 +600,10 @@ function stabilizeTrailingProse(normalized: string): string {
   }
   const prefix = normalized.slice(0, prefixLen);
   const suffix = normalized.slice(prefixLen);
+  const unclosedMath = stabilizeUnclosedMathBlock(suffix);
+  if (unclosedMath.handled) {
+    return `${prefix}${unclosedMath.text}`;
+  }
   return `${prefix}${stabilizeProseForStream(suffix)}`;
 }
 

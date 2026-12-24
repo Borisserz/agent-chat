@@ -62,11 +62,16 @@ export function AuthGate({ children }: AuthGateProps) {
       return;
     }
 
-    const onExpired = () => {
+    const onExpired = (event: Event) => {
       if (signingOutRef.current) return;
+      const detail = (event as CustomEvent<{ silent?: boolean; notice?: string | null }>).detail;
       setUser(null);
       setSessionError(false);
-      setNotice("Сессия истекла. Войдите снова.");
+      if (detail?.silent) {
+        setNotice(detail.notice ?? null);
+      } else {
+        setNotice(detail?.notice ?? "Сессия истекла. Войдите снова.");
+      }
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
 

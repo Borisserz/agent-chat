@@ -231,17 +231,17 @@
 }
 
 .ui-badge--ok {
-  background: color-mix(in oklch, var(--ok) 14%, transparent);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
   color: var(--ok);
 }
 
 .ui-badge--warn {
-  background: color-mix(in oklch, var(--warn) 14%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn);
 }
 
 .ui-badge--danger {
-  background: color-mix(in oklch, var(--danger) 14%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
   color: var(--danger);
 }
 
@@ -401,7 +401,7 @@
 .ui-dialog-foot {
   padding: 0.75rem 1.2rem 1rem;
   border-top: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
   flex-shrink: 0;
 }
 

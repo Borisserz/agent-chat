@@ -164,7 +164,7 @@
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 11px;
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
   overflow: hidden;
 }
 
@@ -285,7 +285,7 @@
   gap: 0.55rem;
   padding: 0.8rem 1.25rem;
   border-top: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
 }
 
 .confirm-btn {

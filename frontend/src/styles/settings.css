@@ -200,7 +200,7 @@
   padding: 0.7rem 0.85rem;
   border-radius: 11px;
   border: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 50%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 50%, var(--sheet));
 }
 
 .settings-account-row {
@@ -226,7 +226,7 @@
   width: 100%;
   border-radius: 14px;
   border: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
   overflow: hidden;
 }
 
@@ -290,6 +290,55 @@
   border-top: 1px solid var(--rule);
 }
 
+.settings-profile-security {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  border-top: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+.settings-profile-security-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.settings-profile-security-copy strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-profile-security-copy span {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.settings-profile-signout-btn {
+  flex-shrink: 0;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+  background: transparent;
+}
+
+.settings-profile-signout-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+  color: var(--danger);
+}
+
+@media (max-width: 560px) {
+  .settings-profile-security {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 /* Services & Desk Health */
 .settings-health-head {
   display: flex;
@@ -311,7 +360,7 @@
   padding: 0.95rem 1.1rem;
   border-radius: 12px;
   border: 1px solid var(--rule);
-  background: color-mix(in oklch, var(--bg-app) 45%, var(--sheet));
+  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
 }
 
 .desk-health-row {

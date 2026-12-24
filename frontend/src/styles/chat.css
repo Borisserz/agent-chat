@@ -12,8 +12,13 @@
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
-  padding: 1.25rem 0 3.25rem;
+  /* Keep scrollport padding-top at 0 so sticky .md-code-head pins flush at top: 0. */
+  padding: 0 0 3.25rem;
   scroll-padding-bottom: 4.5rem;
+}
+
+.messages > .msg:first-child {
+  margin-top: 1.25rem;
 }
 
 @media (min-width: 768px) {
@@ -57,7 +62,7 @@
   padding: 0;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: color-mix(in oklch, var(--sheet) 92%, transparent);
+  background: color-mix(in srgb, var(--sheet) 92%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   color: var(--ink);
@@ -133,10 +138,40 @@
   animation: msg-enter var(--dur-base) var(--ease-out) both;
 }
 
+@keyframes msg-focus-pulse {
+  0% {
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent),
+      0 0 0 5.5px color-mix(in srgb, var(--accent) 44%, transparent);
+  }
+  30% {
+    background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent),
+      0 0 0 5.5px color-mix(in srgb, var(--accent) 38%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow:
+      0 0 0 4px transparent,
+      0 0 0 5.5px transparent;
+  }
+}
+
 .msg.is-focus {
-  outline: 2px solid color-mix(in oklch, var(--accent) 55%, transparent);
-  outline-offset: 4px;
   border-radius: 12px;
+  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent),
+    0 0 0 5.5px color-mix(in srgb, var(--accent) 38%, transparent);
+  animation: msg-focus-pulse 1.8s var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg.is-focus {
+    animation: none;
+  }
 }
 
 .empty-hero {
@@ -518,7 +553,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in oklch, var(--accent) 70%, transparent) 50%,
+    color-mix(in srgb, var(--accent) 70%, transparent) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
@@ -582,7 +617,7 @@
 }
 
 .msg-md .msg-table tbody tr:hover {
-  background: color-mix(in oklch, var(--surface-2) 55%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
 }
 
 .msg-md .msg-table th {

@@ -1,4 +1,4 @@
-/* Code blocks, syntax highlighting (sapphire-graphite dark & light), inline code, and CopyButton. */
+/* Code blocks, syntax highlighting, inline code, callouts, math, and CopyButton. */
 
 .copy-btn {
   display: inline-flex;
@@ -78,14 +78,14 @@
 
 .copy-btn.is-copied {
   color: var(--ok);
-  background: color-mix(in oklch, var(--ok) 12%, transparent);
-  border-color: color-mix(in oklch, var(--ok) 28%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
 }
 
 .copy-btn.is-error {
   color: var(--danger);
-  background: color-mix(in oklch, var(--danger) 12%, transparent);
-  border-color: color-mix(in oklch, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
 }
 
 .copy-icon-slot {
@@ -224,7 +224,7 @@
 
 .md-code-tool.is-active {
   background: var(--accent-soft);
-  border-color: color-mix(in oklch, var(--accent) 28%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent);
 }
 
@@ -353,8 +353,8 @@
   font-size: 0.875em;
   padding: 0.12em 0.38em;
   border-radius: 5px;
-  border: 1px solid color-mix(in oklch, var(--ink) 9%, transparent);
-  background: color-mix(in oklch, var(--ink) 5.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
   color: var(--ink);
   word-break: break-word;
 }
@@ -363,7 +363,7 @@
 .md-link {
   color: var(--link);
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
   text-underline-offset: 2px;
   transition: color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out);
 }
@@ -411,11 +411,11 @@
 }
 
 .md-block-copy-btn {
-  background: color-mix(in oklch, var(--sheet) 90%, transparent);
+  background: color-mix(in srgb, var(--sheet) 90%, transparent);
   border-color: var(--border);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 1px 4px color-mix(in oklch, var(--ink) 8%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
 @media (hover: none) {
@@ -518,7 +518,7 @@
   display: inline-block;
   min-width: 100%;
   color: var(--hl-add);
-  background: color-mix(in oklch, var(--hl-add) 12%, transparent);
+  background: color-mix(in srgb, var(--hl-add) 12%, transparent);
   border-radius: 2px;
 }
 
@@ -526,7 +526,7 @@
   display: inline-block;
   min-width: 100%;
   color: var(--hl-del);
-  background: color-mix(in oklch, var(--hl-del) 12%, transparent);
+  background: color-mix(in srgb, var(--hl-del) 12%, transparent);
   border-radius: 2px;
 }
 
@@ -536,4 +536,306 @@
 
 .hljs-strong {
   font-weight: 600;
+}
+
+/* GitHub / Obsidian callouts (always loaded for chat & document preview) */
+.doc-callout {
+  --callout-color: var(--accent);
+  margin: 0.9rem 0;
+  padding: 0.7rem 0.95rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--callout-color) 24%, var(--rule));
+  border-left: 3px solid var(--callout-color);
+  background: color-mix(in srgb, var(--callout-color) 7%, var(--sheet));
+  color: var(--ink-2);
+}
+
+.doc-callout.is-note {
+  --callout-color: var(--accent);
+}
+
+.doc-callout.is-tip {
+  --callout-color: var(--ok);
+}
+
+.doc-callout.is-warn {
+  --callout-color: var(--warn);
+}
+
+.doc-callout.is-danger {
+  --callout-color: var(--danger);
+}
+
+.doc-callout-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--callout-color);
+}
+
+.doc-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.doc-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* Semantic math formatting (zero inline styles; always loaded for chat & document preview) */
+.doc-math-block {
+  margin: 0.95rem 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-app) 55%, var(--sheet));
+  color: var(--ink);
+  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.doc-math-inline {
+  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif;
+  font-size: 1.02em;
+  color: var(--ink);
+}
+
+.doc-math-block sup,
+.doc-math-block sub,
+.doc-math-inline sup,
+.doc-math-inline sub {
+  font-size: 0.75em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.doc-math-block sup,
+.doc-math-inline sup {
+  top: -0.45em;
+}
+
+.doc-math-block sub,
+.doc-math-inline sub {
+  bottom: -0.22em;
+}
+
+.doc-math-var {
+  font-style: italic;
+}
+
+.doc-math-text,
+.doc-math-func,
+.doc-math-bold {
+  font-style: normal;
+  font-family: var(--font);
+  font-size: 0.92em;
+}
+
+.doc-math-bold {
+  font-weight: 650;
+}
+
+.doc-math-italic {
+  font-style: italic;
+}
+
+.doc-math-overline {
+  display: inline-block;
+  border-top: 1px solid currentColor;
+  padding-top: 0.05em;
+  line-height: 1.15;
+}
+
+.doc-math-accent {
+  position: relative;
+  display: inline-block;
+  padding-top: 0.34em;
+  line-height: 1.05;
+}
+
+.doc-math-accent-mark {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-size: 0.72em;
+  line-height: 0.85;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.doc-math-accent.is-hat .doc-math-accent-mark {
+  top: -0.02em;
+  font-size: 0.78em;
+}
+
+.doc-math-accent.is-tilde .doc-math-accent-mark {
+  top: -0.14em;
+  font-size: 0.82em;
+}
+
+.doc-math-accent.is-dot .doc-math-accent-mark {
+  top: -0.08em;
+  font-size: 0.92em;
+}
+
+.doc-math-accent.is-vec .doc-math-accent-mark {
+  top: -0.12em;
+  font-size: 0.66em;
+}
+
+.doc-math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 0.16em;
+  font-size: 0.88em;
+  line-height: 1.15;
+}
+
+.doc-math-num {
+  padding: 0 0.24em 0.12em;
+  border-bottom: 1px solid currentColor;
+}
+
+.doc-math-den {
+  padding: 0.12em 0.24em 0;
+}
+
+.doc-math-sqrt {
+  display: inline-flex;
+  align-items: stretch;
+  vertical-align: middle;
+}
+
+.doc-math-sqrt .doc-math-root {
+  top: 0;
+  line-height: 1;
+  font-size: 0.65em;
+  margin-right: -0.18em;
+  margin-top: -0.18em;
+}
+
+.doc-math-rad {
+  font-size: 1.12em;
+  line-height: 1.1;
+  padding-right: 0.06em;
+}
+
+.doc-math-radicand {
+  border-top: 1px solid currentColor;
+  padding: 0.06em 0.18em 0 0.12em;
+  line-height: 1.25;
+}
+
+.doc-math-op {
+  display: inline-flex;
+  vertical-align: middle;
+  margin: 0 0.18em;
+}
+
+.doc-math-op.is-display {
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.08;
+}
+
+.doc-math-op.is-inline {
+  align-items: center;
+  gap: 0.1em;
+}
+
+.doc-math-op-limits {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 0.95;
+}
+
+.doc-math-op-sym {
+  font-size: 1.38em;
+  line-height: 1;
+}
+
+.doc-math-op-sym.is-word {
+  font-size: 0.96em;
+  font-family: var(--font);
+  font-weight: 500;
+}
+
+.doc-math-op-sup,
+.doc-math-op-sub {
+  font-size: 0.7em;
+  line-height: 1.1;
+}
+
+.doc-math-matrix {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 0.2em;
+  padding: 0.12em 0.35em;
+}
+
+.doc-math-matrix.is-pmatrix {
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-radius: 0.55em;
+}
+
+.doc-math-matrix.is-bmatrix {
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.doc-math-matrix.is-vmatrix {
+  border-left: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+}
+
+.doc-math-matrix.is-Vmatrix {
+  border-left: 3px double currentColor;
+  border-right: 3px double currentColor;
+}
+
+.doc-math-matrix.is-Bmatrix {
+  border-left: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-radius: 0.45em;
+}
+
+.doc-math-matrix.is-cases {
+  border-left: 2px solid currentColor;
+  border-radius: 0.35em 0 0 0.35em;
+  padding-left: 0.45em;
+}
+
+.doc-math-matrix-grid {
+  display: inline-table;
+  border-collapse: collapse;
+  margin: 0;
+}
+
+.doc-math-matrix-row {
+  display: table-row;
+}
+
+.doc-math-matrix-cell {
+  display: table-cell;
+  border: none;
+  padding: 0.12em 0.42em;
+  text-align: center;
+  vertical-align: middle;
+  line-height: 1.3;
+}
+
+.doc-math-matrix.is-cases .doc-math-matrix-cell {
+  text-align: left;
 }

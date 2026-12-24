@@ -267,10 +267,10 @@ describe("shared/markdown/parser", () => {
     const chatBlocks = parseMarkdownBlocks("<!-- page:2 -->\n\n> [!NOTE]\n> Text");
     const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
     assert.ok(!chatHtml.includes("doc-page-break"));
-    assert.ok(!chatHtml.includes("doc-callout"));
+    assert.ok(chatHtml.includes("doc-callout is-note"));
   });
 
-  it("renders inline and display math safely in document mode only and ignores currency", () => {
+  it("renders inline and display math safely in document and chat modes while ignoring currency", () => {
     const md = [
       "Формула $E=mc^2$, сумма $\\text{Сумма}$ и цены $100 and $200, ($50) and ($20), $100-$200.",
       "",
@@ -304,7 +304,8 @@ describe("shared/markdown/parser", () => {
 
     const chatBlocks = parseMarkdownBlocks("Формула $E=mc^2$");
     const chatHtml = chatBlocks.map((b) => (b.kind === "html" ? b.html : "")).join("\n");
-    assert.ok(!chatHtml.includes("doc-math-inline"));
+    assert.ok(chatHtml.includes("doc-math-inline"));
+    assert.ok(chatHtml.includes("<sup>2</sup>"));
   });
 });
 
