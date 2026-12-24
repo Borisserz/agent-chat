@@ -8,6 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
+from app.core.config import get_settings
 from app.core.model_url import reachable_model_url
 from app.core.runtime import get_runtime
 
@@ -54,6 +55,12 @@ def build_graph(checkpointer: BaseCheckpointSaver):
     request_timeout = (
         max(60.0, float(raw_timeout) * 15) if isinstance(raw_timeout, (int, float)) else 60.0
     )
+    model_kwargs: dict[str, Any] = {}
+    if get_settings().model_disable_reasoning:
+        model_kwargs["extra_body"] = {
+            "reasoning_effort": "none",
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
     model = ChatOpenAI(
         model=settings.model_name,
         api_key=settings.model_api_key or "not-needed",
@@ -62,6 +69,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         stream_usage=True,
         temperature=settings.model_temperature,
         timeout=request_timeout,
+        **model_kwargs,
     )
 
     async def agent(state: State) -> dict:

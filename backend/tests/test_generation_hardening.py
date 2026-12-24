@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -523,3 +525,53 @@ async def test_db_search_user_messages_and_backfill_usage() -> None:
             await db.commit()
     finally:
         await engine.dispose()
+
+
+def test_model_disable_reasoning_flag_controls_chat_openai_and_provider_probe():
+    captured_chat_kwargs: list[dict[str, Any]] = []
+    captured_probe_bodies: list[dict[str, Any]] = []
+
+    class _FakeLLM:
+        def __init__(self, **kwargs: Any) -> None:
+            captured_chat_kwargs.append(kwargs)
+
+    def _fake_open(_url: str, _settings: Any, *, data: bytes | None = None, timeout: float) -> Any:
+        del timeout
+        assert data is not None
+        captured_probe_bodies.append(json.loads(data.decode("utf-8")))
+        return {"choices": [{"message": {"content": "ок"}}], "usage": {"total_tokens": 4}}
+
+    runtime = SimpleNamespace(
+        model_name="qwen3",
+        model_api_key="test-key",
+        model_path="http://127.0.0.1:8080/v1",
+        model_temperature=0.3,
+        model_health_timeout_seconds=4.0,
+        system_prompt="",
+    )
+
+    from app.services.provider import test_provider_model
+
+    for flag in (False, True):
+        app_settings = SimpleNamespace(model_disable_reasoning=flag)
+        with (
+            patch("app.agent.graph.get_runtime", return_value=runtime),
+            patch("app.agent.graph.get_settings", return_value=app_settings),
+            patch("app.agent.graph.ChatOpenAI", _FakeLLM),
+            patch("app.services.provider.get_settings", return_value=app_settings),
+            patch("app.services.provider.validate_model_url", lambda url: url),
+            patch("app.services.provider._open", _fake_open),
+        ):
+            build_graph(checkpointer=None)  # type: ignore[arg-type]
+            test_provider_model(runtime)  # type: ignore[arg-type]
+
+    assert "extra_body" not in captured_chat_kwargs[0]
+    assert "reasoning_effort" not in captured_probe_bodies[0]
+    assert "chat_template_kwargs" not in captured_probe_bodies[0]
+
+    assert captured_chat_kwargs[1]["extra_body"] == {
+        "reasoning_effort": "none",
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    assert captured_probe_bodies[1]["reasoning_effort"] == "none"
+    assert captured_probe_bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}

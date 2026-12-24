@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     model_context_window: int = 40000
     model_temperature: float = 0.7
     model_supports_vision: Literal["auto", "true", "false"] = "auto"
+    model_disable_reasoning: bool = False
     system_prompt: str = ""
     settings_encryption_key: str = ""
     auth_rate_limit: int = 10

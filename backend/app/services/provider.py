@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from app.core.config import get_settings
 from app.core.model_url import reachable_model_url, validate_model_url
 from app.core.runtime import RuntimeSettings
 
@@ -149,14 +150,16 @@ def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
     if not settings.model_name.strip() or not settings.model_path.strip():
         raise ValueError("Нужны адрес API и имя модели")
     url = _provider_base(settings) + "/chat/completions"
-    body = json.dumps(
-        {
-            "model": settings.model_name.strip(),
-            "messages": [{"role": "user", "content": "Ответь одним словом: ок"}],
-            "max_tokens": 128,
-            "temperature": 0,
-        }
-    ).encode("utf-8")
+    payload_body: dict[str, Any] = {
+        "model": settings.model_name.strip(),
+        "messages": [{"role": "user", "content": "Ответь одним словом: ок"}],
+        "max_tokens": 128,
+        "temperature": 0,
+    }
+    if get_settings().model_disable_reasoning:
+        payload_body["reasoning_effort"] = "none"
+        payload_body["chat_template_kwargs"] = {"enable_thinking": False}
+    body = json.dumps(payload_body).encode("utf-8")
     started = time.perf_counter()
     payload = _open(
         url,
