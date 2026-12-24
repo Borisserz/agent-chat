@@ -7,6 +7,7 @@ import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import { WinterSnowman } from "../../../shared/winter";
 import type { ChatMsg, DocumentPublic } from "../../../types/chat";
 import { AttachmentChip } from "../../../shared/documents";
+import { formatUserFoldPreview, parseUserMessageSegments } from "../lib/quoteText";
 
 type Props = {
   msgs: ChatMsg[];
@@ -35,6 +36,43 @@ type RowProps = {
 
 const USER_COLLAPSE_LIMIT = 600;
 const FOCUS_HIGHLIGHT_MS = 1800;
+
+function UserMessageBody({ text }: { text: string }) {
+  const segments = parseUserMessageSegments(text);
+  if (segments.length === 1 && segments[0].kind === "text") {
+    return <div className="msg-body msg-pre">{text}</div>;
+  }
+
+  return (
+    <div className="msg-body msg-user-rich">
+      {segments.map((seg, idx) =>
+        seg.kind === "quote" ? (
+          <blockquote key={idx} className="msg-user-quote">
+            <svg
+              className="msg-user-quote-icon"
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3.5 3.5v4.2c0 1.4 1.1 2.5 2.5 2.5h6.2m0 0-2.6-2.6m2.6 2.6-2.6 2.6"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="msg-user-quote-body">{seg.text}</span>
+          </blockquote>
+        ) : (
+          <div key={idx} className="msg-user-text">{seg.text}</div>
+        ),
+      )}
+    </div>
+  );
+}
 
 const ChatMessageRow = memo(function ChatMessageRow({
   msg,
@@ -93,12 +131,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
                       Длинный запрос ({msg.text.length} симв.) · Показать полностью
                     </span>
                   </span>
-                  <span className="msg-intent-preview">{msg.text.slice(0, 140).trim()}…</span>
+                  <span className="msg-intent-preview">{formatUserFoldPreview(msg.text)}</span>
                 </summary>
-                <div className="msg-body msg-pre">{msg.text}</div>
+                <UserMessageBody text={msg.text} />
               </details>
             ) : (
-              <div className="msg-body msg-pre">{msg.text}</div>
+              <UserMessageBody text={msg.text} />
             )
           ) : null}
           {hasText ? (

@@ -25,6 +25,98 @@ export function appendReusePrompt(currentDraft: string, promptText: string): str
   return `${base}\n\n${next}`;
 }
 
+export type UserMessageSegment =
+  | { kind: "quote"; text: string }
+  | { kind: "text"; text: string };
+
+const BLOCKQUOTE_LINE_RE = /^>[ \t]?(.*)$/;
+
+function trimBlankEdgeLines(lines: string[], start: boolean, end: boolean): string[] {
+  let lo = 0;
+  let hi = lines.length;
+  if (start) {
+    while (lo < hi && lines[lo].trim().length === 0) lo += 1;
+  }
+  if (end) {
+    while (hi > lo && lines[hi - 1].trim().length === 0) hi -= 1;
+  }
+  return lines.slice(lo, hi);
+}
+
+export function parseUserMessageSegments(rawText: string): UserMessageSegment[] {
+  const normalized = rawText.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  if (!lines.some((line) => BLOCKQUOTE_LINE_RE.test(line))) {
+    return [{ kind: "text", text: normalized }];
+  }
+
+  type RawSegment = { kind: "quote" | "text"; lines: string[] };
+  const raw: RawSegment[] = [];
+
+  for (const line of lines) {
+    const quoteMatch = BLOCKQUOTE_LINE_RE.exec(line);
+    const kind: "quote" | "text" = quoteMatch ? "quote" : "text";
+    const content = quoteMatch ? quoteMatch[1] : line;
+    const prev = raw[raw.length - 1];
+    if (prev && prev.kind === kind) {
+      prev.lines.push(content);
+    } else {
+      raw.push({ kind, lines: [content] });
+    }
+  }
+
+  // Drop empty/bare blockquote runs first and merge adjacent text runs so internal spacing holds.
+  type MergedSegment = RawSegment & { trimStart?: boolean; trimEnd?: boolean };
+  const merged: MergedSegment[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const seg = raw[i];
+    if (seg.kind === "quote") {
+      const trimmed = trimBlankEdgeLines(seg.lines, true, true);
+      if (trimmed.length === 0) continue;
+      merged.push({ kind: "quote", lines: trimmed });
+      continue;
+    }
+    const adjPrevQuote = i > 0 && raw[i - 1].kind === "quote";
+    const adjNextQuote = i < raw.length - 1 && raw[i + 1].kind === "quote";
+    const prev = merged[merged.length - 1];
+    if (prev && prev.kind === "text") {
+      prev.lines.push(...seg.lines);
+      prev.trimEnd = adjNextQuote;
+    } else {
+      merged.push({ kind: "text", lines: [...seg.lines], trimStart: adjPrevQuote, trimEnd: adjNextQuote });
+    }
+  }
+
+  const segments: UserMessageSegment[] = [];
+  for (const seg of merged) {
+    if (seg.kind === "quote") {
+      segments.push({ kind: "quote", text: seg.lines.join("\n") });
+      continue;
+    }
+    const trimmed = trimBlankEdgeLines(seg.lines, Boolean(seg.trimStart), Boolean(seg.trimEnd));
+    const text = trimmed.join("\n");
+    if (text.trim().length === 0) continue;
+    segments.push({ kind: "text", text });
+  }
+
+  return segments.length > 0 ? segments : [{ kind: "text", text: normalized }];
+}
+
+export function formatUserFoldPreview(rawText: string, maxChars = 140): string {
+  const cleaned = rawText
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const match = BLOCKQUOTE_LINE_RE.exec(line);
+      return match ? match[1] : line;
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(0, maxChars)).trimEnd()}…`;
+}
+
 export type PopoverBounds = {
   selectionRect: { top: number; bottom: number; left: number; width: number };
   containerRect: { top: number; bottom: number; left: number; right: number };

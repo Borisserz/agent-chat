@@ -16,6 +16,8 @@ import {
   appendReusePrompt,
   computeQuotePopoverCoords,
   formatAsBlockquote,
+  formatUserFoldPreview,
+  parseUserMessageSegments,
 } from "../src/features/chat/lib/quoteText.ts";
 import {
   findTextMatches,
@@ -173,6 +175,61 @@ describe("features/chat/lib/quoteText", () => {
     assert.equal(flipped.placement, "below");
     assert.equal(flipped.top, 83);
     assert.equal(flipped.left, 268);
+  });
+
+  it("parses user message blockquotes into styled quote and text segments", () => {
+    assert.deepEqual(parseUserMessageSegments("Обычный текст\n\nВторой абзац"), [
+      { kind: "text", text: "Обычный текст\n\nВторой абзац" },
+    ]);
+
+    assert.deepEqual(
+      parseUserMessageSegments('> "кто я", и мне ответил: Я — LF\n\nне понял тут'),
+      [
+        { kind: "quote", text: '"кто я", и мне ответил: Я — LF' },
+        { kind: "text", text: "не понял тут" },
+      ],
+    );
+
+    assert.deepEqual(
+      parseUserMessageSegments("> line 1\n>\n> line 2\n\nquestion"),
+      [
+        { kind: "quote", text: "line 1\n\nline 2" },
+        { kind: "text", text: "question" },
+      ],
+    );
+
+    assert.deepEqual(parseUserMessageSegments("> quoted"), [
+      { kind: "quote", text: "quoted" },
+    ]);
+
+    assert.deepEqual(
+      parseUserMessageSegments("intro\n\n> q1\n\nmid\n\n> q2\n\nend"),
+      [
+        { kind: "text", text: "intro" },
+        { kind: "quote", text: "q1" },
+        { kind: "text", text: "mid" },
+        { kind: "quote", text: "q2" },
+        { kind: "text", text: "end" },
+      ],
+    );
+
+    assert.deepEqual(parseUserMessageSegments(">\n>   \n\nreply"), [
+      { kind: "text", text: "reply" },
+    ]);
+    assert.deepEqual(parseUserMessageSegments(">   \n>"), [
+      { kind: "text", text: ">   \n>" },
+    ]);
+  });
+
+  it("formats user fold previews without raw blockquote markers and truncates cleanly", () => {
+    assert.equal(
+      formatUserFoldPreview('> "кто я", и мне ответил: Я — LF\n\nне понял тут'),
+      '"кто я", и мне ответил: Я — LF не понял тут',
+    );
+    assert.equal(
+      formatUserFoldPreview("> " + "слово ".repeat(40), 20),
+      "слово слово слово сл…",
+    );
   });
 });
 
