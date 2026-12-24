@@ -2,12 +2,13 @@ import asyncio
 from contextvars import ContextVar
 from typing import Annotated, Any, TypedDict
 
-from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
+from app.agent.emoji_filter import NO_EMOJI_SYSTEM_INSTRUCTION, strip_emojis
 from app.core.config import get_settings
 from app.core.model_url import reachable_model_url
 from app.core.runtime import get_runtime
@@ -77,7 +78,11 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         prompt_messages: list[Any] = list(state["messages"])
         system_parts = [
             part
-            for part in (settings.system_prompt.strip(), active_document_context.get().strip())
+            for part in (
+                NO_EMOJI_SYSTEM_INSTRUCTION,
+                settings.system_prompt.strip(),
+                active_document_context.get().strip(),
+            )
             if part
         ]
         if system_parts:
@@ -133,8 +138,17 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         if assembled is None:
             return {"messages": []}
         text = extract_content_text(assembled.content)
-        if cancelled and not text.strip():
+        cleaned_text = strip_emojis(text)
+        if cancelled and not cleaned_text.strip():
             return {"messages": []}
+        if cleaned_text != text:
+            assembled = AIMessage(
+                content=cleaned_text,
+                id=getattr(assembled, "id", None),
+                usage_metadata=getattr(assembled, "usage_metadata", None),
+                response_metadata=dict(getattr(assembled, "response_metadata", None) or {}),
+                additional_kwargs=dict(getattr(assembled, "additional_kwargs", None) or {}),
+            )
         return {"messages": [assembled]}
 
     return (

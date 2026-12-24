@@ -21,7 +21,12 @@ export function HelpModal({ open, onClose }: Props) {
 
   const jumpTo = (id: string) => {
     const target = bodyRef.current?.querySelector(`#help-sec-${id}`);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const behavior =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth";
+    target?.scrollIntoView({ behavior, block: "start" });
   };
 
   return (

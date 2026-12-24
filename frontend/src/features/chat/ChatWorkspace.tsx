@@ -17,13 +17,14 @@ import {
   IconPanelLeft,
   IconPlus,
 } from "../../shared/ui/icons";
-import { WinterGarland, WinterSnowman } from "../../shared/winter";
+import { WinterGarland, WinterSnowCanvas, WinterSnowman } from "../../shared/winter";
 import type { AuthUser } from "../../types/auth";
 import { ChatComposer } from "./components/ChatComposer";
 import { ChatDocumentsDrawer } from "./components/ChatDocumentsDrawer";
 import { ChatMessages } from "./components/ChatMessages";
 import { DocumentPreviewDialog } from "../../shared/documents";
 import { GenerationBanner } from "./components/GenerationBanner";
+import { ThreadJumpRail } from "./components/ThreadJumpRail";
 import { useAutoResize } from "./hooks/useAutoResize";
 import { useChatScroll } from "./hooks/useChatScroll";
 import { useChatWorkspace } from "./hooks/useChatWorkspace";
@@ -324,6 +325,7 @@ export function ChatWorkspace({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          <WinterSnowCanvas scope="chat" />
           {dragActive ? (
             <div className="chat-drop-overlay" aria-hidden="true">
               <div className="chat-drop-card">
@@ -409,6 +411,8 @@ export function ChatWorkspace({
                 onRetry={handleReusePrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
               />
+
+              <ThreadJumpRail msgs={workspace.msgs} messagesRef={messagesRef} />
 
               {showScrollBottom ? (
                 <div className="scroll-bottom-slot">

@@ -234,6 +234,7 @@ button.doc-chip-main:focus-visible {
   padding: 1.5rem;
   background: color-mix(in oklch, var(--bg-app) 82%, transparent);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   pointer-events: none;
   animation: modal-fade-in var(--dur-fast) var(--ease-out) both;
 }
@@ -321,6 +322,7 @@ button.doc-chip-main:focus-visible {
   inset: 0;
   background: var(--modal-scrim);
   backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   animation: modal-fade-in var(--dur-fast) var(--ease-out) both;
 }
 

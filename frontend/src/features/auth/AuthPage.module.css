@@ -1,4 +1,6 @@
 .page {
+  position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   width: 100%;
   display: flex;
@@ -10,6 +12,8 @@
 }
 
 .card {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 380px;
   margin: auto 0;

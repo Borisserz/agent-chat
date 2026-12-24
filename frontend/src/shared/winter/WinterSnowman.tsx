@@ -1115,12 +1115,6 @@ export function WinterSnowman(props: {
               : `Снеговик-спутник (${OUTFIT_LABELS[outfit]})`
         }
       >
-        <title>
-          {isHero
-            ? `Снеговик (${OUTFIT_LABELS[outfit]}) — нажмите, чтобы сменить образ`
-            : `Снеговик (${OUTFIT_LABELS[outfit]})`}
-        </title>
-
         <defs>
           <radialGradient id={`${gradPrefix}-snow-ball`} cx="36%" cy="28%" r="74%">
             <stop offset="0%" className="winter-snowman-stop-hi" stopColor="#ffffff" />
@@ -1199,7 +1193,6 @@ export function WinterSnowman(props: {
             onClick={onMoundClick}
             onKeyDown={(e) => handleKey(e, triggerMoundAction)}
           >
-            <title>{moundLabel}</title>
             {/* Back snow drift shoulder */}
             <path
               d="M14 123 C28 112 52 110 72 114 C96 118 118 111 142 112 C158 113 168 117 174 123 C162 132 130 135 92 135 C54 135 24 132 14 123 Z"
@@ -1291,8 +1284,6 @@ export function WinterSnowman(props: {
             onClick={onBodyClick}
             onKeyDown={(e) => handleKey(e, triggerBodyAction)}
           >
-            <title>{`Нажми, чтобы сменить образ (${OUTFIT_LABELS[outfit]})`}</title>
-
             {/* Left twig arm */}
             <g className="winter-snowman-arm winter-snowman-arm-left">
               <path
@@ -1507,7 +1498,6 @@ export function WinterSnowman(props: {
               onClick={onNoseClick}
               onKeyDown={(e) => handleKey(e, triggerNoseAction)}
             >
-              <title>Нажми на морковку</title>
               {/* Soft nose shadow on cheek */}
               <path
                 d="M92.2 52.8 L104.2 55.2 L91.8 54.4 Z"
@@ -1551,18 +1541,11 @@ export function WinterSnowman(props: {
               onClick={onHatClick}
               onKeyDown={(e) => handleKey(e, triggerHatAction)}
             >
-              <title>Нажми, чтобы приподнять шапку</title>
               <SnowmanHeadgear outfit={outfit} gradPrefix={gradPrefix} />
             </g>
           </g>
         </g>
       </svg>
-
-      {isHero ? (
-        <span className="winter-snowman-hint" aria-hidden="true">
-          Кликни — сменить образ · Сугроб — добавить друга
-        </span>
-      ) : null}
     </div>
   );
 }

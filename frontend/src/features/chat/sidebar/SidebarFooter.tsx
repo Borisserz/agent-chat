@@ -118,7 +118,7 @@ export function SidebarFooter({
       >
         <span className="sidebar-avatar" aria-hidden="true">
           {getInitials(currentUser?.name, currentUser?.email)}
-          {releaseUnseen ? <span className="sidebar-avatar-dot" /> : null}
+          {releaseUnseen ? <span className="sidebar-avatar-dot" aria-hidden="true" /> : null}
         </span>
         <span className="sidebar-profile-copy">
           <span className="sidebar-user-name">{displayName}</span>

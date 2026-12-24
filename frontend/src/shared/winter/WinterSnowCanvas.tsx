@@ -1,4 +1,4 @@
-/** Full-viewport non-blocking snowfall canvas synced with winter preferences and theme. */
+/** Scoped non-blocking snowfall canvas synced with winter preferences and theme. */
 
 import { useEffect, useRef, type ReactElement } from "react";
 import {
@@ -70,14 +70,31 @@ function drawCrystal(
   ctx.restore();
 }
 
-function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
+export type WinterSnowCanvasProps = {
+  scope?: "chat" | "auth";
+};
+
+function renderWorld(
+  ctx: CanvasRenderingContext2D,
+  world: SnowWorld,
+  scope: "chat" | "auth",
+): void {
   const dark = isDarkTheme();
+  const isChat = scope === "chat";
+  const mobile = world.width < 640;
+  const sizeScale = isChat ? (dark ? 0.76 : 0.84) : 1;
+  const alphaScale = isChat ? (dark ? 0.42 : 0.6) : dark ? 0.74 : 0.82;
   ctx.clearRect(0, 0, world.width, world.height);
 
-  for (const flake of world.flakes) {
+  for (let i = 0; i < world.flakes.length; i += 1) {
+    const flake = world.flakes[i];
+    if (mobile && i % 3 === 2) continue;
+    if (isChat && mobile && flake.depth === 2 && i % 2 === 1) continue;
+
     const coolTint = flake.shade > 0.5;
+    const radius = flake.radius * sizeScale;
     if (flake.depth === 0) {
-      ctx.globalAlpha = dark ? flake.alpha * 0.72 : flake.alpha * 0.74;
+      ctx.globalAlpha = flake.alpha * (dark ? 0.72 : 0.74) * alphaScale;
       ctx.fillStyle = dark
         ? coolTint
           ? "#b8d4ff"
@@ -86,92 +103,93 @@ function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
           ? "#8aa8db"
           : "#6e8ec4";
       ctx.beginPath();
-      ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+      ctx.arc(flake.x, flake.y, radius, 0, Math.PI * 2);
       ctx.fill();
       continue;
     }
 
     if (flake.depth === 1) {
       if (dark) {
-        ctx.globalAlpha = flake.alpha * 0.28;
+        ctx.globalAlpha = flake.alpha * (isChat ? 0.14 : 0.24) * alphaScale;
         ctx.fillStyle = "#b8d4ff";
         ctx.beginPath();
-        ctx.arc(flake.x, flake.y, flake.radius * 1.9, 0, Math.PI * 2);
+        ctx.arc(flake.x, flake.y, radius * 1.75, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.globalAlpha = flake.alpha;
+        ctx.globalAlpha = flake.alpha * alphaScale;
         ctx.fillStyle = coolTint ? "#d4e5ff" : "#eef4ff";
         ctx.beginPath();
-        ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+        ctx.arc(flake.x, flake.y, radius, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.globalAlpha = flake.alpha * 0.85;
+        ctx.globalAlpha = flake.alpha * 0.82 * alphaScale;
         ctx.fillStyle = coolTint ? "#8aa8db" : "#6e8ec4";
         ctx.beginPath();
-        ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+        ctx.arc(flake.x, flake.y, radius, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.globalAlpha = flake.alpha * 0.78;
+        ctx.globalAlpha = flake.alpha * 0.72 * alphaScale;
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(flake.x - flake.radius * 0.2, flake.y - flake.radius * 0.2, flake.radius * 0.42, 0, Math.PI * 2);
+        ctx.arc(flake.x - radius * 0.2, flake.y - radius * 0.2, radius * 0.42, 0, Math.PI * 2);
         ctx.fill();
       }
       continue;
     }
 
-    // Depth 2: crisp rotating 6-branch geometric crystal.
+    // Depth 2: crisp rotating 6-branch geometric crystal (softened behind chat text).
+    const crystalRadius = isChat ? radius * 0.86 : radius * 0.94;
     if (dark) {
       ctx.save();
-      ctx.globalAlpha = flake.alpha * 0.22;
+      ctx.globalAlpha = flake.alpha * (isChat ? 0.08 : 0.18);
       const halo = ctx.createRadialGradient(
         flake.x,
         flake.y,
         0,
         flake.x,
         flake.y,
-        flake.radius * 1.95,
+        crystalRadius * 1.85,
       );
       halo.addColorStop(0, coolTint ? "#b8d4ff" : "#eef4ff");
       halo.addColorStop(1, "rgba(184, 212, 255, 0)");
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(flake.x, flake.y, flake.radius * 1.95, 0, Math.PI * 2);
+      ctx.arc(flake.x, flake.y, crystalRadius * 1.85, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      ctx.globalAlpha = flake.alpha;
+      ctx.globalAlpha = flake.alpha * (isChat ? 0.42 : 0.72);
       drawCrystal(
         ctx,
         flake.x,
         flake.y,
-        flake.radius,
+        crystalRadius,
         flake.angle,
         coolTint ? "#b8d4ff" : "#eef4ff",
-        Math.max(1, flake.radius * 0.16),
+        Math.max(0.9, crystalRadius * 0.14),
         "#eef4ff",
       );
     } else {
-      ctx.globalAlpha = flake.alpha * 0.9;
+      ctx.globalAlpha = flake.alpha * (isChat ? 0.56 : 0.82);
       drawCrystal(
         ctx,
         flake.x,
         flake.y,
-        flake.radius,
+        crystalRadius,
         flake.angle,
         coolTint ? "#6e8ec4" : "#8aa8db",
-        Math.max(1.05, flake.radius * 0.18),
+        Math.max(0.95, crystalRadius * 0.16),
         "#ffffff",
       );
-      ctx.globalAlpha = flake.alpha * 0.55;
+      ctx.globalAlpha = flake.alpha * (isChat ? 0.34 : 0.5);
       drawCrystal(
         ctx,
         flake.x - 0.35,
         flake.y - 0.35,
-        flake.radius * 0.92,
+        crystalRadius * 0.92,
         flake.angle,
         "#ffffff",
-        Math.max(0.65, flake.radius * 0.08),
+        Math.max(0.6, crystalRadius * 0.08),
       );
     }
   }
@@ -180,7 +198,7 @@ function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
     const ratio = Math.max(0, Math.min(1, p.life / p.maxLife));
     const fade = Math.pow(ratio, 1.35);
     if (dark) {
-      ctx.globalAlpha = fade * 0.96;
+      ctx.globalAlpha = fade * 0.9;
       drawCrystal(
         ctx,
         p.x,
@@ -188,11 +206,11 @@ function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
         p.radius * (0.6 + ratio * 0.55),
         p.angle,
         p.shade > 0.4 ? "#eef4ff" : "#b8d4ff",
-        1.15,
+        1.1,
         "#ffffff",
       );
     } else {
-      ctx.globalAlpha = fade * 0.92;
+      ctx.globalAlpha = fade * 0.88;
       drawCrystal(
         ctx,
         p.x,
@@ -200,7 +218,7 @@ function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
         p.radius * (0.6 + ratio * 0.55),
         p.angle,
         p.shade > 0.4 ? "#6e8ec4" : "#5679b5",
-        1.25,
+        1.2,
         "#ffffff",
       );
     }
@@ -209,7 +227,9 @@ function renderWorld(ctx: CanvasRenderingContext2D, world: SnowWorld): void {
   ctx.globalAlpha = 1;
 }
 
-export function WinterSnowCanvas(): ReactElement | null {
+export function WinterSnowCanvas({
+  scope = "chat",
+}: WinterSnowCanvasProps = {}): ReactElement | null {
   const { winter, reducedMotion } = useWinter();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const worldRef = useRef<SnowWorld | null>(null);
@@ -224,13 +244,18 @@ export function WinterSnowCanvas(): ReactElement | null {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const getViewport = () => ({
-      width: Math.max(1, window.innerWidth),
-      height: Math.max(1, window.innerHeight),
-    });
+    const getBounds = () => {
+      const target =
+        scope === "auth" ? canvas : (canvas.parentElement ?? canvas);
+      const rect = target.getBoundingClientRect();
+      return {
+        width: Math.max(1, Math.round(rect.width)),
+        height: Math.max(1, Math.round(rect.height)),
+      };
+    };
 
     const syncCanvasSize = () => {
-      const { width, height } = getViewport();
+      const { width, height } = getBounds();
       const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -245,7 +270,7 @@ export function WinterSnowCanvas(): ReactElement | null {
     syncCanvasSize();
     const world = worldRef.current!;
     setSnowIntensity(world, intensityRef.current);
-    renderWorld(ctx, world);
+    renderWorld(ctx, world, scope);
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -257,7 +282,7 @@ export function WinterSnowCanvas(): ReactElement | null {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       stepSnowWorld(world, dt);
-      renderWorld(ctx, world);
+      renderWorld(ctx, world, scope);
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -277,16 +302,37 @@ export function WinterSnowCanvas(): ReactElement | null {
     const onResize = () => {
       syncCanvasSize();
       if (reducedMotion || document.hidden) {
-        renderWorld(ctx, world);
+        renderWorld(ctx, world, scope);
       }
     };
 
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
+    if (resizeObserver) {
+      resizeObserver.observe(canvas);
+      if (scope === "chat" && canvas.parentElement) {
+        resizeObserver.observe(canvas.parentElement);
+      }
+    }
+
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion) return;
+      const rect = canvas.getBoundingClientRect();
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      if (
+        scope === "chat" &&
+        (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height)
+      ) {
+        setSnowPointer(world, 0, 0, false);
+        return;
+      }
       const now = performance.now();
       const dt = (now - lastPointerTime) / 1000;
       lastPointerTime = now;
-      setSnowPointer(world, event.clientX, event.clientY, true, dt);
+      setSnowPointer(world, localX, localY, true, dt);
     };
 
     const onPointerLeave = () => {
@@ -297,20 +343,27 @@ export function WinterSnowCanvas(): ReactElement | null {
       if (reducedMotion) return;
       const detail = (event as CustomEvent<SnowBurstDetail>).detail;
       if (!detail || !Number.isFinite(detail.x) || !Number.isFinite(detail.y)) return;
-      addSnowBurst(world, detail.x, detail.y, detail.count, detail.spread);
+      const rect = canvas.getBoundingClientRect();
+      addSnowBurst(
+        world,
+        detail.x - rect.left,
+        detail.y - rect.top,
+        detail.count,
+        detail.spread,
+      );
     };
 
     const onVisibilityChange = () => {
       if (document.hidden) {
         stopLoop();
       } else {
-        renderWorld(ctx, world);
+        renderWorld(ctx, world, scope);
         startLoop();
       }
     };
 
     const themeObserver = new MutationObserver(() => {
-      renderWorld(ctx, world);
+      renderWorld(ctx, world, scope);
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -328,6 +381,7 @@ export function WinterSnowCanvas(): ReactElement | null {
 
     return () => {
       stopLoop();
+      resizeObserver?.disconnect();
       themeObserver.disconnect();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
@@ -336,23 +390,23 @@ export function WinterSnowCanvas(): ReactElement | null {
       window.removeEventListener(SNOW_BURST_EVENT, onBurst);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [winter.enabled, reducedMotion]);
+  }, [winter.enabled, reducedMotion, scope]);
 
   useEffect(() => {
     if (!winter.enabled || !worldRef.current) return;
     setSnowIntensity(worldRef.current, winter.intensity);
     if (reducedMotion) {
       const ctx = canvasRef.current?.getContext("2d");
-      if (ctx) renderWorld(ctx, worldRef.current);
+      if (ctx) renderWorld(ctx, worldRef.current, scope);
     }
-  }, [winter.enabled, winter.intensity, reducedMotion]);
+  }, [winter.enabled, winter.intensity, reducedMotion, scope]);
 
   if (!winter.enabled) return null;
 
   return (
     <canvas
       ref={canvasRef}
-      className="winter-snow-canvas"
+      className={`winter-snow-canvas winter-snow-canvas--${scope}`}
       aria-hidden="true"
     />
   );

@@ -1,6 +1,17 @@
 /** Agent Chat left rail — lean shell consuming SidebarActionsContext. */
 
-import { memo, useMemo, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { STORAGE_KEYS, readStorage, removeStorage, writeStorage } from "../../../core/storage";
 import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus, IconX } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
 import type { HistoryItem } from "../../../types/chat";
@@ -59,6 +70,21 @@ function SectionLabel({ children }: { children: string }) {
   return <p className="hist-section-label">{children}</p>;
 }
 
+const SIDEBAR_DEFAULT_WIDTH = 264;
+const SIDEBAR_MIN_WIDTH = 220;
+const SIDEBAR_MAX_WIDTH = 360;
+
+function clampSidebarWidth(value: number): number {
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)));
+}
+
+function readInitialSidebarWidth(): number {
+  const raw = readStorage(STORAGE_KEYS.sidebarWidth);
+  if (!raw) return SIDEBAR_DEFAULT_WIDTH;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_DEFAULT_WIDTH;
+}
+
 export const Sidebar = memo(function Sidebar({
   collapsed,
   onToggle,
@@ -75,7 +101,90 @@ export const Sidebar = memo(function Sidebar({
   } = useSidebarActions();
   const [creating, setCreating] = useState(false);
   const [folderName, setFolderName] = useState("");
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readInitialSidebarWidth);
+  const [resizing, setResizing] = useState(false);
+  const dragRef = useRef<{ startX: number; startWidth: number; currentWidth: number } | null>(null);
   const search = useChatSearch();
+
+  const updateAndPersistWidth = useCallback((nextWidth: number) => {
+    const clamped = clampSidebarWidth(nextWidth);
+    setSidebarWidth(clamped);
+    writeStorage(STORAGE_KEYS.sidebarWidth, String(clamped));
+  }, []);
+
+  const resetSidebarWidth = useCallback(() => {
+    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+    removeStorage(STORAGE_KEYS.sidebarWidth);
+  }, []);
+
+  useEffect(() => {
+    if (!resizing) return;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const next = clampSidebarWidth(drag.startWidth + (event.clientX - drag.startX));
+      drag.currentWidth = next;
+      setSidebarWidth(next);
+    };
+
+    const handlePointerEnd = () => {
+      const drag = dragRef.current;
+      if (drag) {
+        writeStorage(STORAGE_KEYS.sidebarWidth, String(drag.currentWidth));
+      }
+      dragRef.current = null;
+      setResizing(false);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
+    };
+  }, [resizing]);
+
+  const handleResizerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (collapsed || (event.pointerType === "mouse" && event.button !== 0)) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      dragRef.current = {
+        startX: event.clientX,
+        startWidth: sidebarWidth,
+        currentWidth: sidebarWidth,
+      };
+      setResizing(true);
+    },
+    [collapsed, sidebarWidth],
+  );
+
+  const handleResizerKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (collapsed) return;
+      const step = event.shiftKey ? 24 : 12;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        updateAndPersistWidth(sidebarWidth - step);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        updateAndPersistWidth(sidebarWidth + step);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        updateAndPersistWidth(SIDEBAR_MIN_WIDTH);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        updateAndPersistWidth(SIDEBAR_MAX_WIDTH);
+      } else if (event.key === "Enter" || event.key === "0") {
+        event.preventDefault();
+        resetSidebarWidth();
+      }
+    },
+    [collapsed, resetSidebarWidth, sidebarWidth, updateAndPersistWidth],
+  );
 
   const itemsByFolder = useMemo(() => {
     const map = new Map<string, HistoryItem[]>();
@@ -104,7 +213,8 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <aside
-      className={`sidebar${collapsed ? " is-collapsed" : ""}`}
+      className={`sidebar${collapsed ? " is-collapsed" : ""}${resizing ? " is-resizing" : ""}`}
+      style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
       aria-label="Навигация Agent Chat"
       aria-hidden={collapsed}
       inert={collapsed}
@@ -262,6 +372,19 @@ export const Sidebar = memo(function Sidebar({
           onSignOut={footer.onSignOut}
         />
       </div>
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Изменить ширину боковой панели"
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        aria-valuenow={sidebarWidth}
+        tabIndex={collapsed ? -1 : 0}
+        onPointerDown={handleResizerPointerDown}
+        onDoubleClick={resetSidebarWidth}
+        onKeyDown={handleResizerKeyDown}
+      />
     </aside>
   );
 });

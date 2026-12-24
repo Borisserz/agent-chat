@@ -276,15 +276,22 @@
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
-  padding: 0.3rem 0.58rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 2rem));
+  padding: 0.34rem 0.6rem;
   border-radius: 8px;
   background: var(--ink);
   color: var(--bg-app);
   font-size: 0.72rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  max-width: min(280px, calc(100vw - 2rem));
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+  line-height: 1.38;
   pointer-events: none;
   opacity: 0;
   transform: translateY(4px);
@@ -293,6 +300,11 @@
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
   z-index: 20;
+}
+
+.context-ring-tip-sub {
+  opacity: 0.78;
+  font-size: 0.69rem;
 }
 
 .context-ring:hover .context-ring-tip,
@@ -308,6 +320,7 @@
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
+  margin: 2px;
   flex-shrink: 0;
 }
 

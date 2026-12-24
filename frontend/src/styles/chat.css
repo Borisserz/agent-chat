@@ -59,6 +59,7 @@
   border: 1px solid var(--border-strong);
   background: color-mix(in oklch, var(--sheet) 92%, transparent);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: var(--ink);
   box-shadow: var(--inset-highlight, none), var(--shadow-card);
   cursor: pointer;
@@ -125,6 +126,7 @@
   min-width: 0;
   line-height: 1.65;
   color: var(--ink);
+  scroll-margin-top: 3.25rem;
 }
 
 .msg.is-enter {
@@ -599,6 +601,22 @@
   text-align: right;
 }
 
+@media (max-width: 767px) {
+  .msg-md .msg-table {
+    min-width: max-content;
+  }
+
+  .msg-md .msg-table th,
+  .msg-md .msg-table td {
+    white-space: nowrap;
+  }
+
+  .msg-md .msg-table th:first-child,
+  .msg-md .msg-table td:first-child {
+    min-width: 9rem;
+  }
+}
+
 /* Task lists & nested lists */
 .msg-md .src-ul .src-ul,
 .msg-md .src-ol .src-ul,
@@ -679,9 +697,12 @@
   animation: md-block-soft var(--dur-base) var(--ease-out) both;
 }
 
-.msg-md.is-streaming .msg-md-block:last-child .src-p:last-child::after,
-.msg-md.is-streaming .msg-md-block:last-child .src-li:last-child::after,
-.msg-md.is-streaming .msg-md-block:last-child .src-h:last-child::after {
+.msg-md.is-streaming > .msg-md-block:last-child > .src-p:last-child::after,
+.msg-md.is-streaming > .msg-md-block:last-child > .src-h:last-child::after,
+.msg-md.is-streaming > .msg-md-block:last-child > .src-ul:last-child > .src-li:last-child:not(:has(> .src-p, > .src-ul, > .src-ol))::after,
+.msg-md.is-streaming > .msg-md-block:last-child > .src-ol:last-child > .src-li:last-child:not(:has(> .src-p, > .src-ul, > .src-ol))::after,
+.msg-md.is-streaming > .msg-md-block:last-child > .src-ul:last-child > .src-li:last-child > .src-p:last-child::after,
+.msg-md.is-streaming > .msg-md-block:last-child > .src-ol:last-child > .src-li:last-child > .src-p:last-child::after {
   content: "";
   display: inline-block;
   width: 2px;
@@ -725,4 +746,114 @@
   margin: 0.25rem 0 0;
   color: var(--danger);
   font-size: 0.88rem;
+}
+
+/* Quiet left-edge thread jump rail (>=4 user turns, wide screens) */
+.thread-jump-rail {
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.thread-jump-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  max-height: min(62vh, 420px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0.3rem 0.15rem;
+  pointer-events: auto;
+}
+
+.thread-jump-list::-webkit-scrollbar {
+  display: none;
+}
+
+.thread-jump-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 22px;
+  height: 18px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.thread-jump-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--muted-2);
+  opacity: 0.44;
+  transition:
+    width var(--dur-fast) var(--ease-out),
+    height var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.thread-jump-btn:hover .thread-jump-dot,
+.thread-jump-btn:focus-visible .thread-jump-dot {
+  width: 12px;
+  opacity: 0.92;
+  background: var(--ink-2);
+}
+
+.thread-jump-btn.is-active .thread-jump-dot {
+  width: 16px;
+  height: 5px;
+  opacity: 1;
+  background: var(--accent);
+}
+
+.thread-jump-tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  max-width: 260px;
+  padding: 0.3rem 0.58rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.74rem;
+  line-height: 1.35;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  z-index: 20;
+}
+
+.thread-jump-tip-num {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.thread-jump-tip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1023px) {
+  .thread-jump-rail {
+    display: none;
+  }
 }

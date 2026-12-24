@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   releaseSeen: "agentChat.releaseSeen",
   theme: "agentChat.theme",
   winter: "agentChat.winter",
+  sidebarWidth: "agentChat.sidebarWidth",
 } as const;
 
 export function getBrowserStorage(

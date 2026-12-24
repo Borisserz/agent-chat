@@ -320,6 +320,7 @@ button:disabled {
     z-index: var(--z-scrim);
     background: var(--modal-scrim);
     backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
     animation: modal-fade-in var(--dur-fast) var(--ease-out);
   }
 }
@@ -331,5 +332,11 @@ button:disabled {
 
   .chat-topbar-title {
     font-size: 0.88rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .chat-model-badge {
+    display: none;
   }
 }

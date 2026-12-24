@@ -12,6 +12,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessageChunk
 
+from app.agent.emoji_filter import StreamingEmojiFilter
 from app.agent.graph import (
     active_document_context,
     active_vision_parts,
@@ -448,6 +449,7 @@ class GenerationHub:
                 state.vision_parts,
             )
         )
+        emoji_filter = StreamingEmojiFilter()
         last_persist_at = 0.0
         last_heartbeat_at = 0.0
         while True:
@@ -483,7 +485,10 @@ class GenerationHub:
             if extracted is not None:
                 state.usage_tuple = extracted
             if isinstance(chunk, AIMessageChunk) and chunk.content:
-                content = extract_content_text(chunk.content)
+                raw_content = extract_content_text(chunk.content)
+                if not raw_content:
+                    continue
+                content = emoji_filter.feed(raw_content)
                 if not content:
                     continue
                 generation.reply += content
@@ -496,6 +501,13 @@ class GenerationHub:
                         await upsert_streaming_bot_message(db, chat_id, generation.reply)
                     last_persist_at = now
                 await self._publish(generation, sse({"type": "message", "content": content}))
+        tail = emoji_filter.flush()
+        if tail:
+            generation.reply += tail
+            if generation.reply.strip():
+                async with AsyncSessionLocal() as db:
+                    await upsert_streaming_bot_message(db, chat_id, generation.reply)
+            await self._publish(generation, sse({"type": "message", "content": tail}))
 
     async def _finalize_turn(
         self,

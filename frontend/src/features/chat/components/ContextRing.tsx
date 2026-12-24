@@ -58,7 +58,12 @@ export function ContextRing({ estimate }: Props) {
         <span className="context-ring-pct">{estimate.percent}%</span>
       ) : null}
       <span className="context-ring-tip" aria-hidden="true">
-        {label}
+        <span>{baseLabel}</span>
+        {estimate.documentTokens > 0 ? (
+          <span className="context-ring-tip-sub">
+            Файлы: ~{formatNumber(estimate.documentTokens)} токенов
+          </span>
+        ) : null}
       </span>
     </div>
   );

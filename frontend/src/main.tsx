@@ -7,7 +7,6 @@ import { AuthGate } from "./features/auth";
 import { AppConfigProvider, ToastProvider } from "./shared/providers";
 import { ConfirmProvider } from "./shared/ui/ConfirmModal";
 import { ErrorBoundary } from "./shared/ui/ErrorBoundary";
-import { WinterSnowCanvas } from "./shared/winter";
 import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/shell.css";
@@ -27,7 +26,6 @@ watchSystemTheme();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
-      <WinterSnowCanvas />
       <AppConfigProvider>
         <ToastProvider>
           <ConfirmProvider>
