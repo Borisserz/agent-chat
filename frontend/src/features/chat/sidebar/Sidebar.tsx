@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -16,7 +17,24 @@ import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus, IconX } from "../..
 import type { AuthUser } from "../../../types/auth";
 import type { HistoryItem } from "../../../types/chat";
 import { useChatSearch } from "../hooks/useChatSearch";
+import {
+  ensureFolderOpen,
+  findChatFolderId,
+  pruneOpenFolders,
+  readOpenFolders,
+  resolveActiveFolderAutoExpand,
+  toggleFolderOpen,
+  writeOpenFolders,
+  type FolderSyncSnapshot,
+} from "./folderOpenState";
 import { useSidebarActions } from "./SidebarActionsContext";
+import { SidebarDndProvider } from "./SidebarDndContext";
+import {
+  canDropChatOnLooseZone,
+  isChatDragTransfer,
+  readChatDragId,
+  type DraggingChat,
+} from "./sidebarDnd";
 import { SidebarFolder } from "./SidebarFolder";
 import { SidebarFooter } from "./SidebarFooter";
 import { SidebarRowList } from "./SidebarRowList";
@@ -92,6 +110,7 @@ export const Sidebar = memo(function Sidebar({
   footer,
 }: Props) {
   const {
+    activeChatId,
     history,
     folders,
     chatHandlers,
@@ -103,7 +122,14 @@ export const Sidebar = memo(function Sidebar({
   const [folderName, setFolderName] = useState("");
   const [sidebarWidth, setSidebarWidth] = useState<number>(readInitialSidebarWidth);
   const [resizing, setResizing] = useState(false);
+  const [openFolders, setOpenFolders] = useState<Set<string>>(() => readOpenFolders());
+  const [draggingChat, setDraggingChat] = useState<DraggingChat | null>(null);
+  const [looseDropOver, setLooseDropOver] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number; currentWidth: number } | null>(null);
+  const initialOpenFoldersRef = useRef(openFolders);
+  const hadFoldersRef = useRef(false);
+  const folderSyncRef = useRef<FolderSyncSnapshot | null>(null);
+  const looseDragDepthRef = useRef(0);
   const search = useChatSearch();
 
   const updateAndPersistWidth = useCallback((nextWidth: number) => {
@@ -196,9 +222,148 @@ export const Sidebar = memo(function Sidebar({
     }
     return map;
   }, [history]);
+  const validChatIds = useMemo(() => new Set(history.map((item) => item.id)), [history]);
+  const activeFolderId = useMemo(
+    () => findChatFolderId(history, activeChatId),
+    [history, activeChatId],
+  );
   const pinned = useMemo(() => history.filter((h) => h.pinned), [history]);
   const loose = useMemo(() => history.filter((h) => !h.pinned && !h.folderId), [history]);
   const dateGroups = useMemo(() => groupByDate(loose), [loose]);
+
+  useEffect(() => {
+    if (openFolders === initialOpenFoldersRef.current) return;
+    writeOpenFolders(openFolders);
+  }, [openFolders]);
+
+  useEffect(() => {
+    if (folders.length > 0) {
+      hadFoldersRef.current = true;
+    }
+    if (!hadFoldersRef.current) return;
+    const validIds = folders.map((folder) => folder.id);
+    setOpenFolders((prev) => {
+      const pruned = pruneOpenFolders(prev, validIds);
+      return pruned.changed ? pruned.openIds : prev;
+    });
+  }, [folders]);
+
+  useEffect(() => {
+    const current: FolderSyncSnapshot = { activeChatId, activeFolderId };
+    const previous = folderSyncRef.current;
+    folderSyncRef.current = current;
+    setOpenFolders((prev) => {
+      const resolved = resolveActiveFolderAutoExpand(prev, current, previous);
+      return resolved.changed ? resolved.openIds : prev;
+    });
+  }, [activeChatId, activeFolderId]);
+
+  const handleToggleFolder = useCallback((folderId: string) => {
+    setOpenFolders((prev) => toggleFolderOpen(prev, folderId));
+  }, []);
+
+  const startDrag = useCallback((chat: DraggingChat) => {
+    setDraggingChat(chat);
+  }, []);
+
+  const endDrag = useCallback(() => {
+    looseDragDepthRef.current = 0;
+    setLooseDropOver(false);
+    setDraggingChat(null);
+  }, []);
+
+  useEffect(() => {
+    if (!draggingChat) {
+      looseDragDepthRef.current = 0;
+      setLooseDropOver(false);
+      return;
+    }
+    window.addEventListener("dragend", endDrag);
+    window.addEventListener("drop", endDrag);
+    window.addEventListener("blur", endDrag);
+    return () => {
+      window.removeEventListener("dragend", endDrag);
+      window.removeEventListener("drop", endDrag);
+      window.removeEventListener("blur", endDrag);
+    };
+  }, [draggingChat, endDrag]);
+
+  const dndValue = useMemo(
+    () => ({ draggingChat, startDrag, endDrag }),
+    [draggingChat, startDrag, endDrag],
+  );
+
+  const handleDropChat = useCallback(
+    (chatId: string, targetFolderId: string | null) => {
+      const item = history.find((entry) => entry.id === chatId);
+      endDrag();
+      if (!item) return;
+      const currentFolderId = item.folderId ?? null;
+      if (currentFolderId === targetFolderId) return;
+      chatHandlers.onMoveToFolder(chatId, targetFolderId);
+      if (targetFolderId !== null) {
+        setOpenFolders((prev) => {
+          const expanded = ensureFolderOpen(prev, targetFolderId);
+          return expanded.changed ? expanded.openIds : prev;
+        });
+      }
+    },
+    [chatHandlers, endDrag, history],
+  );
+
+  const canDropOnLoose = canDropChatOnLooseZone(draggingChat);
+
+  const handleLooseDragEnter = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      if (!canDropOnLoose || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      looseDragDepthRef.current += 1;
+      if (looseDragDepthRef.current === 1) {
+        setLooseDropOver(true);
+      }
+    },
+    [canDropOnLoose, draggingChat],
+  );
+
+  const handleLooseDragOver = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      if (!canDropOnLoose || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      if (!looseDropOver) {
+        setLooseDropOver(true);
+      }
+    },
+    [canDropOnLoose, draggingChat, looseDropOver],
+  );
+
+  const handleLooseDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      if (!canDropOnLoose || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      looseDragDepthRef.current = Math.max(0, looseDragDepthRef.current - 1);
+      if (looseDragDepthRef.current === 0) {
+        setLooseDropOver(false);
+      }
+    },
+    [canDropOnLoose, draggingChat],
+  );
+
+  const handleLooseDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      if (!canDropOnLoose || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      looseDragDepthRef.current = 0;
+      setLooseDropOver(false);
+      const chatId = readChatDragId(event.dataTransfer, draggingChat, validChatIds);
+      if (chatId) {
+        handleDropChat(chatId, null);
+      } else {
+        endDrag();
+      }
+    },
+    [canDropOnLoose, draggingChat, endDrag, handleDropChat, validChatIds],
+  );
 
   const submitFolder = () => {
     const trimmed = folderName.trim();
@@ -267,97 +432,113 @@ export const Sidebar = memo(function Sidebar({
               onOpenHistory={chatHandlers.onOpenHistory}
             />
           ) : (
-            <div className="hist-stack">
-              {history.length === 0 ? (
-                <p className="sidebar-history-empty">Пока пусто — начните первый диалог.</p>
-              ) : null}
-
-              {pinned.length > 0 ? (
-                <div className="hist-section">
-                  <SectionLabel>Закреплённые</SectionLabel>
-                  <SidebarRowList items={pinned} />
-                </div>
-              ) : null}
-
-              <div className="hist-section">
-                <div className="hist-section-head">
-                  <SectionLabel>Папки</SectionLabel>
-                  {!creating ? (
-                    <button
-                      type="button"
-                      className="hist-add-folder"
-                      onClick={() => setCreating(true)}
-                      title="Новая папка"
-                      aria-label="Новая папка"
-                    >
-                      <IconPlus size={12} />
-                    </button>
-                  ) : null}
-                </div>
-
-                {creating ? (
-                  <form
-                    className="hist-create"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      submitFolder();
-                    }}
-                  >
-                    <span className="hist-create-icon" aria-hidden>
-                      <IconFolder size={14} />
-                    </span>
-                    <input
-                      value={folderName}
-                      onChange={(e) => setFolderName(e.target.value)}
-                      placeholder="Название папки…"
-                      maxLength={folderNameMaxLength}
-                      autoFocus
-                      aria-label="Название папки"
-                    />
-                    <button
-                      type="submit"
-                      className="hist-create-go"
-                      disabled={!folderName.trim()}
-                    >
-                      Создать
-                    </button>
-                    <button
-                      type="button"
-                      className="hist-create-cancel"
-                      aria-label="Отмена"
-                      title="Отмена"
-                      onClick={() => {
-                        setCreating(false);
-                        setFolderName("");
-                      }}
-                    >
-                      <IconX size={13} />
-                    </button>
-                  </form>
+            <SidebarDndProvider value={dndValue}>
+              <div className="hist-stack">
+                {history.length === 0 ? (
+                  <p className="sidebar-history-empty">Пока пусто — начните первый диалог.</p>
                 ) : null}
 
-                {folders.length === 0 && !creating ? (
-                  <p className="hist-hint">Нет папок</p>
-                ) : (
-                  <div className="hist-folders">
-                    {folders.map((folder) => (
-                      <SidebarFolder
-                        key={folder.id}
-                        folder={folder}
-                        items={itemsByFolder.get(folder.id) ?? []}
-                      />
-                    ))}
+                {pinned.length > 0 ? (
+                  <div className="hist-section">
+                    <SectionLabel>Закреплённые</SectionLabel>
+                    <SidebarRowList items={pinned} />
                   </div>
-                )}
-              </div>
+                ) : null}
 
-              {dateGroups.map((group) => (
-                <div key={group.label} className="hist-section">
-                  <SectionLabel>{group.label}</SectionLabel>
-                  <SidebarRowList items={group.items} />
+                <div className="hist-section">
+                  <div className="hist-section-head">
+                    <SectionLabel>Папки</SectionLabel>
+                    {!creating ? (
+                      <button
+                        type="button"
+                        className="hist-add-folder"
+                        onClick={() => setCreating(true)}
+                        title="Новая папка"
+                        aria-label="Новая папка"
+                      >
+                        <IconPlus size={12} />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {creating ? (
+                    <form
+                      className="hist-create"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        submitFolder();
+                      }}
+                    >
+                      <span className="hist-create-icon" aria-hidden>
+                        <IconFolder size={14} />
+                      </span>
+                      <input
+                        value={folderName}
+                        onChange={(e) => setFolderName(e.target.value)}
+                        placeholder="Название папки…"
+                        maxLength={folderNameMaxLength}
+                        autoFocus
+                        aria-label="Название папки"
+                      />
+                      <button
+                        type="submit"
+                        className="hist-create-go"
+                        disabled={!folderName.trim()}
+                      >
+                        Создать
+                      </button>
+                      <button
+                        type="button"
+                        className="hist-create-cancel"
+                        aria-label="Отмена"
+                        title="Отмена"
+                        onClick={() => {
+                          setCreating(false);
+                          setFolderName("");
+                        }}
+                      >
+                        <IconX size={13} />
+                      </button>
+                    </form>
+                  ) : null}
+
+                  {folders.length === 0 && !creating ? (
+                    <p className="hist-hint">Нет папок</p>
+                  ) : (
+                    <div className="hist-folders">
+                      {folders.map((folder) => (
+                        <SidebarFolder
+                          key={folder.id}
+                          folder={folder}
+                          items={itemsByFolder.get(folder.id) ?? []}
+                          open={openFolders.has(folder.id)}
+                          onToggleOpen={handleToggleFolder}
+                          onDropChat={handleDropChat}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
+
+                <div
+                  className={`hist-loose-zone${looseDropOver ? " is-drop-target" : ""}${canDropOnLoose && dateGroups.length === 0 ? " is-drop-available" : ""}`}
+                  onDragEnter={handleLooseDragEnter}
+                  onDragOver={handleLooseDragOver}
+                  onDragLeave={handleLooseDragLeave}
+                  onDrop={handleLooseDrop}
+                >
+                  {dateGroups.map((group) => (
+                    <div key={group.label} className="hist-section">
+                      <SectionLabel>{group.label}</SectionLabel>
+                      <SidebarRowList items={group.items} />
+                    </div>
+                  ))}
+                  {canDropOnLoose && dateGroups.length === 0 ? (
+                    <p className="hist-loose-drop-hint">Убрать из папки</p>
+                  ) : null}
+                </div>
+              </div>
+            </SidebarDndProvider>
           )}
         </div>
 

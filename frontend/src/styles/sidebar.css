@@ -314,6 +314,41 @@
   flex-direction: column;
   gap: 0.9rem;
   padding: 0.15rem 0 0.65rem;
+  flex: 1;
+}
+
+.hist-loose-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  flex: 1;
+  min-height: 2.5rem;
+  border-radius: 10px;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    box-shadow var(--dur-micro) var(--ease-out);
+}
+
+.hist-loose-zone.is-drop-available {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border-strong) 70%, transparent);
+}
+
+.hist-loose-zone.is-drop-target {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.hist-loose-drop-hint {
+  margin: 0;
+  padding: 0.65rem 0.55rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  text-align: center;
+  transition: color var(--dur-micro) var(--ease-out);
+}
+
+.hist-loose-zone.is-drop-target .hist-loose-drop-hint {
+  color: var(--accent);
 }
 
 .hist-section {
@@ -498,6 +533,27 @@
 /* Folder groups */
 .hist-group {
   border-radius: 8px;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    box-shadow var(--dur-micro) var(--ease-out);
+}
+
+.hist-group.is-drop-target {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 62%, transparent);
+}
+
+.hist-group.is-drop-target > .hist-group-head .hist-group-toggle {
+  color: var(--ink);
+}
+
+.hist-group.is-drop-target > .hist-group-head .hist-group-ico {
+  color: var(--accent);
+}
+
+.hist-group.is-drop-target .hist-group-tools {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hist-group-head {
@@ -675,7 +731,23 @@
   display: flex;
   align-items: center;
   border-radius: 8px;
-  transition: background var(--dur-micro) var(--ease-out);
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    opacity var(--dur-micro) var(--ease-out);
+}
+
+.hist-row.is-dragging {
+  opacity: 0.42;
+  background: var(--surface-2);
+}
+
+.hist-row.is-dragging .sidebar-history-item {
+  cursor: grabbing;
+}
+
+.hist-row.is-dragging .hist-row-more {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hist-row:hover,

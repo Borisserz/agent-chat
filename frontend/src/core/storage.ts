@@ -1,6 +1,6 @@
 /** Safe, centralized browser storage helpers (localStorage / sessionStorage). */
 
-type StorageLike = {
+export type StorageLike = {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
   removeItem?: (key: string) => void;
@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   theme: "agentChat.theme",
   winter: "agentChat.winter",
   sidebarWidth: "agentChat.sidebarWidth",
+  openFolders: "agentChat.openFolders",
 } as const;
 
 export function getBrowserStorage(

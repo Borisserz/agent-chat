@@ -1,6 +1,13 @@
 /** Sidebar chat history row with hover/touch menu trigger, portal context menu, and pin. */
 
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { formatDateTime } from "../../../core/format";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
@@ -9,6 +16,8 @@ import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/ico
 import type { HistoryItem } from "../../../types/chat";
 import { clampMenuPoint } from "./menuPosition";
 import { useSidebarActions } from "./SidebarActionsContext";
+import { useSidebarDnd } from "./SidebarDndContext";
+import { writeChatDragData } from "./sidebarDnd";
 import { useMenuDismiss } from "./useMenuDismiss";
 
 type RowMenuState = {
@@ -31,6 +40,7 @@ export const SidebarRow = memo(function SidebarRow({
   generating,
 }: Props) {
   const { folders, chatHandlers: handlers, chatTitleMaxLength } = useSidebarActions();
+  const { draggingChat, startDrag, endDrag } = useSidebarDnd();
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
@@ -41,6 +51,25 @@ export const SidebarRow = memo(function SidebarRow({
   const rename = useInlineRename(item.title, onRename);
   const confirm = useConfirm();
   const closeMenu = useCallback(() => setMenu(null), []);
+  const canDrag = !rename.renaming && !menu;
+  const isDragging = draggingChat?.id === item.id;
+
+  const handleDragStart = useCallback(
+    (event: ReactDragEvent<HTMLLIElement>) => {
+      if (!canDrag) {
+        event.preventDefault();
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".hist-row-more")) {
+        event.preventDefault();
+        return;
+      }
+      writeChatDragData(event.dataTransfer, item.id);
+      startDrag({ id: item.id, folderId: item.folderId ?? null });
+    },
+    [canDrag, item.folderId, item.id, startDrag],
+  );
 
   useMenuDismiss({
     open: Boolean(menu),
@@ -77,7 +106,10 @@ export const SidebarRow = memo(function SidebarRow({
 
   return (
     <li
-      className={`hist-row${item.pinned ? " is-pinned" : ""}${active ? " is-active" : ""}${menu ? " is-menu-open" : ""}`}
+      className={`hist-row${item.pinned ? " is-pinned" : ""}${active ? " is-active" : ""}${menu ? " is-menu-open" : ""}${isDragging ? " is-dragging" : ""}`}
+      draggable={canDrag}
+      onDragStart={handleDragStart}
+      onDragEnd={endDrag}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();

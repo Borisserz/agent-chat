@@ -1,26 +1,41 @@
-/** Collapsible sidebar folder group consuming SidebarActionsContext. */
+/** Collapsible sidebar folder group with controlled persistence and chat drop target. */
 
-import { memo, useCallback, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+} from "react";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconEdit, IconFolder, IconTrash } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 import { useSidebarActions } from "./SidebarActionsContext";
+import { useSidebarDnd } from "./SidebarDndContext";
+import { canDropChatOnFolder, isChatDragTransfer, readChatDragId } from "./sidebarDnd";
 import { SidebarRowList } from "./SidebarRowList";
 
 type Props = {
   folder: HistoryFolder;
   items: HistoryItem[];
-  defaultOpen?: boolean;
+  open: boolean;
+  onToggleOpen: (folderId: string) => void;
+  onDropChat: (chatId: string, folderId: string) => void;
 };
 
 export const SidebarFolder = memo(function SidebarFolder({
   folder,
   items,
-  defaultOpen = false,
+  open,
+  onToggleOpen,
+  onDropChat,
 }: Props) {
   const { folderHandlers, folderNameMaxLength } = useSidebarActions();
-  const [open, setOpen] = useState(defaultOpen);
+  const { draggingChat, endDrag } = useSidebarDnd();
+  const [dropOver, setDropOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const onRename = useCallback(
     (name: string) => folderHandlers.onRenameFolder(folder.id, name),
     [folderHandlers, folder.id],
@@ -28,8 +43,75 @@ export const SidebarFolder = memo(function SidebarFolder({
   const rename = useInlineRename(folder.name, onRename);
   const confirm = useConfirm();
 
+  const acceptsCurrentDrag = canDropChatOnFolder(draggingChat, folder.id);
+
+  useEffect(() => {
+    if (!draggingChat || !acceptsCurrentDrag) {
+      dragDepthRef.current = 0;
+      setDropOver(false);
+    }
+  }, [draggingChat, acceptsCurrentDrag]);
+
+  const handleDragEnter = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!acceptsCurrentDrag || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      if (dragDepthRef.current === 1) {
+        setDropOver(true);
+      }
+    },
+    [acceptsCurrentDrag, draggingChat],
+  );
+
+  const handleDragOver = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!acceptsCurrentDrag || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      if (!dropOver) {
+        setDropOver(true);
+      }
+    },
+    [acceptsCurrentDrag, draggingChat, dropOver],
+  );
+
+  const handleDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!acceptsCurrentDrag || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setDropOver(false);
+      }
+    },
+    [acceptsCurrentDrag, draggingChat],
+  );
+
+  const handleDrop = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!acceptsCurrentDrag || !isChatDragTransfer(event.dataTransfer, draggingChat)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current = 0;
+      setDropOver(false);
+      const chatId = readChatDragId(event.dataTransfer, draggingChat);
+      if (chatId) {
+        onDropChat(chatId, folder.id);
+      } else {
+        endDrag();
+      }
+    },
+    [acceptsCurrentDrag, draggingChat, endDrag, folder.id, onDropChat],
+  );
+
   return (
-    <section className={`hist-group${open ? " is-open" : ""}`}>
+    <section
+      className={`hist-group${open ? " is-open" : ""}${dropOver ? " is-drop-target" : ""}`}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="hist-group-head">
         {rename.renaming ? (
           <div className="hist-group-rename-row">
@@ -53,7 +135,7 @@ export const SidebarFolder = memo(function SidebarFolder({
               type="button"
               className="hist-group-toggle"
               aria-expanded={open}
-              onClick={() => setOpen((v) => !v)}
+              onClick={() => onToggleOpen(folder.id)}
             >
               <span className={`hist-chev${open ? " is-open" : ""}`}>
                 <IconChevron size={12} />
