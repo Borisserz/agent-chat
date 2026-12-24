@@ -787,8 +787,7 @@
 .thread-jump-rail {
   position: absolute;
   left: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
+  inset-block: 0;
   z-index: 9;
   display: flex;
   align-items: center;
@@ -814,6 +813,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  flex-shrink: 0;
   width: 22px;
   height: 18px;
   padding: 0 2px;
@@ -828,26 +828,22 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: var(--muted-2);
-  opacity: 0.44;
+  background: color-mix(in srgb, var(--muted-2) 48%, transparent);
   transition:
     width var(--dur-fast) var(--ease-out),
     height var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out),
-    opacity var(--dur-fast) var(--ease-out);
+    background var(--dur-fast) var(--ease-out);
 }
 
 .thread-jump-btn:hover .thread-jump-dot,
 .thread-jump-btn:focus-visible .thread-jump-dot {
   width: 12px;
-  opacity: 0.92;
-  background: var(--ink-2);
+  background: color-mix(in srgb, var(--ink-2) 92%, transparent);
 }
 
 .thread-jump-btn.is-active .thread-jump-dot {
   width: 16px;
   height: 5px;
-  opacity: 1;
   background: var(--accent);
 }
 
