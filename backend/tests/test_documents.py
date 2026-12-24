@@ -33,6 +33,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Table, TableStyle
 from sqlalchemy import create_engine, text
 
+from app.agent.emoji_filter import NO_EMOJI_SYSTEM_INSTRUCTION
 from app.agent.graph import active_document_context, active_vision_parts, build_graph
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
@@ -676,7 +677,7 @@ async def test_build_graph_injects_document_system_message_without_checkpointing
     assert len(received_prompts) == 1
     prompt = received_prompts[0]
     assert isinstance(prompt[0], SystemMessage)
-    assert prompt[0].content == doc_ctx
+    assert prompt[0].content == f"{NO_EMOJI_SYSTEM_INSTRUCTION}\n\n{doc_ctx}"
     assert isinstance(prompt[1], HumanMessage)
 
     snapshot = await graph.aget_state(config)
@@ -756,7 +757,10 @@ async def test_build_graph_merges_system_prompt_and_document_context_into_single
     prompt = received_prompts[0]
     system_msgs = [m for m in prompt if isinstance(m, SystemMessage)]
     assert len(system_msgs) == 1
-    assert system_msgs[0].content == f"Отвечай кратко и по делу.\n\n{doc_ctx}"
+    assert (
+        system_msgs[0].content
+        == f"{NO_EMOJI_SYSTEM_INSTRUCTION}\n\nОтвечай кратко и по делу.\n\n{doc_ctx}"
+    )
     assert isinstance(prompt[0], SystemMessage)
     assert isinstance(prompt[1], HumanMessage)
 
