@@ -1,0 +1,74 @@
+/* Floating quote-to-reply action button (Obsidian Linear Pro). */
+
+.popover {
+  position: fixed;
+  z-index: var(--z-menu);
+  pointer-events: auto;
+  animation: quote-popover-in var(--dur-fast) var(--ease-out) both;
+}
+
+.button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  height: 30px;
+  padding: 0 0.68rem 0 0.56rem;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--sheet) 94%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 550;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--inset-highlight, none), var(--shadow-card);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.button:hover {
+  background: var(--surface-2);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  color: var(--ink);
+}
+
+.button:active {
+  transform: scale(0.97);
+}
+
+.icon {
+  flex: none;
+  color: var(--muted);
+  transition: color var(--dur-micro) var(--ease-out);
+}
+
+.button:hover .icon {
+  color: var(--accent);
+}
+
+@keyframes quote-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: none;
+  }
+}

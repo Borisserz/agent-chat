@@ -1,0 +1,339 @@
+/** Floating "Цитировать" action that appears over prose text selections inside .messages. */
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+} from "react";
+import { computeQuotePopoverCoords } from "../lib/quoteText";
+import styles from "./QuotePopover.module.css";
+
+type Props = {
+  messagesRef: RefObject<HTMLDivElement | null>;
+  chatKey: string | null;
+  enabled: boolean;
+  onQuote: (selectedText: string) => void;
+};
+
+type PopoverState = {
+  text: string;
+  top: number;
+  left: number;
+  placement: "above" | "below";
+};
+
+const POPOVER_FALLBACK_WIDTH = 112;
+const POPOVER_FALLBACK_HEIGHT = 30;
+const SELECTION_DEBOUNCE_MS = 110;
+
+const EXCLUDED_SELECTOR = [
+  "input",
+  "textarea",
+  "button",
+  "summary",
+  ".msg-actions",
+  ".md-code-head",
+  ".msg-intent-summary",
+  ".msg-attachments",
+  ".msg-error-block",
+  ".empty-hero",
+].join(", ");
+
+const CONTENT_SELECTOR = ".msg-md, .msg-body";
+
+function closestElement(node: Node | null): Element | null {
+  if (!node) return null;
+  return node instanceof Element ? node : node.parentElement;
+}
+
+function isQuotableEndpoint(node: Node | null, root: HTMLElement): boolean {
+  const el = closestElement(node);
+  if (!el || !root.contains(el)) return false;
+  if (el.closest(EXCLUDED_SELECTOR)) return false;
+  return Boolean(el.closest(CONTENT_SELECTOR));
+}
+
+function readSelectionRect(range: Range): DOMRect | null {
+  const rect = range.getBoundingClientRect();
+  if (rect.width > 0 || rect.height > 0) return rect;
+  const rects = range.getClientRects();
+  return rects.length > 0 ? rects[0] : null;
+}
+
+function QuoteGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      width={13}
+      height={13}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.6-1.5 4.4-4 5M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.6-1.5 4.4-4 5"
+      />
+    </svg>
+  );
+}
+
+export const QuotePopover = memo(function QuotePopover({
+  messagesRef,
+  chatKey,
+  enabled,
+  onQuote,
+}: Props) {
+  const [popover, setPopover] = useState<PopoverState | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const pointerSelectingRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const onQuoteRef = useRef(onQuote);
+  onQuoteRef.current = onQuote;
+
+  const clearTimers = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const dismiss = useCallback(() => {
+    clearTimers();
+    setPopover(null);
+  }, [clearTimers]);
+
+  const evaluateSelection = useCallback(() => {
+    const root = messagesRef.current;
+    if (!enabled || !root) {
+      setPopover(null);
+      return;
+    }
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setPopover(null);
+      return;
+    }
+    const rawText = selection.toString();
+    if (!rawText.trim()) {
+      setPopover(null);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (
+      !isQuotableEndpoint(range.startContainer, root) ||
+      !isQuotableEndpoint(range.endContainer, root)
+    ) {
+      setPopover(null);
+      return;
+    }
+    const rect = readSelectionRect(range);
+    if (!rect) {
+      setPopover(null);
+      return;
+    }
+    const containerRect = root.getBoundingClientRect();
+    // Hide if the selected text is scrolled completely outside the visible messages viewport.
+    if (rect.bottom < containerRect.top || rect.top > containerRect.bottom) {
+      setPopover(null);
+      return;
+    }
+    const measuredWidth = popoverRef.current?.offsetWidth || POPOVER_FALLBACK_WIDTH;
+    const measuredHeight = popoverRef.current?.offsetHeight || POPOVER_FALLBACK_HEIGHT;
+    const coords = computeQuotePopoverCoords({
+      selectionRect: {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        width: rect.width,
+      },
+      containerRect: {
+        top: containerRect.top,
+        bottom: containerRect.bottom,
+        left: containerRect.left,
+        right: containerRect.right,
+      },
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      popoverSize: {
+        width: measuredWidth,
+        height: measuredHeight,
+      },
+    });
+    setPopover({
+      text: rawText,
+      top: coords.top,
+      left: coords.left,
+      placement: coords.placement,
+    });
+  }, [enabled, messagesRef]);
+
+  useEffect(() => {
+    dismiss();
+  }, [chatKey, enabled, dismiss]);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const scheduleEval = (delayMs: number) => {
+      clearTimers();
+      if (delayMs === 0) {
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          evaluateSelection();
+        });
+      } else {
+        debounceTimerRef.current = window.setTimeout(() => {
+          debounceTimerRef.current = null;
+          evaluateSelection();
+        }, delayMs);
+      }
+    };
+
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && popoverRef.current?.contains(target)) {
+        return;
+      }
+      const root = messagesRef.current;
+      if (target && root?.contains(target)) {
+        pointerSelectingRef.current = true;
+      }
+      dismiss();
+    };
+
+    const onMouseUp = (event: MouseEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && popoverRef.current?.contains(target)) {
+        pointerSelectingRef.current = false;
+        return;
+      }
+      const wasSelecting = pointerSelectingRef.current;
+      pointerSelectingRef.current = false;
+      const root = messagesRef.current;
+      if (wasSelecting || (target && root?.contains(target))) {
+        scheduleEval(0);
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Escape") return;
+      if (
+        event.shiftKey ||
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowRight" ||
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
+        event.key === "Home" ||
+        event.key === "End"
+      ) {
+        scheduleEval(0);
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        dismiss();
+      }
+    };
+
+    const onSelectionChange = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.toString().trim()) {
+        dismiss();
+        return;
+      }
+      if (pointerSelectingRef.current) return;
+      scheduleEval(SELECTION_DEBOUNCE_MS);
+    };
+
+    const onScrollOrResize = () => {
+      dismiss();
+    };
+
+    const root = messagesRef.current;
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("selectionchange", onSelectionChange);
+    root?.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize);
+
+    return () => {
+      clearTimers();
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      root?.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [enabled, messagesRef, clearTimers, dismiss, evaluateSelection]);
+
+  const triggerQuote = useCallback(() => {
+    const liveText = window.getSelection()?.toString() ?? "";
+    const chosen = liveText.trim() ? liveText : popover?.text ?? "";
+    if (!chosen.trim()) {
+      dismiss();
+      return;
+    }
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+    onQuoteRef.current(chosen);
+  }, [dismiss, popover?.text]);
+
+  const handleQuoteMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      // Prevent mouseDown from collapsing the active selection before reading it.
+      event.preventDefault();
+      event.stopPropagation();
+      triggerQuote();
+    },
+    [triggerQuote],
+  );
+
+  if (!popover) return null;
+
+  return (
+    <div
+      ref={popoverRef}
+      className={styles.popover}
+      data-placement={popover.placement}
+      style={{ top: `${popover.top}px`, left: `${popover.left}px` }}
+      role="toolbar"
+      aria-label="Действия с выделенным текстом"
+    >
+      <button
+        type="button"
+        className={styles.button}
+        onMouseDown={handleQuoteMouseDown}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            triggerQuote();
+          }
+        }}
+        title="Цитировать выделенный текст"
+      >
+        <QuoteGlyph className={styles.icon} />
+        <span>Цитировать</span>
+      </button>
+    </div>
+  );
+});

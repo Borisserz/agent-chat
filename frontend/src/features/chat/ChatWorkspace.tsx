@@ -24,6 +24,8 @@ import { ChatDocumentsDrawer } from "./components/ChatDocumentsDrawer";
 import { ChatMessages } from "./components/ChatMessages";
 import { DocumentPreviewDialog } from "../../shared/documents";
 import { GenerationBanner } from "./components/GenerationBanner";
+import { QuotePopover } from "./components/QuotePopover";
+import { ThreadFindBar } from "./components/ThreadFindBar";
 import { ThreadJumpRail } from "./components/ThreadJumpRail";
 import { useAutoResize } from "./hooks/useAutoResize";
 import { useChatScroll } from "./hooks/useChatScroll";
@@ -32,6 +34,7 @@ import {
   formatAllowedExtensionsLabel,
   getAllAllowedUploadExtensions,
 } from "./lib/documents";
+import { appendQuoteToDraft, appendReusePrompt } from "./lib/quoteText";
 import { Sidebar, type SidebarFooterConfig } from "./sidebar/Sidebar";
 import { SidebarActionsProvider } from "./sidebar/SidebarActionsContext";
 
@@ -150,18 +153,44 @@ export function ChatWorkspace({
     chatRef.current?.focus();
   }, [workspace.startNewChat]);
 
+  const focusComposerEnd = useCallback(() => {
+    if (reuseRafRef.current !== null) {
+      window.cancelAnimationFrame(reuseRafRef.current);
+    }
+    reuseRafRef.current = window.requestAnimationFrame(() => {
+      reuseRafRef.current = null;
+      const el = chatRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  }, []);
+
   const handleReusePrompt = useCallback(
     (text: string) => {
-      workspace.setDraft(text);
-      if (reuseRafRef.current !== null) {
-        window.cancelAnimationFrame(reuseRafRef.current);
-      }
-      reuseRafRef.current = window.requestAnimationFrame(() => {
-        reuseRafRef.current = null;
-        chatRef.current?.focus();
-      });
+      workspace.setDraft((prev) => appendReusePrompt(prev, text));
+      focusComposerEnd();
     },
-    [workspace.setDraft],
+    [workspace.setDraft, focusComposerEnd],
+  );
+
+  const handleQuoteSelection = useCallback(
+    (selectedText: string) => {
+      workspace.setDraft((prev) => appendQuoteToDraft(prev, selectedText));
+      focusComposerEnd();
+    },
+    [workspace.setDraft, focusComposerEnd],
+  );
+
+  const handleFindJump = useCallback(
+    (messageId: string | null, needsPulse: boolean) => {
+      stickBottom.current = false;
+      if (needsPulse && messageId) {
+        workspace.focusMessage(messageId);
+      }
+    },
+    [workspace.focusMessage],
   );
 
   const generatingSet = useMemo(() => new Set(workspace.busyChatIds), [workspace.busyChatIds]);
@@ -402,14 +431,27 @@ export function ChatWorkspace({
 
             <div className="chat-stage">
               <WinterGarland streaming={workspace.composerBusy} placement="chat" />
+              <ThreadFindBar
+                messagesRef={messagesRef}
+                msgs={workspace.msgs}
+                chatKey={workspace.activeChatId}
+                onJumpToMatch={handleFindJump}
+              />
               <ChatMessages
                 msgs={workspace.msgs}
                 messagesRef={messagesRef}
+                busy={workspace.composerBusy}
                 focusMessageId={workspace.focusMessageId}
                 onFocusComplete={workspace.clearFocusMessage}
                 onReusePrompt={handleReusePrompt}
-                onRetry={handleReusePrompt}
+                onRetry={workspace.retryPrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
+              />
+              <QuotePopover
+                messagesRef={messagesRef}
+                chatKey={workspace.activeChatId}
+                enabled={!isEmptyHome}
+                onQuote={handleQuoteSelection}
               />
 
               <ThreadJumpRail msgs={workspace.msgs} messagesRef={messagesRef} />

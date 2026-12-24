@@ -1,6 +1,6 @@
 /** Facade composing chat history, folders, streaming session, draft, and initial load. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { chatApi, folderApi } from "../../../api";
 import { useAppConfig } from "../../../shared/providers/AppConfigProvider";
 import { useToast } from "../../../shared/providers/ToastProvider";
@@ -17,6 +17,11 @@ import {
   isImageDocument,
   summarizeDocumentContext,
 } from "../lib/documents";
+import {
+  clearChatDraft,
+  loadChatDraft,
+  saveChatDraft,
+} from "../lib/draftStorage";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
@@ -30,7 +35,9 @@ export function useChatWorkspace(userId: string | null) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 1024,
   );
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState(() => loadChatDraft(null, { userId }));
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
@@ -50,6 +57,33 @@ export function useChatWorkspace(userId: string | null) {
   const msgsRef = useRef(history.msgs);
   msgsRef.current = history.msgs;
   const activeChatIdRef = history.activeChatIdRef;
+
+  const resolveDraftOwner = useCallback(
+    (chatId: string | null): string | null =>
+      chatId && ephemeralChatIdRef.current === chatId ? null : chatId,
+    [],
+  );
+
+  const setDraft = useCallback<Dispatch<SetStateAction<string>>>(
+    (next) => {
+      setDraftState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        draftRef.current = resolved;
+        saveChatDraft(resolveDraftOwner(activeChatIdRef.current), resolved, { userId });
+        return resolved;
+      });
+    },
+    [activeChatIdRef, resolveDraftOwner, userId],
+  );
+
+  const restoreDraftForChat = useCallback(
+    (chatId: string | null) => {
+      const loaded = loadChatDraft(resolveDraftOwner(chatId), { userId });
+      draftRef.current = loaded;
+      setDraftState(loaded);
+    },
+    [resolveDraftOwner, userId],
+  );
 
   const folders = useChatFolders({
     showToast,
@@ -146,6 +180,11 @@ export function useChatWorkspace(userId: string | null) {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
         setSidebarCollapsed(true);
       }
+      const prevChatId = activeChatIdRef.current;
+      const isSwitchingChat = prevChatId !== item.id;
+      if (isSwitchingChat) {
+        saveChatDraft(resolveDraftOwner(prevChatId), draftRef.current, { userId });
+      }
       workspaceSwitchGenRef.current += 1;
       ensureChatPromiseRef.current = null;
       setCreatingChat(false);
@@ -154,8 +193,16 @@ export function useChatWorkspace(userId: string | null) {
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
       setFocusMessageId(target?.messageId ?? null);
+      if (isSwitchingChat) {
+        restoreDraftForChat(item.id);
+      }
       void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
-        if (!result) return;
+        if (!result) {
+          if (activeChatIdRef.current === null) {
+            restoreDraftForChat(null);
+          }
+          return;
+        }
         setContextTokens(result.contextTokens);
         if (result.needsDocumentsFetch) {
           void documents.refreshDocuments(result.chatId);
@@ -168,12 +215,16 @@ export function useChatWorkspace(userId: string | null) {
       });
     },
     [
+      activeChatIdRef,
       documents.clearForChatSwitch,
       documents.refreshDocuments,
       documents.replaceChatDocuments,
       history.openChat,
+      resolveDraftOwner,
+      restoreDraftForChat,
       session.attach,
       session.getLiveChat,
+      userId,
     ],
   );
 
@@ -199,7 +250,9 @@ export function useChatWorkspace(userId: string | null) {
       startNewChatRef.current();
       setHistory([]);
       setFolders([]);
-      setDraft("");
+      const loadedDraft = loadChatDraft(null, { userId });
+      draftRef.current = loadedDraft;
+      setDraftState(loadedDraft);
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
     }
@@ -231,18 +284,20 @@ export function useChatWorkspace(userId: string | null) {
     (chatId: string) => {
       history.deleteChat(chatId, (deletedChatId, wasActive) => {
         session.detach(deletedChatId);
+        clearChatDraft(deletedChatId, { userId });
         if (wasActive) {
           workspaceSwitchGenRef.current += 1;
           ensureChatPromiseRef.current = null;
           setCreatingChat(false);
           documents.clearForChatSwitch();
+          restoreDraftForChat(null);
           setContextTokens(null);
           setPreviewDoc(null);
           setDocsDrawerOpen(false);
         }
       });
     },
-    [documents.clearForChatSwitch, history.deleteChat, session.detach],
+    [documents.clearForChatSwitch, history.deleteChat, restoreDraftForChat, session.detach, userId],
   );
 
   const composerBusy = Boolean(
@@ -318,17 +373,26 @@ export function useChatWorkspace(userId: string | null) {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setSidebarCollapsed(true);
     }
+    const prevChatId = activeChatIdRef.current;
+    saveChatDraft(resolveDraftOwner(prevChatId), draftRef.current, { userId });
     workspaceSwitchGenRef.current += 1;
     ensureChatPromiseRef.current = null;
     setCreatingChat(false);
     documents.clearForChatSwitch();
     history.startNewChat();
-    setDraft("");
+    restoreDraftForChat(null);
     setFocusMessageId(null);
     setContextTokens(null);
     setPreviewDoc(null);
     setDocsDrawerOpen(false);
-  }, [documents.clearForChatSwitch, history.startNewChat]);
+  }, [
+    activeChatIdRef,
+    documents.clearForChatSwitch,
+    history.startNewChat,
+    resolveDraftOwner,
+    restoreDraftForChat,
+    userId,
+  ]);
 
   const requestDeleteDocument = useCallback(
     async (doc: DocumentPublic) => {
@@ -375,9 +439,54 @@ export function useChatWorkspace(userId: string | null) {
   );
 
   const clearFocusMessage = useCallback(() => setFocusMessageId(null), []);
+  const focusMessage = useCallback((messageId: string | null) => {
+    if (!messageId) return;
+    setFocusMessageId(null);
+    window.requestAnimationFrame(() => setFocusMessageId(messageId));
+  }, []);
   const toggleSidebar = useCallback(() => setSidebarCollapsed((c) => !c), []);
+  const handleSendFailed = useCallback(
+    (chatId: string, info?: { remainingMessages: number }) => {
+      const hasRemainingMsgs = info ? info.remainingMessages > 0 : msgsRef.current.length > 0;
+      if (
+        ephemeralChatIdRef.current === chatId &&
+        !hasRemainingMsgs &&
+        documents.allDocuments.length === 0 &&
+        documents.pending.length === 0
+      ) {
+        ephemeralChatIdRef.current = null;
+        if (activeChatIdRef.current === chatId) {
+          history.setActiveChatId(null);
+        }
+        void chatApi
+          .remove(chatId)
+          .catch(() => {})
+          .finally(() => {
+            void history.refreshHistory().catch(() => {});
+          });
+      }
+    },
+    [
+      activeChatIdRef,
+      documents.allDocuments.length,
+      documents.pending.length,
+      history.refreshHistory,
+      history.setActiveChatId,
+    ],
+  );
+  const handleUsage = useCallback(
+    (chatId: string, tokens: number) => {
+      if (activeChatIdRef.current === chatId) {
+        setContextTokens(tokens);
+      }
+    },
+    [activeChatIdRef],
+  );
   const send = useCallback(() => {
     setFocusMessageId(null);
+    const wasNewChat =
+      activeChatIdRef.current === null ||
+      ephemeralChatIdRef.current === activeChatIdRef.current;
     const readyDocs = documents.readyPending.map((item) => item.doc);
     const docIds = readyDocs.map((doc) => doc.id);
     void session.send(draft, {
@@ -386,47 +495,55 @@ export function useChatWorkspace(userId: string | null) {
       ensureChatId: ensureActiveChatId,
       onSent: (chatId) => {
         documents.promoteEphemeralChat(chatId);
+        if (wasNewChat) {
+          clearChatDraft(null, { userId });
+        }
+        clearChatDraft(chatId, { userId });
         if (docIds.length > 0) documents.markPendingSent(docIds);
       },
-      onSendFailed: (chatId, info) => {
-        const hasRemainingMsgs = info ? info.remainingMessages > 0 : msgsRef.current.length > 0;
-        if (
-          ephemeralChatIdRef.current === chatId &&
-          !hasRemainingMsgs &&
-          documents.allDocuments.length === 0 &&
-          documents.pending.length === 0
-        ) {
-          ephemeralChatIdRef.current = null;
-          if (activeChatIdRef.current === chatId) {
-            history.setActiveChatId(null);
-          }
-          void chatApi
-            .remove(chatId)
-            .catch(() => {})
-            .finally(() => {
-              void history.refreshHistory().catch(() => {});
-            });
-        }
-      },
-      onUsage: (chatId, tokens) => {
-        if (activeChatIdRef.current === chatId) {
-          setContextTokens(tokens);
-        }
-      },
+      onSendFailed: handleSendFailed,
+      onUsage: handleUsage,
     });
   }, [
     activeChatIdRef,
-    documents.allDocuments.length,
     documents.markPendingSent,
-    documents.pending.length,
     documents.promoteEphemeralChat,
     documents.readyPending,
     draft,
     ensureActiveChatId,
-    history.refreshHistory,
-    history.setActiveChatId,
+    handleSendFailed,
+    handleUsage,
     session.send,
+    userId,
   ]);
+  const retryPrompt = useCallback(
+    (promptText: string) => {
+      const trimmed = promptText.trim();
+      if (!trimmed || composerBusy || creatingChat) return;
+      if (activeChatIdRef.current && session.isChatBusy(activeChatIdRef.current)) return;
+      setFocusMessageId(null);
+      void session.send(trimmed, {
+        preserveDraft: true,
+        ensureChatId: ensureActiveChatId,
+        onSent: (chatId) => {
+          documents.promoteEphemeralChat(chatId);
+        },
+        onSendFailed: handleSendFailed,
+        onUsage: handleUsage,
+      });
+    },
+    [
+      activeChatIdRef,
+      composerBusy,
+      creatingChat,
+      documents.promoteEphemeralChat,
+      ensureActiveChatId,
+      handleSendFailed,
+      handleUsage,
+      session.isChatBusy,
+      session.send,
+    ],
+  );
   const stopActive = useCallback(
     () => session.stop(history.activeChatId),
     [history.activeChatId, session.stop],
@@ -451,6 +568,7 @@ export function useChatWorkspace(userId: string | null) {
     effectiveMaxDocTokens,
     maxVisionImages,
     focusMessageId,
+    focusMessage,
     clearFocusMessage,
     overLimit,
     canSend,
@@ -462,6 +580,7 @@ export function useChatWorkspace(userId: string | null) {
     requestDeleteDocument,
     startNewChat,
     send,
+    retryPrompt,
     stopActive,
     stopChat: session.stop,
     chatHandlers,

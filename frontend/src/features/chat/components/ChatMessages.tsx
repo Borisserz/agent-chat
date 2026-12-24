@@ -11,6 +11,7 @@ import { AttachmentChip } from "../../../shared/documents";
 type Props = {
   msgs: ChatMsg[];
   messagesRef: RefObject<HTMLDivElement | null>;
+  busy?: boolean;
   focusMessageId?: string | null;
   onFocusComplete?: () => void;
   onCopied?: () => void;
@@ -24,6 +25,7 @@ type RowProps = {
   animateEnter: boolean;
   isLastBot: boolean;
   focused: boolean;
+  busy: boolean;
   prevUserText: string | null;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
@@ -32,21 +34,30 @@ type RowProps = {
 };
 
 const USER_COLLAPSE_LIMIT = 600;
+const FOCUS_HIGHLIGHT_MS = 1800;
 
 const ChatMessageRow = memo(function ChatMessageRow({
   msg,
   animateEnter,
   isLastBot,
   focused,
+  busy,
   prevUserText,
   onCopied,
   onReusePrompt,
   onRetry,
   onPreviewDocument,
 }: RowProps) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const userCollapseIntent = msg.role === "user" && msg.text.length > USER_COLLAPSE_LIMIT;
   const hasText = msg.text.trim().length > 0;
   const attachments = msg.attachments ?? [];
+
+  useEffect(() => {
+    if (focused && detailsRef.current && !detailsRef.current.open) {
+      detailsRef.current.open = true;
+    }
+  }, [focused]);
 
   return (
     <div
@@ -74,7 +85,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           ) : null}
           {hasText ? (
             userCollapseIntent ? (
-              <details className="msg-intent-fold">
+              <details ref={detailsRef} className="msg-intent-fold">
                 <summary className="msg-intent-summary">
                   <span className="msg-intent-head">
                     <IconChevron size={13} className="msg-intent-chev" />
@@ -133,6 +144,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 <button
                   type="button"
                   className="msg-retry-btn"
+                  disabled={busy}
                   onClick={() => onRetry(prevUserText)}
                 >
                   <IconRotateCcw size={13} />
@@ -164,6 +176,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
 export const ChatMessages = memo(function ChatMessages({
   msgs,
   messagesRef,
+  busy = false,
   focusMessageId = null,
   onFocusComplete,
   onCopied,
@@ -221,12 +234,16 @@ export const ChatMessages = memo(function ChatMessages({
     const node = root?.querySelector(`[data-msg-id="${CSS.escape(focusMessageId)}"]`);
     if (node instanceof HTMLElement) {
       scrolledFocusIdRef.current = focusMessageId;
+      const fold = node.querySelector("details.msg-intent-fold");
+      if (fold instanceof HTMLDetailsElement && !fold.open) {
+        fold.open = true;
+      }
       node.scrollIntoView({ block: "center", behavior: "smooth" });
       if (onFocusCompleteRef.current) {
         focusTimerRef.current = window.setTimeout(() => {
           focusTimerRef.current = null;
           onFocusCompleteRef.current?.();
-        }, 600);
+        }, FOCUS_HIGHLIGHT_MS);
       }
     }
   }, [focusMessageId, msgs, messagesRef]);
@@ -260,6 +277,7 @@ export const ChatMessages = memo(function ChatMessages({
             animateEnter={freshIds.has(m.id)}
             isLastBot={m.role === "bot" && idx === lastBotIdx}
             focused={m.id === focusMessageId}
+            busy={busy}
             prevUserText={prevUserText}
             onCopied={onCopied}
             onReusePrompt={onReusePrompt}

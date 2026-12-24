@@ -1,0 +1,147 @@
+/* Floating in-thread find pill pinned top-right of .desk + CSS Custom Highlight styles. */
+
+:global(::highlight(thread-find)) {
+  background-color: color-mix(in srgb, var(--warn) 28%, transparent);
+  color: inherit;
+}
+
+:global(::highlight(thread-find-active)) {
+  background-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  color: inherit;
+}
+
+.bar {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.85rem;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100% - 1.7rem);
+  height: 36px;
+  padding: 0 0.32rem 0 0.62rem;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--sheet) 94%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  box-shadow: var(--inset-highlight, none), var(--shadow-card);
+  animation: find-bar-in var(--dur-fast) var(--ease-out) both;
+}
+
+.bar:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border-strong));
+  box-shadow: var(--inset-highlight, none), var(--shadow-sheet-focus);
+}
+
+.searchIcon {
+  flex: none;
+  color: var(--muted);
+}
+
+.input {
+  width: 11.5rem;
+  min-width: 6rem;
+  max-width: 16rem;
+  height: 100%;
+  padding: 0 0.25rem;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.84rem;
+  line-height: 1.3;
+}
+
+.input::placeholder {
+  color: var(--muted-2);
+}
+
+.input:focus,
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.counter {
+  flex: none;
+  padding: 0 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.counterEmpty {
+  color: var(--muted-2);
+}
+
+.divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 0.1rem;
+  background: var(--rule);
+  flex: none;
+}
+
+.navBtn {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.navBtn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.navBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@keyframes find-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .bar {
+    left: 0.65rem;
+    right: 0.65rem;
+    max-width: none;
+  }
+
+  .input {
+    flex: 1;
+    width: auto;
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+  }
+}

@@ -33,6 +33,7 @@ export type ChatStreamApi = {
 export type SendMessageOptions = {
   documentIds?: string[];
   attachments?: DocumentPublic[];
+  preserveDraft?: boolean;
   ensureChatId?: () => Promise<string | null>;
   onSent?: (chatId: string) => void;
   onSendFailed?: (chatId: string, info?: { remainingMessages: number }) => void;
@@ -407,7 +408,9 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       try {
         const response = await deps.api.send(payload, controller.signal);
         if (isCurrentRun(chatId, controller) && deps.getActiveChatId() === chatId) {
-          deps.clearDraft();
+          if (!options?.preserveDraft) {
+            deps.clearDraft();
+          }
           options?.onSent?.(chatId);
         }
         deps.persistChatTurn(chatId, titleSource);
