@@ -55,6 +55,7 @@ from app.services.messages import (
 )
 from app.services.model_context import fill_missing_context_lengths
 from app.services.provider import list_provider_models, test_provider_model
+from app.services.retention import purge_chat
 from app.services.saved_models import (
     add_saved_model,
     delete_saved_model,
@@ -235,6 +236,24 @@ async def admin_restore_chat(
         return AdminChatPublic.model_validate(chat).model_copy(
             update={"document_count": doc_counts.get(chat.id, 0)}
         )
+
+
+@router.delete("/chats/{chat_id}", status_code=204)
+async def admin_delete_chat(
+    chat_id: uuid.UUID,
+    request: Request,
+    _admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+    hub: GenerationHub = Depends(get_generation_hub),
+) -> None:
+    chat = await get_chat_by_id(db, chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Чат не найден")
+    await db.rollback()
+    await hub.stop(chat_id)
+    checkpointer = getattr(request.app.state, "checkpointer", None)
+    if not await purge_chat(chat_id, checkpointer):
+        raise HTTPException(status_code=404, detail="Чат не найден")
 
 
 @router.get("/usage", response_model=AdminUsagePublic)

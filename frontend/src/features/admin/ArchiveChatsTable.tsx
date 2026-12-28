@@ -20,12 +20,14 @@ type Props = {
   loading: boolean;
   error: string | null;
   restoringId: string | null;
+  deletingId: string | null;
   onChatQueryChange: (value: string) => void;
   onFilterChange: (filter: ArchiveChatFilter) => void;
   onBack: () => void;
   onRetry: () => void;
   onSelectChat: (chatId: string) => void;
   onRestore: (chatId: string) => void;
+  onDelete: (chat: AdminChat) => void;
 };
 
 export function ArchiveChatsTable({
@@ -37,12 +39,14 @@ export function ArchiveChatsTable({
   loading,
   error,
   restoringId,
+  deletingId,
   onChatQueryChange,
   onFilterChange,
   onBack,
   onRetry,
   onSelectChat,
   onRestore,
+  onDelete,
 }: Props) {
   const activeCount = chats.filter((c) => !c.deleted_at).length;
   const archivedCount = chats.length - activeCount;
@@ -158,11 +162,20 @@ export function ArchiveChatsTable({
                           type="button"
                           className="admin-row-btn"
                           onClick={() => onRestore(chat.id)}
-                          disabled={restoringId === chat.id}
+                          disabled={restoringId === chat.id || deletingId === chat.id}
                         >
                           {restoringId === chat.id ? "…" : "Восстановить"}
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        className="admin-row-btn is-danger"
+                        onClick={() => onDelete(chat)}
+                        disabled={restoringId === chat.id || deletingId === chat.id}
+                        aria-label={`Удалить чат «${chat.title}»`}
+                      >
+                        {deletingId === chat.id ? "…" : "Удалить"}
+                      </button>
                       <button
                         type="button"
                         className="admin-row-btn"

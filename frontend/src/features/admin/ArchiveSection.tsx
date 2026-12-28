@@ -24,6 +24,8 @@ export function ArchiveSection({ onError, initialUserId = null }: Props) {
         onBackUsers={archive.backToUsers}
         onBackChats={archive.backToChats}
         onRestore={(chatId) => void archive.restoreChat(chatId)}
+        deleting={archive.deletingId === archive.detail?.id}
+        onDelete={(chat) => void archive.deleteChat(chat)}
         onRetry={archive.reloadChat}
       />
     );
@@ -46,6 +48,8 @@ export function ArchiveSection({ onError, initialUserId = null }: Props) {
         onRetry={archive.reloadChats}
         onSelectChat={archive.selectChat}
         onRestore={(chatId) => void archive.restoreChat(chatId)}
+        deletingId={archive.deletingId}
+        onDelete={(chat) => void archive.deleteChat(chat)}
       />
     );
   }

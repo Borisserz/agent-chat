@@ -207,25 +207,39 @@ export function useChatHistory({ userId, showToast }: Deps) {
     [refreshHistory, showToast],
   );
 
+  const dropChat = useCallback(
+    (chatId: string, onDeleted?: (deletedChatId: string, wasActive: boolean) => void) => {
+      refreshSeqRef.current += 1;
+      const wasActive = activeChatIdRef.current === chatId;
+      onDeleted?.(chatId, wasActive);
+      setHistory((prev) => prev.filter((item) => item.id !== chatId));
+      if (wasActive) {
+        startNewChat();
+      }
+    },
+    [startNewChat],
+  );
+
+  const dropRemovedChat = useCallback(
+    (chatId: string, onDeleted?: (deletedChatId: string, wasActive: boolean) => void) => {
+      const known =
+        activeChatIdRef.current === chatId || historyRef.current.some((item) => item.id === chatId);
+      if (known) dropChat(chatId, onDeleted);
+    },
+    [dropChat],
+  );
+
   const deleteChat = useCallback(
     (chatId: string, onDeleted?: (deletedChatId: string, wasActive: boolean) => void) => {
       void chatApi
         .remove(chatId)
-        .then(() => {
-          refreshSeqRef.current += 1;
-          const wasActive = activeChatIdRef.current === chatId;
-          onDeleted?.(chatId, wasActive);
-          setHistory((prev) => prev.filter((item) => item.id !== chatId));
-          if (wasActive) {
-            startNewChat();
-          }
-        })
+        .then(() => dropChat(chatId, onDeleted))
         .catch((err) => {
           showToast(getErrorMessage(err, "Не удалось удалить чат"), "warn", 3200);
           void refreshHistory().catch(() => {});
         });
     },
-    [refreshHistory, showToast, startNewChat],
+    [dropChat, refreshHistory, showToast],
   );
 
   const clearFolderFromHistory = useCallback((folderId: string) => {
@@ -244,6 +258,7 @@ export function useChatHistory({ userId, showToast }: Deps) {
     setMsgs,
     chatTitle,
     refreshHistory,
+    dropRemovedChat,
     openChat,
     startNewChat,
     persistChatTurn,

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { chatApi, folderApi } from "../../../api";
+import { onChatRemoved } from "../../../core/chatEvents";
 import { useAppConfig } from "../../../shared/providers/AppConfigProvider";
 import { useToast } from "../../../shared/providers/ToastProvider";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
@@ -311,25 +312,34 @@ export function useChatWorkspace(userId: string | null) {
     };
   }, [userId, setFolders, setHistory]);
 
-  const deleteChat = useCallback(
-    (chatId: string) => {
-      history.deleteChat(chatId, (deletedChatId, wasActive) => {
-        session.detach(deletedChatId);
-        clearChatDraft(deletedChatId, { userId });
-        clearChatQuote(deletedChatId, { userId });
-        if (wasActive) {
-          workspaceSwitchGenRef.current += 1;
-          ensureChatPromiseRef.current = null;
-          setCreatingChat(false);
-          documents.clearForChatSwitch();
-          restoreDraftForChat(null);
-          setContextTokens(null);
-          setPreviewDoc(null);
-          setDocsDrawerOpen(false);
-        }
-      });
+  const handleChatDeleted = useCallback(
+    (deletedChatId: string, wasActive: boolean) => {
+      session.detach(deletedChatId);
+      clearChatDraft(deletedChatId, { userId });
+      clearChatQuote(deletedChatId, { userId });
+      if (wasActive) {
+        workspaceSwitchGenRef.current += 1;
+        ensureChatPromiseRef.current = null;
+        setCreatingChat(false);
+        documents.clearForChatSwitch();
+        restoreDraftForChat(null);
+        setContextTokens(null);
+        setPreviewDoc(null);
+        setDocsDrawerOpen(false);
+      }
     },
-    [documents.clearForChatSwitch, history.deleteChat, restoreDraftForChat, session.detach, userId],
+    [documents.clearForChatSwitch, restoreDraftForChat, session.detach, userId],
+  );
+
+  const deleteChat = useCallback(
+    (chatId: string) => history.deleteChat(chatId, handleChatDeleted),
+    [handleChatDeleted, history.deleteChat],
+  );
+
+  const dropRemovedChat = history.dropRemovedChat;
+  useEffect(
+    () => onChatRemoved((chatId) => dropRemovedChat(chatId, handleChatDeleted)),
+    [dropRemovedChat, handleChatDeleted],
   );
 
   const composerBusy = Boolean(

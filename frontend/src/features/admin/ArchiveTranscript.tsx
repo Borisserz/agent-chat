@@ -23,9 +23,11 @@ type Props = {
   loading: boolean;
   error: string | null;
   restoring: boolean;
+  deleting: boolean;
   onBackUsers: () => void;
   onBackChats: () => void;
   onRestore: (chatId: string) => void;
+  onDelete: (chat: AdminChatDetail) => void;
   onRetry: () => void;
 };
 
@@ -44,9 +46,11 @@ export function ArchiveTranscript({
   loading,
   error,
   restoring,
+  deleting,
   onBackUsers,
   onBackChats,
   onRestore,
+  onDelete,
   onRetry,
 }: Props) {
   const showToast = useToast();
@@ -112,12 +116,22 @@ export function ArchiveTranscript({
               copiedLabel="Скопировано"
             />
           ) : null}
+          {detail ? (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => onDelete(detail)}
+              disabled={restoring || deleting}
+            >
+              {deleting ? "Удаляю…" : "Удалить"}
+            </Button>
+          ) : null}
           {detail?.deleted_at ? (
             <Button
               variant="primary"
               size="sm"
               onClick={() => onRestore(detail.id)}
-              disabled={restoring}
+              disabled={restoring || deleting}
             >
               {restoring ? "Восстанавливаю…" : "Восстановить"}
             </Button>

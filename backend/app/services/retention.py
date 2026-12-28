@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,6 +21,30 @@ from app.services.documents.storage import get_document_storage
 logger = logging.getLogger(__name__)
 
 
+async def _purge_chat_artifacts(chat_id: uuid.UUID, checkpointer: Any | None) -> None:
+    try:
+        await asyncio.to_thread(get_document_storage().delete_prefix, str(chat_id))
+    except Exception:
+        logger.exception("Failed to delete uploaded documents for purged chat %s", chat_id)
+    if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
+        try:
+            await checkpointer.adelete_thread(str(chat_id))
+        except Exception:
+            logger.exception("Failed to delete checkpoints for purged chat %s", chat_id)
+
+
+async def purge_chat(chat_id: uuid.UUID, checkpointer: Any | None = None) -> bool:
+    """Permanently delete a chat with its messages, files, and checkpoints."""
+    async with chat_advisory_lock(chat_id):
+        async with AsyncSessionLocal() as db:
+            chat = await db.get(Chat, chat_id)
+            if chat is None:
+                return False
+            await delete_user_chat(db, chat)
+        await _purge_chat_artifacts(chat_id, checkpointer)
+    return True
+
+
 async def purge_expired_deleted_chats(checkpointer: Any | None = None) -> int:
     settings = get_runtime()
     cutoff = datetime.now(timezone.utc) - timedelta(days=settings.deleted_chat_retention_days)
@@ -35,15 +60,7 @@ async def purge_expired_deleted_chats(checkpointer: Any | None = None) -> int:
                 if chat is None or chat.deleted_at is None or chat.deleted_at >= cutoff:
                     continue
                 await delete_user_chat(db, chat)
-            try:
-                await asyncio.to_thread(get_document_storage().delete_prefix, str(chat_id))
-            except Exception:
-                logger.exception("Failed to delete uploaded documents for purged chat %s", chat_id)
-            if checkpointer is not None and hasattr(checkpointer, "adelete_thread"):
-                try:
-                    await checkpointer.adelete_thread(str(chat_id))
-                except Exception:
-                    logger.exception("Failed to delete checkpoints for purged chat %s", chat_id)
+            await _purge_chat_artifacts(chat_id, checkpointer)
             purged += 1
     return purged
 

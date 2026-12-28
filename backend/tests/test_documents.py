@@ -753,6 +753,50 @@ def test_purge_deletes_uploaded_files_on_disk(
     assert not (upload_dir / chat_id).exists()
 
 
+def test_admin_permanently_deletes_chat(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+) -> None:
+    client, _, upload_dir = doc_client
+    _signup(client, "hard-del-owner")
+    chat_ids = []
+    for _ in range(2):
+        chat_id = client.post("/api/chats", json={}).json()["id"]
+        up = client.post(
+            f"/api/chats/{chat_id}/documents",
+            files={"file": ("bye.txt", b"temporary file", "text/plain")},
+        )
+        assert up.status_code == 201
+        chat_ids.append(chat_id)
+    archived_id, active_id = chat_ids
+    assert client.delete(f"/api/chats/{archived_id}").status_code == 204
+    assert client.delete(f"/api/admin/chats/{archived_id}").status_code == 403
+    assert (upload_dir / archived_id).is_dir()
+
+    client.post("/api/auth/signout")
+    admin = _signup(client, "hard-del-admin")
+    _promote_admin(admin["email"])
+
+    deleted_threads: list[str] = []
+
+    class FakeCheckpointer:
+        async def adelete_thread(self, thread_id: str) -> None:
+            deleted_threads.append(thread_id)
+
+    app = client.app
+    original = app.state.checkpointer
+    app.state.checkpointer = FakeCheckpointer()
+    try:
+        for chat_id in chat_ids:
+            assert client.delete(f"/api/admin/chats/{chat_id}").status_code == 204
+            assert client.get(f"/api/admin/chats/{chat_id}").status_code == 404
+            assert client.delete(f"/api/admin/chats/{chat_id}").status_code == 404
+            assert _count_docs_in_db(chat_id) == 0
+            assert not (upload_dir / chat_id).exists()
+    finally:
+        app.state.checkpointer = original
+    assert deleted_threads == [archived_id, active_id]
+
+
 async def test_build_graph_injects_document_system_message_without_checkpointing() -> None:
     received_prompts: list[list[Any]] = []
 

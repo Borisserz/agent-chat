@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../api";
+import { notifyChatRemoved } from "../../core/chatEvents";
 import { getErrorMessage } from "../../core/errors";
 import { useAsyncResource } from "../../shared/hooks/useAsyncResource";
 import { useToast } from "../../shared/providers/ToastProvider";
+import { useConfirm } from "../../shared/ui/ConfirmModal";
 import type { AdminChat, AdminChatDetail, AdminUser } from "../../types/admin";
 import type { ArchiveChatFilter } from "./ArchiveChatsTable";
 
@@ -18,12 +20,14 @@ export function useAdminArchive(
 ) {
   const { initialUserId = null } = options;
   const showToast = useToast();
+  const confirm = useConfirm();
   const [selectedUserId, setSelectedUserId] = useState<string | null>(initialUserId);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [chatQuery, setChatQuery] = useState("");
   const [chatFilter, setChatFilter] = useState<ArchiveChatFilter>("all");
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
@@ -116,7 +120,7 @@ export function useAdminArchive(
 
   const restoreChat = useCallback(
     async (chatId: string) => {
-      if (restoringId) return;
+      if (restoringId || deletingId) return;
       setRestoringId(chatId);
       onError(null);
       try {
@@ -149,7 +153,56 @@ export function useAdminArchive(
         }
       }
     },
-    [chatsRes.setData, detailRes.setData, onError, restoringId, showToast, usersRes.setData],
+    [
+      chatsRes.setData,
+      deletingId,
+      detailRes.setData,
+      onError,
+      restoringId,
+      showToast,
+      usersRes.setData,
+    ],
+  );
+
+  const deleteChat = useCallback(
+    async (chat: Pick<AdminChat, "id" | "title">) => {
+      if (deletingId || restoringId) return;
+      const ok = await confirm({
+        title: "Удалить чат навсегда?",
+        eyebrow: "Администрирование",
+        message: `«${chat.title}» будет удалён вместе с сообщениями и файлами. Восстановить его будет нельзя.`,
+        confirmLabel: "Удалить",
+        danger: true,
+      });
+      if (!ok || !mountedRef.current) return;
+      setDeletingId(chat.id);
+      onError(null);
+      try {
+        await adminApi.deleteChat(chat.id);
+        notifyChatRemoved(chat.id);
+        if (!mountedRef.current) return;
+        chatsRes.setData((rows) => (rows ?? []).filter((row) => row.id !== chat.id));
+        setSelectedChatId((current) => (current === chat.id ? null : current));
+        showToast("Чат удалён", "ok", 2200);
+        try {
+          const nextUsers = await adminApi.users();
+          if (mountedRef.current) {
+            usersRes.setData(nextUsers);
+          }
+        } catch {
+          // Delete succeeded; ignore secondary counter refresh failure.
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          onError(getErrorMessage(err, "Не удалось удалить чат"));
+        }
+      } finally {
+        if (mountedRef.current) {
+          setDeletingId(null);
+        }
+      }
+    },
+    [chatsRes.setData, confirm, deletingId, onError, restoringId, showToast, usersRes.setData],
   );
 
   const backToUsers = useCallback(() => {
@@ -189,6 +242,7 @@ export function useAdminArchive(
     chatsError,
     transcriptError,
     restoringId,
+    deletingId,
     reloadUsers: usersRes.reload,
     reloadChats: chatsRes.reload,
     reloadChat: detailRes.reload,
@@ -197,5 +251,6 @@ export function useAdminArchive(
     backToUsers,
     backToChats,
     restoreChat,
+    deleteChat,
   };
 }

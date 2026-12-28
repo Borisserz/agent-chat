@@ -33,6 +33,10 @@ export const adminApi = {
     apiJson<AdminChat>(`/api/admin/chats/${encodeURIComponent(chatId)}/restore`, {
       method: "POST",
     }),
+  deleteChat: (chatId: string) =>
+    apiJson<void>(`/api/admin/chats/${encodeURIComponent(chatId)}`, {
+      method: "DELETE",
+    }),
   usage: (params?: { from?: string; to?: string }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (params?.from) query.set("from", params.from);
