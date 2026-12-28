@@ -1527,7 +1527,7 @@ async def test_structured_section_aware_truncation_preserves_boundaries() -> Non
     async with AsyncSessionLocal() as db:
         with patch.object(db, "scalars") as mock_scalars:
             mock_scalars.return_value = [pptx_doc]
-            text_block, est = await build_document_context_block(db, chat_id, max_tokens=150)
+            text_block, est = await build_document_context_block(db, chat_id, max_tokens=180)
 
     assert 'type="pptx" slides="4"' in text_block
     assert 'truncated="true"' in text_block
@@ -1535,7 +1535,7 @@ async def test_structured_section_aware_truncation_preserves_boundaries() -> Non
     assert "| NRR | 120% |" in text_block  # Table on Slide 1 kept completely intact
     assert "## Slide 4: Risks" not in text_block
     assert "пропущены слайды:" in text_block
-    assert 0 < est <= 160
+    assert 0 < est <= 190
 
     # Page markers and sheet markers also truncate cleanly at boundaries.
     pages_md = "\n\n".join(
@@ -1551,7 +1551,7 @@ async def test_structured_section_aware_truncation_preserves_boundaries() -> Non
         f"<!-- sheet: {name} -->\n\n| Metric | Value | Notes |\n| --- | --- | --- |\n| Revenue {name} | 123000 | Confirmed quarter total |"
         for name in ("Q1", "Q2", "Q3", "Q4")
     )
-    sheets_trunc = _truncate_structured_to_tokens(clean_markdown_for_llm(sheets_md), 75)
+    sheets_trunc = _truncate_structured_to_tokens(clean_markdown_for_llm(sheets_md), 110)
     assert "[Лист: Q1]" in sheets_trunc
     assert "| Revenue Q1 | 123000 | Confirmed quarter total |" in sheets_trunc
     assert "[Лист: Q4]" not in sheets_trunc

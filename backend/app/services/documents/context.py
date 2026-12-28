@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html
-import math
 import re
 import uuid
 from collections.abc import Sequence
@@ -17,7 +16,9 @@ from app.core.config import get_settings
 from app.models.document import Document
 from app.services.documents.tokens import (
     clean_markdown_for_llm,
+    count_token_units,
     estimate_document_tokens,
+    tokens_from_units,
 )
 from app.services.documents.vision_context import (
     _MAX_OVERFLOW_FILENAMES,
@@ -111,11 +112,11 @@ def _truncate_text_to_tokens(text: str, max_tokens: int) -> str:
     # Fast O(1) linear char-ratio slice with at most two small corrections.
     cut = max(1, int(len(text) * (max_tokens / current_tokens)))
     candidate = text[:cut].rstrip()
-    for _ in range(2):
+    while candidate:
         est = estimate_document_tokens(candidate)
-        if est <= max_tokens or len(candidate) <= 1:
+        if est <= max_tokens:
             break
-        cut = max(1, int(len(candidate) * (max_tokens / est)) - 1)
+        cut = min(len(candidate) - 1, int(len(candidate) * (max_tokens / est)))
         candidate = candidate[:cut].rstrip()
     return candidate
 
@@ -189,16 +190,7 @@ def _strip_trailing_hr(text: str) -> str:
     return _TRAILING_HR_RE.sub("", text).rstrip()
 
 
-def _count_token_units(text: str) -> tuple[int, int]:
-    """Return (other_chars, cyrillic_chars) matching estimate_document_tokens."""
-    cyrillic = sum(1 for ch in text if "\u0400" <= ch <= "\u052F")
-    return len(text) - cyrillic, cyrillic
-
-
-def _tokens_from_units(other: int, cyrillic: int) -> int:
-    if other <= 0 and cyrillic <= 0:
-        return 0
-    return max(1, math.ceil(other / 4.0 + cyrillic / 2.6))
+_SECTION_SEPARATOR_UNITS = count_token_units("\n\n")
 
 
 def _fit_note_to_budget(note: str, max_tokens: int) -> str:
@@ -234,25 +226,22 @@ def _truncate_structured_to_tokens(text: str, max_tokens: int) -> str:
             candidate = f"{trimmed}{suffix}" if trimmed else suffix
         return candidate if estimate_document_tokens(candidate) <= max_tokens else ""
 
-    # Precompute cumulative (other, cyrillic) units once in O(total_chars).
+    # Precompute cumulative token units once in O(total_chars).
     has_preamble = bool(preamble)
-    base_other, base_cyr = _count_token_units(preamble) if has_preamble else (0, 0)
-    stripped_units: list[tuple[int, int]] = []
-    cum_other, cum_cyr = base_other, base_cyr
+    stripped_units: list[int] = []
+    cum_units = count_token_units(preamble) if has_preamble else 0
     for idx, sec in enumerate(sections):
-        sep_other = 2 if (has_preamble or idx > 0) else 0
-        s_other, s_cyr = _count_token_units(sec.content)
+        sep_units = _SECTION_SEPARATOR_UNITS if (has_preamble or idx > 0) else 0
+        sec_units = count_token_units(sec.content)
         stripped = _strip_trailing_hr(sec.content)
-        st_other, st_cyr = _count_token_units(stripped) if stripped != sec.content else (s_other, s_cyr)
-        stripped_units.append((cum_other + sep_other + st_other, cum_cyr + st_cyr))
-        cum_other += sep_other + s_other
-        cum_cyr += s_cyr
+        st_units = count_token_units(stripped) if stripped != sec.content else sec_units
+        stripped_units.append(cum_units + sep_units + st_units)
+        cum_units += sep_units + sec_units
 
     # Find highest section index whose body alone (without omission note) fits max_tokens.
     max_fit_idx = -1
     for idx in range(len(sections)):
-        st_other, st_cyr = stripped_units[idx]
-        if _tokens_from_units(st_other, st_cyr) <= max_tokens:
+        if tokens_from_units(stripped_units[idx]) <= max_tokens:
             max_fit_idx = idx
         else:
             break
@@ -261,9 +250,7 @@ def _truncate_structured_to_tokens(text: str, max_tokens: int) -> str:
     for idx in range(max_fit_idx, -1, -1):
         omitted = sections[idx + 1 :]
         note = _format_omitted_sections_note(omitted) if omitted else ""
-        n_other, n_cyr = _count_token_units(note) if note else (0, 0)
-        st_other, st_cyr = stripped_units[idx]
-        if _tokens_from_units(st_other + n_other, st_cyr + n_cyr) <= max_tokens:
+        if tokens_from_units(stripped_units[idx] + count_token_units(note)) <= max_tokens:
             kept = [preamble] if has_preamble else []
             kept.extend(sec.content for sec in sections[: idx + 1])
             joined = _strip_trailing_hr("\n\n".join(kept))

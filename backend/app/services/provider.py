@@ -65,7 +65,14 @@ def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, tim
 
 
 def _context_length(item: dict[str, Any]) -> int | None:
-    for key in ("context_length", "context_window", "max_model_len", "max_tokens"):
+    for key in (
+        "context_length",
+        "context_window",
+        "max_model_len",
+        "loaded_context_length",
+        "n_ctx",
+        "max_tokens",
+    ):
         raw = item.get(key)
         if raw is None and isinstance(item.get("meta"), dict):
             raw = item["meta"].get(key)

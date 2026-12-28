@@ -62,6 +62,7 @@ from app.services.documents.tokens import (
     estimate_document_tokens,
 )
 from app.services.documents.types import ParseLimits
+from app.services.model_context import effective_context_window
 from app.services.usage import context_tokens_for_messages
 
 logger = logging.getLogger(__name__)
@@ -205,7 +206,7 @@ async def load_chat_artifacts_summary(
     if not context_tokens and docs:
         context_tokens = estimate_pre_turn_document_tokens(
             docs,
-            get_runtime().model_context_window,
+            await asyncio.to_thread(effective_context_window, get_runtime()),
         )
     return public_docs, docs_by_seq, context_tokens
 

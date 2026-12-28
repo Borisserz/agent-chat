@@ -53,6 +53,7 @@ from app.services.messages import (
     messages_to_public,
     sync_messages_with_checkpoint,
 )
+from app.services.model_context import fill_missing_context_lengths
 from app.services.provider import list_provider_models, test_provider_model
 from app.services.saved_models import (
     add_saved_model,
@@ -380,6 +381,7 @@ async def admin_list_models(
         result = await asyncio.to_thread(list_provider_models, settings)
     except Exception as exc:
         raise _provider_error(exc) from exc
+    await asyncio.to_thread(fill_missing_context_lengths, settings, result["models"])
     return AdminModelListPublic(
         models=[AdminModelPublic.model_validate(row) for row in result["models"]],
         truncated=bool(result.get("truncated")),

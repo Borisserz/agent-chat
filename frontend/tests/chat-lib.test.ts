@@ -15,7 +15,11 @@ import {
   scrollTopAfterMessageGrowth,
   stepSmoothScroll,
 } from "../src/features/chat/lib/chatScroll.ts";
-import { estimateChatContext } from "../src/features/chat/lib/contextEstimate.ts";
+import {
+  estimateChatContext,
+  estimateTextTokens,
+  turnDocumentBudget,
+} from "../src/features/chat/lib/contextEstimate.ts";
 import {
   countActiveAttachments,
   effectiveDocumentContextBudget,
@@ -183,6 +187,14 @@ describe("chat/lib/contextEstimate & menuPosition", () => {
     const withDraft = estimateChatContext([], 1000, "a".repeat(200));
     assert.equal(withDraft.tokens, 50);
     assert.equal(withDraft.tone, "calm");
+  });
+
+  it("counts table digits and punctuation densely and leaves room for history", () => {
+    assert.equal(estimateTextTokens("1234"), 4);
+    assert.equal(estimateTextTokens("| 12 |"), 5);
+    assert.equal(turnDocumentBudget(24_000, 40_000, 0, 0), 24_000);
+    assert.equal(turnDocumentBudget(24_000, 40_000, 20_000, 2), 15_840);
+    assert.equal(turnDocumentBudget(24_000, 40_000, 39_000, 10), 0);
   });
 
   it("clamps context menu coordinates inside viewport", () => {

@@ -10,9 +10,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessageChunk, RemoveMessage
 
-from app.agent.emoji_filter import StreamingEmojiFilter
+from app.agent.emoji_filter import NO_EMOJI_SYSTEM_INSTRUCTION, StreamingEmojiFilter
 from app.agent.graph import (
     active_document_context,
     active_user_context,
@@ -58,6 +58,16 @@ from app.services.messages import (
     replace_messages_from_checkpoint,
     sync_messages_with_checkpoint,
     upsert_streaming_bot_message,
+)
+from app.services.model_context import (
+    count_server_tokens,
+    detect_context_overflow,
+    effective_context_window,
+    overflow_retry_budget,
+    prompt_overhead_tokens,
+    remember_server_window,
+    scaled_budget,
+    turn_document_budget,
 )
 from app.services.usage import record_token_usage, usage_from_message
 from app.services.vision_support import model_supports_vision
@@ -135,12 +145,18 @@ class _TurnState:
     doc_ctx_text: str = ""
     vision_parts: tuple[dict[str, Any], ...] = ()
     doc_prompt_tokens: int = 0
+    text_doc_budget: int = 0
+    text_doc_tokens: int = 0
+    other_prompt_tokens: int = 0
+    vision_tokens: int = 0
+    vision_overflow_note: str = ""
     bound_seq: int | None = None
     user_msg_inserted: bool = False
     graph_task: asyncio.Task | None = None
     cancelled: bool = False
     completed: bool = False
     usage_tuple: tuple[int, int, int] | None = None
+    error_detail: str | None = None
 
 
 class GenerationHub:
@@ -314,9 +330,10 @@ class GenerationHub:
     ) -> bool:
         chat_id = generation.chat_id
         base_settings = get_settings()
+        window = await asyncio.to_thread(effective_context_window, settings)
         doc_budget = effective_document_context_budget(
             base_settings.document_context_max_tokens,
-            settings.model_context_window,
+            window,
         )
         candidate_docs: list[Any] = []
         vision_err: str | None = None
@@ -330,6 +347,10 @@ class GenerationHub:
 
             snapshot = await graph.aget_state(config)
             state.previous_messages = list(snapshot.values.get("messages") or [])
+            state.other_prompt_tokens = _fixed_prompt_tokens(
+                settings, generation, state.previous_messages
+            )
+            doc_budget = turn_document_budget(doc_budget, window, state.other_prompt_tokens)
             if generation.document_ids:
                 try:
                     candidate_docs = await validate_and_bind_documents(
@@ -416,18 +437,75 @@ class GenerationHub:
                 priority_document_ids=generation.document_ids,
             )
 
-        if vision_overflow_note:
-            doc_ctx_text = (
-                f"{doc_ctx_text}\n\n{vision_overflow_note}"
-                if doc_ctx_text
-                else vision_overflow_note
-            )
-            state.doc_prompt_tokens = estimate_document_tokens(doc_ctx_text) + vision_tokens
-        else:
-            state.doc_prompt_tokens = text_doc_prompt_tokens + vision_tokens
-        state.doc_ctx_text = doc_ctx_text
+        state.vision_tokens = vision_tokens
+        state.vision_overflow_note = vision_overflow_note
         state.vision_parts = vision_parts
+        state.text_doc_budget = text_doc_budget
+        state.text_doc_tokens = text_doc_prompt_tokens
+        actual = None
+        if doc_ctx_text:
+            doc_ctx_text, actual = await _fit_documents_to_server(
+                settings, generation, state, doc_ctx_text
+            )
+        _set_document_context(state, doc_ctx_text, actual)
         return True
+
+    async def _stream_within_context(
+        self,
+        generation: ChatGeneration,
+        graph: Any,
+        config: dict[str, Any],
+        settings: Any,
+        state: _TurnState,
+    ) -> None:
+        """Stream the reply, shrinking document context when the server reports overflow."""
+        for attempt in range(_MAX_OVERFLOW_RETRIES + 1):
+            try:
+                await self._stream_turn(generation, graph, config, settings, state)
+                return
+            except Exception as exc:
+                overflow = detect_context_overflow(exc)
+                if overflow is None:
+                    raise
+                if overflow.limit:
+                    remember_server_window(settings, overflow.limit)
+                if (
+                    attempt == _MAX_OVERFLOW_RETRIES
+                    or generation.reply
+                    or state.text_doc_tokens <= 0
+                    or generation.cancel_event.is_set()
+                ):
+                    raise
+                other = (
+                    state.other_prompt_tokens
+                    + state.vision_tokens
+                    + estimate_document_tokens(state.vision_overflow_note)
+                )
+                budget = overflow_retry_budget(
+                    state.text_doc_budget, state.text_doc_tokens, other, overflow
+                )
+                if budget <= 0:
+                    raise
+                if state.graph_task is not None:
+                    await state.graph_task
+                if not await _drop_failed_attempt(graph, config, state.previous_messages):
+                    raise
+                logger.warning(
+                    "Context overflow for chat %s; retrying with document budget %s",
+                    generation.chat_id,
+                    budget,
+                )
+                async with AsyncSessionLocal() as db:
+                    doc_ctx_text, tokens = await build_document_context_block(
+                        db,
+                        generation.chat_id,
+                        budget,
+                        priority_document_ids=generation.document_ids,
+                    )
+                state.text_doc_budget = budget
+                state.text_doc_tokens = tokens
+                state.usage_tuple = None
+                _set_document_context(state, doc_ctx_text, None)
 
     async def _stream_turn(
         self,
@@ -592,7 +670,7 @@ class GenerationHub:
         chat_id = generation.chat_id
         thread_id = str(chat_id)
         generation.cancel_event.set()
-        generation.error = "Не удалось получить ответ модели"
+        generation.error = state.error_detail or "Не удалось получить ответ модели"
         if not generation.ready.is_set():
             generation.start_error = generation.error
             generation.start_error_status = 503
@@ -678,19 +756,100 @@ class GenerationHub:
                     return
                 generation.ready.set()
                 await self._publish(generation, sse({"type": "chat", "chat_id": thread_id}))
-                await self._stream_turn(generation, graph, config, settings, state)
+                await self._stream_within_context(generation, graph, config, settings, state)
                 await self._finalize_turn(generation, graph, checkpointer, config, state)
         except asyncio.CancelledError:
             await self._handle_cancellation(generation, state)
             raise
-        except Exception:
+        except Exception as exc:
             logger.exception("Chat generation failed for chat %s", thread_id)
+            if detect_context_overflow(exc) is not None:
+                state.error_detail = _CONTEXT_OVERFLOW_ERROR
             await self._recover_failed_turn(generation, graph, config, state)
         finally:
             generation.ready.set()
             generation.finished.set()
             if self._items.get(chat_id) is generation:
                 self._items.pop(chat_id, None)
+
+
+_MAX_OVERFLOW_RETRIES = 2
+_CONTEXT_OVERFLOW_ERROR = (
+    "Запрос не помещается в контекст модели. Удалите часть файлов или начните новый чат."
+)
+
+
+def _fixed_prompt_tokens(
+    settings: Any, generation: ChatGeneration, previous_messages: list[Any]
+) -> int:
+    """Estimate tokens taken by everything in the prompt except attached documents."""
+    system_prompt = getattr(settings, "system_prompt", "")
+    parts = [
+        NO_EMOJI_SYSTEM_INSTRUCTION,
+        system_prompt if isinstance(system_prompt, str) else "",
+        generation.user_context,
+        generation.message,
+        *(extract_content_text(getattr(message, "content", "")) for message in previous_messages),
+    ]
+    return prompt_overhead_tokens(len(previous_messages)) + sum(
+        estimate_document_tokens(part) for part in parts
+    )
+
+
+def _set_document_context(state: _TurnState, text: str, actual_tokens: int | None) -> None:
+    note = state.vision_overflow_note
+    if note:
+        state.doc_ctx_text = f"{text}\n\n{note}" if text else note
+        if actual_tokens is None:
+            tokens = estimate_document_tokens(state.doc_ctx_text)
+        else:
+            tokens = actual_tokens + estimate_document_tokens(note)
+    else:
+        state.doc_ctx_text = text
+        tokens = state.text_doc_tokens if actual_tokens is None else actual_tokens
+    state.doc_prompt_tokens = tokens + state.vision_tokens
+
+
+async def _fit_documents_to_server(
+    settings: Any,
+    generation: ChatGeneration,
+    state: _TurnState,
+    text: str,
+) -> tuple[str, int | None]:
+    """Repack document context when the server tokenizer counts more than the budget."""
+    limit = state.text_doc_budget
+    actual = await asyncio.to_thread(count_server_tokens, settings, text)
+    for _ in range(3):
+        if actual is None or actual <= limit or not text:
+            break
+        budget = scaled_budget(state.text_doc_budget, state.text_doc_tokens, actual, limit)
+        async with AsyncSessionLocal() as db:
+            text, tokens = await build_document_context_block(
+                db,
+                generation.chat_id,
+                budget,
+                priority_document_ids=generation.document_ids,
+            )
+        state.text_doc_budget = budget
+        state.text_doc_tokens = tokens
+        actual = await asyncio.to_thread(count_server_tokens, settings, text) if text else 0
+    return text, actual
+
+
+async def _drop_failed_attempt(
+    graph: Any, config: dict[str, Any], previous_messages: list[Any]
+) -> bool:
+    """Remove the user message checkpointed by a rejected attempt before retrying."""
+    snapshot = await graph.aget_state(config)
+    current = list(snapshot.values.get("messages") or [])
+    extras = current[len(previous_messages) :]
+    if not extras:
+        return True
+    removals = [RemoveMessage(id=message.id) for message in extras if getattr(message, "id", None)]
+    if len(removals) != len(extras) or not hasattr(graph, "aupdate_state"):
+        return False
+    await graph.aupdate_state(config, {"messages": removals})
+    return True
 
 
 async def _run_graph_stream(

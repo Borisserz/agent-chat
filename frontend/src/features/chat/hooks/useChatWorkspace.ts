@@ -11,6 +11,7 @@ import {
   buildContextEstimate,
   estimateMessagesTokens,
   estimateTextTokens,
+  turnDocumentBudget,
 } from "../lib/contextEstimate";
 import {
   effectiveDocumentContextBudget,
@@ -363,13 +364,16 @@ export function useChatWorkspace(userId: string | null) {
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
   const modelContextWindow = config.model_context_window ?? 40_000;
   const maxVisionImages = documents.limits.maxVisionImages;
+  const messageCount = history.msgs.length;
   const effectiveMaxDocTokens = useMemo(
     () =>
-      effectiveDocumentContextBudget(
-        documents.limits.maxContextTokens,
+      turnDocumentBudget(
+        effectiveDocumentContextBudget(documents.limits.maxContextTokens, modelContextWindow),
         modelContextWindow,
+        historyTokens,
+        messageCount,
       ),
-    [documents.limits.maxContextTokens, modelContextWindow],
+    [documents.limits.maxContextTokens, modelContextWindow, historyTokens, messageCount],
   );
   const documentSummary = useMemo(
     () =>

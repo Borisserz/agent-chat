@@ -16,16 +16,42 @@ export type ContextEstimate = {
   tone: ContextTone;
 };
 
-const CYRILLIC_RE = /[\u0400-\u04FF]/g;
+// Fixed-point weights matching backend estimate_document_tokens: 52 units = 1 token.
+const UNITS_PER_TOKEN = 52;
+
+function charUnits(code: number): number {
+  // Digits and ASCII punctuation are usually one token each.
+  if (
+    (code >= 33 && code <= 64) ||
+    (code >= 91 && code <= 96) ||
+    (code >= 123 && code <= 126)
+  ) {
+    return UNITS_PER_TOKEN;
+  }
+  if (code >= 0x0400 && code <= 0x052f) return 20;
+  return 13;
+}
 
 export function estimateTextTokens(text: string): number {
   const compact = text.trim();
   if (!compact) return 0;
-  const cyrillicMatches = compact.match(CYRILLIC_RE);
-  const cyrillicCount = cyrillicMatches ? cyrillicMatches.length : 0;
-  const otherCount = compact.length - cyrillicCount;
-  // Pure ASCII stays exact (length / 4); Cyrillic averages ~2.6 chars/token.
-  return Math.max(1, Math.ceil(otherCount / 4 + cyrillicCount / 2.6));
+  let units = 0;
+  for (const char of compact) {
+    units += charUnits(char.charCodeAt(0));
+  }
+  return Math.ceil(units / UNITS_PER_TOKEN);
+}
+
+/** Document budget left after history and the reply reserve, matching the backend. */
+export function turnDocumentBudget(
+  configuredBudget: number,
+  window: number,
+  usedTokens: number,
+  messageCount: number,
+): number {
+  const reserve = Math.max(0, Math.min(4096, Math.floor(window / 10)));
+  const overhead = 128 + 8 * (messageCount + 2);
+  return Math.max(0, Math.min(configuredBudget, window - reserve - overhead - usedTokens));
 }
 
 export function estimateMessagesTokens(msgs: ChatMsg[]): number {

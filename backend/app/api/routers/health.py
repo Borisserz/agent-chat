@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.runtime import get_runtime
 from app.schemas.chat import PublicConfig
 from app.schemas.system import HealthResponse
+from app.services.model_context import effective_context_window
 from app.services.provider import probe_model
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -44,7 +45,7 @@ async def public_config() -> PublicConfig:
         signup_enabled=settings.signup_enabled,
         generation_poll_interval_ms=max(100, int(settings.generation_poll_interval_seconds * 1000)),
         model_name=settings.model_name,
-        model_context_window=settings.model_context_window,
+        model_context_window=await asyncio.to_thread(effective_context_window, settings),
         upload_max_file_bytes=base.upload_max_file_bytes,
         upload_max_files_per_chat=base.upload_max_files_per_chat,
         upload_allowed_extensions=base.allowed_document_extensions,
