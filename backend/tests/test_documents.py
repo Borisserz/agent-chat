@@ -47,10 +47,11 @@ from app.services.documents.service import (
     build_vision_context_parts,
     effective_document_context_budget,
     estimate_pre_turn_document_tokens,
+    purge_document,
     sanitize_display_filename,
     select_vision_images,
 )
-from app.services.documents.storage import LocalDocumentStorage
+from app.services.documents.storage import LocalDocumentStorage, S3DocumentStorage
 from app.services.documents.tokens import (
     clean_markdown_for_llm,
     estimate_document_tokens,
@@ -164,6 +165,38 @@ def _set_chat_deleted_at(chat_id: str, deleted_at: datetime) -> None:
         engine.dispose()
 
 
+def _purge_deleted_doc(doc_id: str, upload_dir: Path) -> int:
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            updated = conn.execute(
+                text(
+                    "UPDATE documents SET deleted_at = :deleted_at "
+                    "WHERE id = :id AND deleted_at IS NOT NULL"
+                ),
+                {
+                    "deleted_at": datetime.now(timezone.utc)
+                    - timedelta(days=get_settings().deleted_chat_retention_days + 1),
+                    "id": UUID(doc_id),
+                },
+            ).rowcount
+            assert updated == 1
+    finally:
+        engine.dispose()
+    env = os.environ.copy()
+    env["UPLOAD_DIR"] = str(upload_dir)
+    purged = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio; from app.services.retention import purge_expired_deleted_documents; print(asyncio.run(purge_expired_deleted_documents()))",
+        ],
+        text=True,
+        env=env,
+    )
+    return int(purged.strip())
+
+
 def _promote_admin(email: str) -> None:
     engine = _db_sync_engine()
     try:
@@ -250,6 +283,78 @@ def test_storage_prevents_path_traversal_and_writes_atomically(tmp_path: Path) -
     for bad_key in ("../escape.txt", "/etc/passwd", "a\\b.txt", "ok\x00bad.txt", ""):
         with pytest.raises(ValueError):
             storage.put(bad_key, b"x")
+
+
+def test_documents_api_with_s3_storage(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routers import documents as documents_router
+    from tests.test_s3_storage import FakeS3Client
+
+    client, _, upload_dir = doc_client
+    s3 = FakeS3Client()
+    storage = S3DocumentStorage(s3, "docs", legacy=LocalDocumentStorage(upload_dir))
+    monkeypatch.setattr(documents_router, "get_document_storage", lambda: storage)
+
+    _signup(client, "s3-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    original = _make_docx_with_table_numbering_and_image()
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("report.docx", original, "application/octet-stream")},
+    )
+    assert up.status_code == 201, up.text
+    doc_id = up.json()["id"]
+
+    engine = _db_sync_engine()
+    try:
+        with engine.begin() as conn:
+            storage_key, markdown = conn.execute(
+                text("SELECT storage_key, parsed_markdown FROM documents WHERE id = :id"),
+                {"id": UUID(doc_id)},
+            ).one()
+    finally:
+        engine.dispose()
+    assert s3.objects[storage_key] == original
+    assert "Параметр" in markdown
+    assert not any(path.is_file() for path in upload_dir.rglob("*"))
+
+    dl = client.get(f"/api/documents/{doc_id}/download")
+    assert dl.status_code == 200
+    assert dl.content == original
+    assert dl.headers["content-disposition"].startswith("attachment;")
+    img = client.get(f"/api/documents/{doc_id}/images/img-1")
+    assert img.status_code == 200
+    assert img.headers["content-type"] == "image/png"
+
+    s3.down = True
+    assert client.get(f"/api/documents/{doc_id}/download").status_code == 503
+    failed = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("a.txt", b"hello", "text/plain")},
+    )
+    assert failed.status_code == 503
+    assert failed.json()["error_code"] == "storage_unavailable"
+    assert _count_docs_in_db(chat_id) == 1
+    s3.down = False
+
+    saved = s3.objects.pop(storage_key)
+    assert client.get(f"/api/documents/{doc_id}/download").status_code == 404
+    s3.objects[storage_key] = saved
+
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    assert s3.objects[storage_key] == original
+    assert client.get(f"/api/documents/{doc_id}/download").status_code == 404
+
+    async def _purge() -> None:
+        async with AsyncSessionLocal() as db:
+            doc = await db.get(Document, UUID(doc_id))
+            assert doc is not None and doc.deleted_at is not None
+            await purge_document(db, doc, storage)
+
+    client.portal.call(_purge)
+    assert s3.objects == {}
 
 
 def test_tokens_and_clean_markdown_for_llm() -> None:
@@ -430,17 +535,28 @@ def test_upload_formats_preview_images_download_isolation_and_delete(
     assert (chat2_dir / f"{del_id}.docx").is_file()
     assert (chat2_dir / del_id / "images" / "img-1.png").is_file()
 
-    # Delete removes DB row, original file, AND image files, and excludes from future turns
+    # Delete hides the document from its owner and future turns but keeps the files
     deleted = client.delete(f"/api/documents/{del_id}")
     assert deleted.status_code == 204
-    assert _count_docs_in_db(chat2["id"]) == 0
-    assert not (chat2_dir / f"{del_id}.docx").exists()
-    assert not (chat2_dir / del_id).exists()
+    assert _count_docs_in_db(chat2["id"]) == 1
+    assert (chat2_dir / f"{del_id}.docx").is_file()
+    assert (chat2_dir / del_id).is_dir()
+    assert client.get(f"/api/chats/{chat2['id']}/documents").json() == []
+    assert client.get(f"/api/documents/{del_id}").status_code == 404
+    assert client.get(f"/api/documents/{del_id}/download").status_code == 404
+    assert client.get(f"/api/documents/{del_id}/images/img-1").status_code == 404
+    assert client.delete(f"/api/documents/{del_id}").status_code == 404
 
     with client.stream("POST", "/api/chat", json={"chat_id": chat2["id"], "message": "проверка"}) as resp:
         assert resp.status_code == 200
         "".join(resp.iter_text())
     assert fake_graph.captured_contexts[-1] == ""
+
+    # Retention purge removes the DB row, original file, AND image files
+    assert _purge_deleted_doc(del_id, upload_dir) >= 1
+    assert _count_docs_in_db(chat2["id"]) == 0
+    assert not (chat2_dir / f"{del_id}.docx").exists()
+    assert not (chat2_dir / del_id).exists()
 
 
 def test_rejections_leave_zero_db_rows_and_zero_files(
@@ -1021,9 +1137,9 @@ def test_image_upload_preview_isolation_chat_overflow_and_delete(
     assert (chat2_dir / del_id / "thumb.webp").is_file()
 
     assert client.delete(f"/api/documents/{del_id}").status_code == 204
-    assert _count_docs_in_db(chat2["id"]) == 0
-    assert not (chat2_dir / f"{del_id}.png").exists()
-    assert not (chat2_dir / del_id).exists()
+    assert _count_docs_in_db(chat2["id"]) == 1
+    assert (chat2_dir / f"{del_id}.png").is_file()
+    assert client.get(f"/api/documents/{del_id}/preview?size=thumb").status_code == 404
 
     with client.stream(
         "POST",
@@ -1033,6 +1149,11 @@ def test_image_upload_preview_isolation_chat_overflow_and_delete(
         assert resp.status_code == 200
         "".join(resp.iter_text())
     assert fake_graph.captured_vision_parts[-1] == ()
+
+    assert _purge_deleted_doc(del_id, upload_dir) >= 1
+    assert _count_docs_in_db(chat2["id"]) == 0
+    assert not (chat2_dir / f"{del_id}.png").exists()
+    assert not (chat2_dir / del_id).exists()
 
 
 async def test_build_graph_injects_vision_parts_without_checkpointing_base64() -> None:
@@ -1222,6 +1343,61 @@ def test_admin_can_inspect_user_chat_artifacts_including_archived_readonly(
     assert client.get(f"/api/documents/{img_id}/preview?size=full").status_code == 404
     assert client.get(f"/api/documents/{docx_id}/download").status_code == 404
     assert client.delete(f"/api/documents/{docx_id}").status_code == 404
+
+
+def test_admin_sees_soft_deleted_document(
+    doc_client: tuple[TestClient, CapturingFakeGraph, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = doc_client
+    monkeypatch.setenv("UPLOAD_MAX_FILES_PER_CHAT", "1")
+    get_settings.cache_clear()
+    owner = _signup(client, "soft-del-owner")
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    up = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("secret.txt", b"keep me for admin", "text/plain")},
+    )
+    assert up.status_code == 201, up.text
+    doc_id = up.json()["id"]
+    assert up.json()["deleted_at"] is None
+    with client.stream(
+        "POST",
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Смотри", "document_ids": [doc_id]},
+    ) as resp:
+        assert resp.status_code == 200
+        "".join(resp.iter_text())
+
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    owner_chat = client.get(f"/api/chats/{chat_id}").json()
+    assert owner_chat["documents"] == []
+    assert not owner_chat["messages"][0].get("attachments")
+    rebind = client.post(
+        "/api/chat",
+        json={"chat_id": chat_id, "message": "Ещё раз", "document_ids": [doc_id]},
+    )
+    assert rebind.status_code == 404
+
+    # A deleted document does not take a slot in the chat file limit.
+    second = client.post(
+        f"/api/chats/{chat_id}/documents",
+        files={"file": ("next.txt", b"next file", "text/plain")},
+    )
+    assert second.status_code == 201, second.text
+
+    client.post("/api/auth/signout")
+    admin = _signup(client, "soft-del-admin")
+    _promote_admin(admin["email"])
+    listed = client.get(f"/api/admin/users/{owner['id']}/chats").json()
+    assert next(item for item in listed if item["id"] == chat_id)["document_count"] == 2
+    detail = client.get(f"/api/admin/chats/{chat_id}").json()
+    by_id = {doc["id"]: doc for doc in detail["documents"]}
+    assert by_id[doc_id]["deleted_at"] is not None
+    assert by_id[second.json()["id"]]["deleted_at"] is None
+    assert detail["messages"][0]["attachments"][0]["deleted_at"] is not None
+    assert "keep me for admin" in client.get(f"/api/documents/{doc_id}").json()["parsed_markdown"]
+    assert client.get(f"/api/documents/{doc_id}/download").content == b"keep me for admin"
 
 
 async def test_vision_selection_respects_doc_budget_and_reserves_room_for_text(
@@ -2173,6 +2349,8 @@ def test_pptx_upload_markdown_llm_derivatives_and_multimodal_chat(
 
     # Deleting PPTX removes original file, extracted image, and cached .llm.jpg derivative.
     assert client.delete(f"/api/documents/{pptx_id}").status_code == 204
+    assert (upload_dir / db_images[0]["llm_storage_key"]).exists()
+    assert _purge_deleted_doc(pptx_id, upload_dir) >= 1
     assert not (upload_dir / db_images[0]["llm_storage_key"]).exists()
     assert not (upload_dir / chat_id / pptx_id).exists()
 

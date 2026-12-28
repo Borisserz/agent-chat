@@ -28,6 +28,8 @@ dependencies = [
     "xlrd>=2.0.1",
     "defusedxml>=0.7.1",
     "python-pptx>=1.0.2",
+    "minio>=7.2.20",
+    "urllib3>=2.8.1",
 ]
 
 [dependency-groups]

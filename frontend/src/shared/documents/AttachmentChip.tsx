@@ -43,12 +43,19 @@ export const AttachmentChip = memo(function AttachmentChip({
       ? documentApi.previewUrl(doc.id, "thumb")
       : null);
 
+  const deletedAt = doc?.deleted_at ?? null;
+  const deletedTitle = deletedAt
+    ? `Удалён ${new Date(deletedAt).toLocaleString("ru-RU")}`
+    : undefined;
+
   const statusText =
     status === "uploading"
       ? "Загрузка…"
       : status === "error"
         ? error || "Ошибка загрузки"
-        : null;
+        : deletedAt
+          ? "Удалён"
+          : null;
 
   const canPreview = status === "ready" && Boolean(doc && onPreview);
 
@@ -65,8 +72,8 @@ export const AttachmentChip = memo(function AttachmentChip({
         </span>
         {statusText ? (
           <span
-            className={`doc-chip-meta${status === "error" ? " is-error" : ""}`}
-            title={status === "error" ? statusText : undefined}
+            className={`doc-chip-meta${status === "error" || deletedAt ? " is-error" : ""}`}
+            title={status === "error" ? statusText : deletedTitle}
           >
             {statusText}
           </span>
@@ -88,7 +95,7 @@ export const AttachmentChip = memo(function AttachmentChip({
 
   return (
     <div
-      className={`doc-chip is-${variant} is-${status}${canPreview ? " is-clickable" : ""}`}
+      className={`doc-chip is-${variant} is-${status}${canPreview ? " is-clickable" : ""}${deletedAt ? " is-deleted" : ""}`}
     >
       {canPreview && doc ? (
         <button

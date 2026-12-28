@@ -37,6 +37,7 @@ export type DocumentPublic = {
   image_count: number;
   warnings: DocumentWarning[];
   created_at: string;
+  deleted_at?: string | null;
 };
 
 export type DocumentDetail = DocumentPublic & {

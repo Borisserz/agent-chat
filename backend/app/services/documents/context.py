@@ -362,6 +362,7 @@ async def build_document_context_block(
             select(Document)
             .where(
                 Document.chat_id == chat_id,
+                Document.deleted_at.is_(None),
                 Document.status == "ready",
                 Document.kind == "document",
             )

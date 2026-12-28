@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     deleted_chat_retention_days: int = 30
     deleted_chat_purge_interval_seconds: int = 3600
     upload_dir: str = str(REPO_ROOT / "data" / "uploads")
+    document_storage: Literal["local", "s3"] = "local"
+    s3_endpoint: str = "http://127.0.0.1:9000"
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_bucket: str = "agent-chat-documents"
+    s3_region: str = ""
     upload_max_file_bytes: int = 20 * 1024 * 1024
     upload_max_image_bytes: int = 10 * 1024 * 1024
     upload_max_files_per_chat: int = 10
@@ -100,6 +106,14 @@ class Settings(BaseSettings):
             if cleaned in {"auto", "true", "false"}:
                 return cleaned
         raise ValueError("MODEL_SUPPORTS_VISION must be 'auto', 'true', or 'false'")
+
+    @field_validator("document_storage", mode="before")
+    @classmethod
+    def validate_document_storage(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip().lower() or "local"
+            return "s3" if cleaned == "minio" else cleaned
+        return value
 
     @field_validator("upload_dir")
     @classmethod

@@ -63,7 +63,9 @@ export function ArchiveTranscript({
       .map((m) => {
         const filesLine =
           m.role === "user" && m.attachments?.length
-            ? `[Файлы: ${m.attachments.map((d) => d.original_filename).join(", ")}]`
+            ? `[Файлы: ${m.attachments
+                .map((d) => (d.deleted_at ? `${d.original_filename} (удалён)` : d.original_filename))
+                .join(", ")}]`
             : "";
         const body = [filesLine, m.text].filter(Boolean).join("\n");
         return `${m.role === "user" ? user.name : "Ассистент"}:\n${body}`;

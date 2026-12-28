@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,11 @@ from app.core.csrf import OriginCSRFMiddleware
 from app.core.database import AsyncSessionLocal, engine
 from app.core.runtime import load_runtime_overrides
 from app.core.runtime_sync import RuntimeSyncMiddleware
+from app.services.documents.storage import (
+    S3DocumentStorage,
+    StorageUnavailableError,
+    get_document_storage,
+)
 from app.services.generation import GenerationHub
 from app.services.retention import run_retention_loop
 from app.services.saved_models import ensure_saved_models
@@ -23,6 +29,12 @@ from app.services.usage import backfill_estimated_usage
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    storage = get_document_storage()
+    if isinstance(storage, S3DocumentStorage):
+        try:
+            await asyncio.to_thread(storage.ensure_bucket)
+        except StorageUnavailableError as exc:
+            logging.getLogger(__name__).warning("Document bucket is not ready: %s", exc)
     async with AsyncPostgresSaver.from_conn_string(settings.checkpoint_database_url) as checkpointer:
         await checkpointer.setup()
         async with AsyncSessionLocal() as db:

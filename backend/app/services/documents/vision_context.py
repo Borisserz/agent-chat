@@ -311,6 +311,7 @@ async def build_vision_context_parts(
             .options(defer(Document.parsed_markdown))
             .where(
                 Document.chat_id == chat_id,
+                Document.deleted_at.is_(None),
                 Document.status == "ready",
             )
             .order_by(Document.created_at.asc(), Document.id.asc())

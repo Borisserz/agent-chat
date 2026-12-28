@@ -179,7 +179,7 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       onClose={onClose}
       initialFocusRef={closeButtonRef}
       closeButtonRef={closeButtonRef}
-      eyebrow={formatLabel || (isImage ? "IMG" : "Документ")}
+      eyebrow={`${formatLabel || (isImage ? "IMG" : "Документ")}${shown?.deleted_at ? " · Удалён" : ""}`}
       title={shown?.original_filename ?? "Файл"}
       headerActions={headerActions}
       size="lg"

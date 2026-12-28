@@ -1,10 +1,12 @@
+import asyncio
+import logging
 import re
 import uuid
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -33,10 +35,16 @@ from app.services.documents.service import (
     localize_parse_error,
     sanitize_display_filename,
 )
-from app.services.documents.storage import get_document_storage
+from app.services.documents.storage import (
+    LocalDocumentStorage,
+    StorageUnavailableError,
+    get_document_storage,
+)
 from app.services.documents.types import DocumentParseError
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["documents"])
+_STORAGE_UNAVAILABLE = "Хранилище файлов временно недоступно"
 
 _READ_CHUNK_BYTES = 64 * 1024
 _ASCII_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -75,21 +83,30 @@ def _error_response(http_status: int, code: str, detail: str) -> JSONResponse:
     )
 
 
-def _serve_stored_file(
+async def _serve_stored_file(
     storage_key: str,
     *,
     media_type: str,
     headers: dict[str, str],
     not_found_detail: str,
-) -> FileResponse:
+) -> Response:
     storage = get_document_storage()
+    if isinstance(storage, LocalDocumentStorage):
+        try:
+            file_path = storage.resolve_path(storage_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=not_found_detail) from exc
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail=not_found_detail)
+        return FileResponse(path=file_path, media_type=media_type, headers=headers)
     try:
-        file_path = storage.resolve_path(storage_key)
-    except ValueError as exc:
+        data = await asyncio.to_thread(storage.get, storage_key)
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=not_found_detail) from exc
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail=not_found_detail)
-    return FileResponse(path=file_path, media_type=media_type, headers=headers)
+    except StorageUnavailableError as exc:
+        logger.error("Document storage unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail=_STORAGE_UNAVAILABLE) from exc
+    return Response(content=data, media_type=media_type, headers=headers)
 
 
 @router.post(
@@ -150,6 +167,9 @@ async def upload_document(
         )
     except DocumentServiceError as exc:
         return _error_response(exc.http_status, exc.code, exc.message)
+    except StorageUnavailableError as exc:
+        logger.error("Document storage unavailable: %s", exc)
+        return _error_response(503, "storage_unavailable", _STORAGE_UNAVAILABLE)
     finally:
         await file.close()
 
@@ -184,7 +204,7 @@ async def download_document(
     document_id: uuid.UUID,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
@@ -192,7 +212,7 @@ async def download_document(
     media_type = doc.mime_type
     disposition = _content_disposition(doc.original_filename)
     await db.rollback()
-    return _serve_stored_file(
+    return await _serve_stored_file(
         storage_key,
         media_type=media_type,
         headers={
@@ -209,7 +229,7 @@ async def preview_image_document(
     size: Literal["thumb", "full"] = Query(default="thumb"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
@@ -228,7 +248,7 @@ async def preview_image_document(
     if not storage_key:
         raise HTTPException(status_code=404, detail="Файл изображения не найден")
     await db.rollback()
-    return _serve_stored_file(
+    return await _serve_stored_file(
         storage_key,
         media_type=media_type,
         headers={
@@ -246,7 +266,7 @@ async def get_document_image(
     image_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     doc = await get_accessible_document(db, user, document_id, include_markdown=False)
     if doc is None:
         raise HTTPException(status_code=404, detail="Документ не найден")
@@ -258,7 +278,7 @@ async def get_document_image(
     storage_key = str(image_meta["storage_key"])
     media_type = str(image_meta.get("mime_type") or "application/octet-stream")
     await db.rollback()
-    return _serve_stored_file(
+    return await _serve_stored_file(
         storage_key,
         media_type=media_type,
         headers={
@@ -285,7 +305,7 @@ async def delete_document(
     async with chat_advisory_lock(chat_id):
         live_doc = await get_user_document(db, user_id, document_id, include_markdown=False)
         if live_doc is not None:
-            await delete_user_document(db, live_doc, get_document_storage())
+            await delete_user_document(db, live_doc)
             deleted = True
     if not deleted:
         raise HTTPException(status_code=404, detail="Документ не найден")

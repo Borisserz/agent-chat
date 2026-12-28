@@ -204,7 +204,7 @@ async def admin_get_chat(
 
     usage = await last_chat_usage(db, target_chat_id)
     public_docs, docs_by_seq, context_tokens = await load_chat_artifacts_summary(
-        db, target_chat_id, stored, usage
+        db, target_chat_id, stored, usage, include_deleted=True
     )
     base_chat = chat_public.model_copy(update={"document_count": len(public_docs)})
     return AdminChatDetail(

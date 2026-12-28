@@ -77,6 +77,16 @@
   background: color-mix(in srgb, var(--danger) 6%, var(--sheet));
 }
 
+.doc-chip.is-deleted {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+
+.doc-chip.is-deleted .doc-chip-ext,
+.doc-chip.is-deleted .doc-chip-thumb {
+  opacity: 0.6;
+}
+
 .doc-chip.is-uploading {
   border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }

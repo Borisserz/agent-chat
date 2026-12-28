@@ -47,6 +47,7 @@ class DocumentPublic(BaseModel):
     height: int | None = None
     warnings: list[DocumentWarning] = Field(default_factory=list)
     created_at: datetime
+    deleted_at: datetime | None = None
 
 
 class DocumentDetail(DocumentPublic):
@@ -97,6 +98,7 @@ def document_to_public(doc: Document) -> DocumentPublic:
         height=doc.height,
         warnings=_normalize_warnings(doc.warnings),
         created_at=doc.created_at,
+        deleted_at=doc.deleted_at,
     )
 
 

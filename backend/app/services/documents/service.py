@@ -100,6 +100,7 @@ __all__ = [
     "load_chat_artifacts_summary",
     "localize_parse_error",
     "localize_warning",
+    "purge_document",
     "sanitize_display_filename",
     "select_vision_images",
     "unbind_documents_from_seq",
@@ -111,7 +112,10 @@ async def _assert_chat_file_limit(
     db: AsyncSession, chat_id: uuid.UUID, max_files: int
 ) -> None:
     existing_count = await db.scalar(
-        select(func.count(Document.id)).where(Document.chat_id == chat_id)
+        select(func.count(Document.id)).where(
+            Document.chat_id == chat_id,
+            Document.deleted_at.is_(None),
+        )
     )
     if (existing_count or 0) >= max_files:
         raise DocumentServiceError(
@@ -194,18 +198,21 @@ async def load_chat_artifacts_summary(
     chat_id: uuid.UUID,
     stored_messages: list[Message],
     usage: TokenUsage | None,
+    *,
+    include_deleted: bool = False,
 ) -> tuple[list[DocumentPublic], dict[int, list[DocumentPublic]], int]:
     """Load chat documents, group attachments by message seq, and compute context tokens."""
-    docs = await list_chat_documents(db, chat_id)
+    docs = await list_chat_documents(db, chat_id, include_deleted=include_deleted)
     public_docs = [document_to_public(doc) for doc in docs]
     docs_by_seq: dict[int, list[DocumentPublic]] = {}
     for doc_pub in public_docs:
         if doc_pub.message_seq is not None:
             docs_by_seq.setdefault(doc_pub.message_seq, []).append(doc_pub)
     context_tokens = context_tokens_for_messages(stored_messages, usage) or 0
-    if not context_tokens and docs:
+    live_docs = [doc for doc in docs if doc.deleted_at is None]
+    if not context_tokens and live_docs:
         context_tokens = estimate_pre_turn_document_tokens(
-            docs,
+            live_docs,
             await asyncio.to_thread(effective_context_window, get_runtime()),
         )
     return public_docs, docs_by_seq, context_tokens
@@ -428,15 +435,19 @@ async def ingest_chat_image(
     )
 
 
-async def list_chat_documents(db: AsyncSession, chat_id: uuid.UUID) -> list[Document]:
-    """Return all documents attached to a chat ordered by upload time without markdown bodies."""
-    result = await db.scalars(
+async def list_chat_documents(
+    db: AsyncSession, chat_id: uuid.UUID, *, include_deleted: bool = False
+) -> list[Document]:
+    """Return documents attached to a chat ordered by upload time without markdown bodies."""
+    stmt = (
         select(Document)
         .options(defer(Document.parsed_markdown))
         .where(Document.chat_id == chat_id)
         .order_by(Document.created_at.asc(), Document.id.asc())
     )
-    return list(result)
+    if not include_deleted:
+        stmt = stmt.where(Document.deleted_at.is_(None))
+    return list(await db.scalars(stmt))
 
 
 async def get_user_document(
@@ -452,6 +463,7 @@ async def get_user_document(
         .where(
             Document.id == document_id,
             Document.user_id == user_id,
+            Document.deleted_at.is_(None),
             Chat.deleted_at.is_(None),
         )
     )
@@ -491,7 +503,13 @@ async def count_documents_by_chat_ids(
     return {row[0]: int(row[1]) for row in result.all()}
 
 
-async def delete_user_document(
+async def delete_user_document(db: AsyncSession, doc: Document) -> None:
+    """Hide a document from its owner while keeping it available to admins."""
+    doc.deleted_at = datetime.now(timezone.utc)
+    await db.commit()
+
+
+async def purge_document(
     db: AsyncSession, doc: Document, storage: DocumentStorage
 ) -> None:
     """Delete a document row from DB and remove its original file and extracted images."""
@@ -544,6 +562,7 @@ async def validate_and_bind_documents(
                 Document.id.in_(unique_ids),
                 Document.user_id == user_id,
                 Document.chat_id == chat_id,
+                Document.deleted_at.is_(None),
             )
         )
     )
