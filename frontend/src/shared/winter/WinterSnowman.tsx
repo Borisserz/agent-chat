@@ -956,11 +956,21 @@ export function WinterSnowman(props: {
       }
     };
 
+    let cachedRect: DOMRect | null = svgRef.current?.getBoundingClientRect() ?? null;
+    const updateRect = () => {
+      cachedRect = svgRef.current?.getBoundingClientRect() ?? null;
+    };
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" && svgRef.current
+        ? new ResizeObserver(updateRect)
+        : null;
+    if (resizeObserver && svgRef.current) {
+      resizeObserver.observe(svgRef.current);
+    }
+
     const onPointerMove = (e: PointerEvent) => {
-      const svg = svgRef.current;
-      if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
+      const rect = cachedRect;
+      if (!rect || rect.width === 0 || rect.height === 0) return;
 
       // Approximate eye center (slightly above vertical midpoint of snowman).
       const cx = rect.left + rect.width * 0.5;
@@ -979,10 +989,15 @@ export function WinterSnowman(props: {
       schedule();
     };
 
+    window.addEventListener("resize", updateRect, { passive: true });
+    window.addEventListener("scroll", updateRect, { passive: true, capture: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerleave", onPointerLeave, { passive: true });
 
     return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, { capture: true });
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", onPointerLeave);
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
@@ -1109,7 +1124,7 @@ export function WinterSnowman(props: {
         viewBox={viewBox}
         width={isHero ? 184 : 76}
         height={isHero ? 136 : 107}
-        role="img"
+        role="group"
         aria-label={
           isHero
             ? `Зимний снеговик (${OUTFIT_LABELS[outfit]})`

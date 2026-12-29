@@ -321,8 +321,14 @@ export function WinterSnowCanvas({
       }
     };
 
+    let cachedRect = canvas.getBoundingClientRect();
+    const updateRect = () => {
+      cachedRect = canvas.getBoundingClientRect();
+    };
+
     const onResize = () => {
       syncCanvasSize();
+      updateRect();
       if (reducedMotion || document.hidden) {
         renderWorld(ctx, world, scope);
       }
@@ -341,7 +347,7 @@ export function WinterSnowCanvas({
 
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = cachedRect;
       const localX = event.clientX - rect.left;
       const localY = event.clientY - rect.top;
       if (
@@ -365,7 +371,7 @@ export function WinterSnowCanvas({
       if (reducedMotion) return;
       const detail = (event as CustomEvent<SnowBurstDetail>).detail;
       if (!detail || !Number.isFinite(detail.x) || !Number.isFinite(detail.y)) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = cachedRect;
       addSnowBurst(
         world,
         detail.x - rect.left,
@@ -379,6 +385,7 @@ export function WinterSnowCanvas({
       if (document.hidden) {
         stopLoop();
       } else {
+        updateRect();
         renderWorld(ctx, world, scope);
         startLoop();
       }
@@ -393,6 +400,7 @@ export function WinterSnowCanvas({
     });
 
     window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("scroll", updateRect, { passive: true, capture: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
     window.addEventListener("blur", onPointerLeave);
@@ -406,6 +414,7 @@ export function WinterSnowCanvas({
       resizeObserver?.disconnect();
       themeObserver.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", updateRect, { capture: true });
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("blur", onPointerLeave);

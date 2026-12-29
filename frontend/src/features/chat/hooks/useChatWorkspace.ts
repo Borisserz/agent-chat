@@ -41,7 +41,7 @@ export type QueuedTurn = {
   quote: string;
 };
 
-export function useChatWorkspace(userId: string | null) {
+export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   const { config } = useAppConfig();
   const showToast = useToast();
   const confirm = useConfirm();
@@ -263,6 +263,15 @@ export function useChatWorkspace(userId: string | null) {
   });
   isChatBusyRef.current = session.isChatBusy;
 
+  const handleUsage = useCallback(
+    (chatId: string, tokens: number) => {
+      if (activeChatIdRef.current === chatId) {
+        setContextTokens(tokens);
+      }
+    },
+    [activeChatIdRef],
+  );
+
   const openHistoryItem = useCallback(
     (item: HistoryItem, target?: { messageId?: string | null }) => {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -300,7 +309,7 @@ export function useChatWorkspace(userId: string | null) {
           documents.replaceChatDocuments(result.chatId, result.documents);
         }
         if (result.generating) {
-          void session.attach(result.chatId, result.messages);
+          void session.attach(result.chatId, result.messages, { onUsage: handleUsage });
         }
       });
     },
@@ -309,6 +318,7 @@ export function useChatWorkspace(userId: string | null) {
       documents.clearForChatSwitch,
       documents.refreshDocuments,
       documents.replaceChatDocuments,
+      handleUsage,
       history.openChat,
       resolveDraftOwner,
       restoreDraftForChat,
@@ -449,6 +459,10 @@ export function useChatWorkspace(userId: string | null) {
 
   const otherBusyIds = session.busyChatIds.filter((id) => id !== history.activeChatId);
   const historyTokens = useMemo(() => estimateMessagesTokens(history.msgs), [history.msgs]);
+  const personalPromptTokens = useMemo(
+    () => (userSystemPrompt.trim() ? estimateTextTokens(userSystemPrompt) : 0),
+    [userSystemPrompt],
+  );
   const modelContextWindow = config.model_context_window ?? 40_000;
   const maxVisionImages = documents.limits.maxVisionImages;
   const messageCount = history.msgs.length;
@@ -457,10 +471,16 @@ export function useChatWorkspace(userId: string | null) {
       turnDocumentBudget(
         effectiveDocumentContextBudget(documents.limits.maxContextTokens, modelContextWindow),
         modelContextWindow,
-        historyTokens,
+        historyTokens + personalPromptTokens,
         messageCount,
       ),
-    [documents.limits.maxContextTokens, modelContextWindow, historyTokens, messageCount],
+    [
+      documents.limits.maxContextTokens,
+      modelContextWindow,
+      historyTokens,
+      personalPromptTokens,
+      messageCount,
+    ],
   );
   const documentSummary = useMemo(
     () =>
@@ -479,14 +499,21 @@ export function useChatWorkspace(userId: string | null) {
   const composedLength = composedMessage.trim().length;
   const contextEstimate = useMemo(() => {
     const draftTokens = composedMessage ? estimateTextTokens(composedMessage) : 0;
-    const localChatTokens = historyTokens + draftTokens;
+    const localChatTokens = historyTokens + personalPromptTokens + draftTokens;
     // Avoid double-counting server context_tokens when documents are present in context.
     const chatTokens =
       !composedMessage && contextTokens != null && documentTokens === 0
-        ? Math.max(contextTokens, historyTokens)
+        ? Math.max(contextTokens, historyTokens + personalPromptTokens)
         : localChatTokens;
     return buildContextEstimate(chatTokens, modelContextWindow, documentTokens);
-  }, [historyTokens, composedMessage, contextTokens, modelContextWindow, documentTokens]);
+  }, [
+    historyTokens,
+    personalPromptTokens,
+    composedMessage,
+    contextTokens,
+    modelContextWindow,
+    documentTokens,
+  ]);
 
   const queuedTurn = history.activeChatId ? queuedByChat[history.activeChatId] ?? null : null;
   const overLimit = composedLength > config.message_max_length;
@@ -611,14 +638,6 @@ export function useChatWorkspace(userId: string | null) {
       history.refreshHistory,
       history.setActiveChatId,
     ],
-  );
-  const handleUsage = useCallback(
-    (chatId: string, tokens: number) => {
-      if (activeChatIdRef.current === chatId) {
-        setContextTokens(tokens);
-      }
-    },
-    [activeChatIdRef],
   );
   const send = useCallback(() => {
     setFocusMessageId(null);

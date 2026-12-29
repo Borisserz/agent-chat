@@ -297,7 +297,11 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         controller.abort();
       }
     },
-    async attach(chatId: string, initialMsgs?: ChatMsg[]) {
+    async attach(
+      chatId: string,
+      initialMsgs?: ChatMsg[],
+      options?: { onUsage?: (chatId: string, tokens: number) => void },
+    ) {
       if (abortMap.has(chatId)) return;
       if (initialMsgs && initialMsgs.length > 0) {
         liveMsgs.set(chatId, initialMsgs);
@@ -315,7 +319,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
           }
           return;
         }
-        await followStream(chatId, response, controller);
+        await followStream(chatId, response, controller, options?.onUsage);
       } catch (err) {
         if (isAbortError(err)) {
           await syncAfterAbort(chatId, controller, fallback);

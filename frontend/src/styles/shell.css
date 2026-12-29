@@ -41,7 +41,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  max-width: min(36rem, calc(100vw - 2rem));
+  max-width: min(36rem, calc(100% - 2rem));
   padding: 0.55rem 0.65rem 0.55rem 0.9rem;
   border-radius: 12px;
   font-size: 0.85rem;
@@ -280,7 +280,7 @@ button:disabled {
 
 /* Empty home hero + optical-center composer stage */
 .desk.chat-desk.is-empty-home .chat-stage {
-  justify-content: center;
+  justify-content: safe center;
   padding-bottom: clamp(2.5rem, 9vh, 6rem);
   overflow-y: auto;
   overflow-x: hidden;

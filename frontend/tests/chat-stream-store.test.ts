@@ -597,4 +597,28 @@ describe("chat/lib/chatStreamStore", () => {
     await detachSend;
     assert.deepEqual(detachOutcomes, []);
   });
+
+  it("attach forwards done token usage to onUsage callback", async () => {
+    const received: Array<{ chatId: string; tokens: number }> = [];
+    const h = makeHarness({
+      api: {
+        stream: async () => new Response(""),
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "Готово" });
+        onEvent({ type: "done", prompt_tokens: 1420, total_tokens: 1500 });
+      },
+    });
+    h.setActiveChatId("c-reload");
+    await h.store.attach(
+      "c-reload",
+      [{ id: "u1", role: "user", text: "Привет" }],
+      {
+        onUsage: (chatId, tokens) => {
+          received.push({ chatId, tokens });
+        },
+      },
+    );
+    assert.deepEqual(received, [{ chatId: "c-reload", tokens: 1420 }]);
+  });
 });

@@ -68,7 +68,10 @@ export function ChatWorkspace({
   const [dragActive, setDragActive] = useState(false);
 
   const showToast = useToast();
-  const workspace = useChatWorkspace(currentUser?.id ?? null);
+  const workspace = useChatWorkspace(
+    currentUser?.id ?? null,
+    currentUser?.system_prompt ?? "",
+  );
   const { config, documents } = workspace;
 
   useEffect(() => {
@@ -304,18 +307,25 @@ export function ChatWorkspace({
     }
   }, []);
 
+  const notifyBusyAttachBlocked = useCallback(() => {
+    showToast("Файлы можно прикрепить после завершения ответа", "default", 2600);
+  }, [showToast]);
+
   const handleDrop = useCallback(
     (event: DragEvent<HTMLElement>) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
       dragDepthRef.current = 0;
       setDragActive(false);
-      if (workspace.composerBusy) return;
+      if (workspace.composerBusy) {
+        notifyBusyAttachBlocked();
+        return;
+      }
       if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
         void documents.attachFiles(event.dataTransfer.files);
       }
     },
-    [documents.attachFiles, workspace.composerBusy],
+    [documents.attachFiles, notifyBusyAttachBlocked, workspace.composerBusy],
   );
 
   const handleAttachFiles = useCallback(
@@ -356,6 +366,7 @@ export function ChatWorkspace({
       <SidebarActionsProvider value={sidebarActions}>
         <Sidebar
           collapsed={workspace.sidebarCollapsed}
+          initialLoading={workspace.initialLoading}
           onToggle={workspace.toggleSidebar}
           onNew={handleNewChat}
           footer={sidebarFooter}
@@ -531,6 +542,7 @@ export function ChatWorkspace({
                 onChatChange={workspace.setDraft}
                 onClearQuote={workspace.clearPendingQuote}
                 onAttachFiles={handleAttachFiles}
+                onBusyAttachBlocked={notifyBusyAttachBlocked}
                 onPreviewDocument={workspace.setPreviewDoc}
                 onRetryAttachment={handleRetryAttachment}
                 onRemoveAttachment={handleRemoveAttachment}

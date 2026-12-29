@@ -141,7 +141,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
           </p>
         </div>
 
-        {notice && !error ? (
+        {notice && (!error || Boolean(onRetrySession)) ? (
           <div className={styles.notice} role="status">
             <span>{notice}</span>
             {onRetrySession ? (

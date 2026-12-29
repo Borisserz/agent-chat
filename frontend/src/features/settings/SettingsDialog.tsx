@@ -76,7 +76,9 @@ export function SettingsDialog({
   const isAdmin = currentUser?.role === "admin" && Boolean(renderAdminTab);
   const [tab, setTab] = useState<SettingsTab>(() => (isSystemTab(initialTab) && !isAdmin ? "profile" : initialTab));
   const [archiveUserId, setArchiveUserId] = useState<string | null>(null);
-  const { health, healthError, checking, refresh } = useHealthStatus(open && isAdmin);
+  const { health, healthError, checking, refresh } = useHealthStatus(
+    open && isAdmin && tab === "services",
+  );
   const { reload: reloadConfig } = useAppConfig();
 
   useEffect(() => {

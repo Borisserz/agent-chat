@@ -12,7 +12,7 @@ import { useInlineRename } from "../../../shared/hooks/useInlineRename";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconEdit, IconFolder, IconTrash } from "../../../shared/ui/icons";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
-import { useSidebarActions } from "./SidebarActionsContext";
+import { useSidebarStaticActions } from "./SidebarActionsContext";
 import { useSidebarDnd } from "./SidebarDndContext";
 import { canDropChatOnFolder, isChatDragTransfer, readChatDragId } from "./sidebarDnd";
 import { SidebarRowList } from "./SidebarRowList";
@@ -32,7 +32,7 @@ export const SidebarFolder = memo(function SidebarFolder({
   onToggleOpen,
   onDropChat,
 }: Props) {
-  const { folderHandlers, folderNameMaxLength } = useSidebarActions();
+  const { folderHandlers, folderNameMaxLength } = useSidebarStaticActions();
   const { draggingChat, validChatIds, endDrag } = useSidebarDnd();
   const [dropOver, setDropOver] = useState(false);
   const dragDepthRef = useRef(0);

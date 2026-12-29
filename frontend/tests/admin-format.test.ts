@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  localDateBoundaryIso,
   MAX_MODEL_CONTEXT_WINDOW,
   parseContext,
   parseTemperature,
@@ -33,5 +34,24 @@ describe("admin/adminFormat validation helpers", () => {
     assert.equal(parseTemperature("-0.1"), null);
     assert.equal(parseTemperature("2.01"), null);
     assert.equal(parseTemperature("NaN"), null);
+  });
+
+  it("converts YYYY-MM-DD dates to local day boundaries in ISO format", () => {
+    const startIso = localDateBoundaryIso("2026-12-29", false);
+    const endIso = localDateBoundaryIso("2026-12-29", true);
+    assert.ok(startIso && endIso);
+    const start = new Date(startIso);
+    const end = new Date(endIso);
+    assert.equal(start.getFullYear(), 2026);
+    assert.equal(start.getMonth(), 11);
+    assert.equal(start.getDate(), 29);
+    assert.equal(start.getHours(), 0);
+    assert.equal(start.getMinutes(), 0);
+    assert.equal(end.getHours(), 23);
+    assert.equal(end.getMinutes(), 59);
+    assert.equal(end.getSeconds(), 59);
+    assert.equal(end.getMilliseconds(), 999);
+    assert.equal(localDateBoundaryIso("", false), undefined);
+    assert.equal(localDateBoundaryIso("2026/12/29", false), undefined);
   });
 });

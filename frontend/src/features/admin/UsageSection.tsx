@@ -8,6 +8,7 @@ import { Button } from "../../shared/ui/Button";
 import { IconRefresh } from "../../shared/ui/icons";
 import { Skeleton, SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUsage } from "../../types/admin";
+import { localDateBoundaryIso } from "./adminFormat";
 import { AdminEmptyState, clickableRowProps } from "./AdminPrimitives";
 
 type Props = {
@@ -28,14 +29,17 @@ export function UsageSection({ onError, onSelectUser }: Props) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
+  const dateRangeInvalid = Boolean(from && to && from > to);
+
   const { data: usage, loading, reload } = useAsyncResource<AdminUsage>(
     () =>
       adminApi.usage({
-        from: from ? `${from}T00:00:00.000Z` : undefined,
-        to: to ? `${to}T23:59:59.999Z` : undefined,
+        from: dateRangeInvalid ? undefined : localDateBoundaryIso(from, false),
+        to: dateRangeInvalid ? undefined : localDateBoundaryIso(to, true),
       }),
-    [from, to],
+    [from, to, dateRangeInvalid],
     {
+      enabled: !dateRangeInvalid,
       keepPreviousData: true,
       errorFallback: "Не удалось загрузить использование",
       onError,
@@ -108,8 +112,10 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             <input
               type="date"
               value={from}
+              max={to || undefined}
               onChange={(event) => setFrom(event.target.value)}
               aria-label="Начало периода"
+              aria-invalid={dateRangeInvalid || undefined}
             />
           </label>
           <label>
@@ -117,8 +123,10 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             <input
               type="date"
               value={to}
+              min={from || undefined}
               onChange={(event) => setTo(event.target.value)}
               aria-label="Конец периода"
+              aria-invalid={dateRangeInvalid || undefined}
             />
           </label>
           {hasDateFilter ? (
@@ -142,11 +150,17 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             <i className="admin-legend-dot is-muted" /> Архив
           </span>
         </div>
-        <Button variant="ghost" size="sm" onClick={reload} disabled={loading}>
+        <Button variant="ghost" size="sm" onClick={reload} disabled={loading || dateRangeInvalid}>
           <IconRefresh size={14} />
           <span>Обновить</span>
         </Button>
       </div>
+
+      {dateRangeInvalid ? (
+        <p className="admin-field-error" role="alert">
+          Начало периода не может быть позже конца
+        </p>
+      ) : null}
 
       {loading && !usage ? (
         <>
@@ -194,12 +208,12 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             <div className="admin-dist-legend">
               <span>
                 <i className="admin-legend-dot is-prompt" />
-                Входящие (Prompt): <b>{formatNumber(usage.prompt_tokens)}</b> (
+                Входящие: <b>{formatNumber(usage.prompt_tokens)}</b> (
                 {pct(usage.prompt_tokens, promptCompletionSum)}%)
               </span>
               <span>
                 <i className="admin-legend-dot is-ok" />
-                Исходящие (Completion): <b>{formatNumber(usage.completion_tokens)}</b> (
+                Исходящие: <b>{formatNumber(usage.completion_tokens)}</b> (
                 {pct(usage.completion_tokens, promptCompletionSum)}%)
               </span>
               {usage.provider_tokens > 0 || usage.estimated_tokens > 0 ? (

@@ -11,9 +11,7 @@
   min-height: 0;
   overflow: hidden;
   contain: layout style;
-  transition:
-    width var(--dur-slow) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out);
   z-index: var(--z-sidebar);
 }
 
@@ -300,6 +298,10 @@
   flex-direction: column;
   gap: 0.2rem;
   padding-right: 0.15rem;
+}
+
+.sidebar-history-skeleton {
+  padding: 0.45rem 0.65rem;
 }
 
 .sidebar-history-empty {
@@ -904,7 +906,11 @@
   padding: 0.25rem 0.35rem;
 }
 
-.hist-search-error .sidebar-history-empty {
+.hist-search-error .sidebar-history-skeleton {
+  padding: 0.45rem 0.65rem;
+}
+
+.sidebar-history-empty {
   margin: 0;
   padding: 0;
 }
@@ -935,7 +941,7 @@
   position: fixed;
   z-index: var(--z-menu);
   min-width: 11.25rem;
-  max-width: min(16rem, calc(100vw - 16px));
+  max-width: min(16rem, calc(100% - 16px));
   max-height: min(20rem, calc(100vh - 16px));
   overflow: auto;
   padding: 0.3rem;

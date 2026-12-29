@@ -82,6 +82,7 @@ export function AuthGate({ children }: AuthGateProps) {
 
     const onExpired = (event: Event) => {
       if (signingOutRef.current) return;
+      requestIdRef.current += 1;
       const detail = (event as CustomEvent<{ silent?: boolean; notice?: string | null }>).detail;
       setUser(null);
       setSessionError(false);
@@ -102,14 +103,22 @@ export function AuthGate({ children }: AuthGateProps) {
   const handleSignOut = useCallback(() => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
+    requestIdRef.current += 1;
+    let failed = false;
     void authApi
       .signout()
-      .catch(() => {})
+      .catch(() => {
+        failed = true;
+      })
       .finally(() => {
         signingOutRef.current = false;
         setUser(null);
-        setSessionError(false);
-        setNotice(null);
+        setSessionError(failed);
+        setNotice(
+          failed
+            ? "Не удалось подтвердить выход на сервере. Проверьте подключение."
+            : null,
+        );
       });
   }, []);
 

@@ -705,7 +705,7 @@ export function WinterGarland({
               <g
                 className="winter-garland-hit"
                 role="button"
-                tabIndex={0}
+                tabIndex={-1}
                 aria-pressed={!isOff}
                 aria-label={
                   isOff

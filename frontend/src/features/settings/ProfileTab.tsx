@@ -36,6 +36,17 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
   const [promptDraft, setPromptDraft] = useState(currentUser?.system_prompt ?? "");
   const [savingName, setSavingName] = useState(false);
   const [savingPrompt, setSavingPrompt] = useState(false);
+  const [savedField, setSavedField] = useState<"name" | "prompt" | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+
+  const flashSaved = (field: "name" | "prompt") => {
+    setSavedField(field);
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => {
+      savedTimerRef.current = null;
+      setSavedField(null);
+    }, 2200);
+  };
 
   nameDraftRef.current = nameDraft;
   promptDraftRef.current = promptDraft;
@@ -59,6 +70,10 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
 
   useEffect(() => {
     return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
+      }
       if (signedOutRef.current) return;
       const nextName = nameDraftRef.current.trim();
       const nextPrompt = promptDraftRef.current.trim();
@@ -134,6 +149,7 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
       const updated = await authApi.updateProfile({ name: nextName });
       savedNameRef.current = updated.name;
       onUserUpdated?.(updated);
+      flashSaved("name");
     } catch (err) {
       handleAuthError(err, "Не удалось сохранить имя");
       setNameDraft(currentUser.name);
@@ -156,6 +172,7 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
       const updated = await authApi.updateProfile({ system_prompt: nextPrompt });
       savedPromptRef.current = updated.system_prompt ?? "";
       onUserUpdated?.(updated);
+      flashSaved("prompt");
     } catch (err) {
       handleAuthError(err, "Не удалось сохранить системный промпт");
       setPromptDraft(savedPrompt);
@@ -210,7 +227,14 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
         </div>
         <dl className="settings-account-list settings-profile-rows">
           <div className="settings-account-row settings-profile-name-row">
-            <dt>Имя</dt>
+            <dt className="settings-profile-name-label">
+              <span>Имя</span>
+              {savedField === "name" ? (
+                <span className="settings-profile-saved" role="status">
+                  Сохранено
+                </span>
+              ) : null}
+            </dt>
             <dd>
               {editingName ? (
                 <input
@@ -258,7 +282,14 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
         </dl>
         <div className="settings-profile-prompt">
           <div className="settings-profile-prompt-copy">
-            <strong>Системный промпт</strong>
+            <div className="settings-profile-prompt-title">
+              <strong>Системный промпт</strong>
+              {savedField === "prompt" ? (
+                <span className="settings-profile-saved" role="status">
+                  Сохранено
+                </span>
+              ) : null}
+            </div>
             <span>Личные инструкции для ваших чатов.</span>
           </div>
           <textarea

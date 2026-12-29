@@ -15,7 +15,7 @@ import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/icons";
 import type { HistoryItem } from "../../../types/chat";
 import { clampMenuPoint } from "./menuPosition";
-import { useSidebarActions } from "./SidebarActionsContext";
+import { useSidebarStaticActions } from "./SidebarActionsContext";
 import { useSidebarDnd } from "./SidebarDndContext";
 import { writeChatDragData } from "./sidebarDnd";
 import { useMenuDismiss } from "./useMenuDismiss";
@@ -39,7 +39,7 @@ export const SidebarRow = memo(function SidebarRow({
   active = false,
   generating,
 }: Props) {
-  const { folders, chatHandlers: handlers, chatTitleMaxLength } = useSidebarActions();
+  const { folders, chatHandlers: handlers, chatTitleMaxLength } = useSidebarStaticActions();
   const { draggingChat, startDrag, endDrag } = useSidebarDnd();
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);

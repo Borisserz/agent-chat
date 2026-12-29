@@ -1,6 +1,6 @@
 /** Internal context eliminating prop-drilling across Sidebar, Folder, RowList, and Row. */
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 
 export type ChatRowHandlers = {
@@ -18,11 +18,8 @@ export type FolderHandlers = {
   onDeleteFolder: (id: string) => void;
 };
 
-export type SidebarActionsValue = {
-  activeChatId: string | null;
-  history: HistoryItem[];
+export type SidebarStaticActions = {
   folders: HistoryFolder[];
-  generatingChatIds: ReadonlySet<string>;
   chatHandlers: ChatRowHandlers;
   folderHandlers: FolderHandlers;
   searchQueryMaxLength: number;
@@ -30,7 +27,16 @@ export type SidebarActionsValue = {
   chatTitleMaxLength: number;
 };
 
-const SidebarActionsContext = createContext<SidebarActionsValue | null>(null);
+export type SidebarLiveState = {
+  activeChatId: string | null;
+  history: HistoryItem[];
+  generatingChatIds: ReadonlySet<string>;
+};
+
+export type SidebarActionsValue = SidebarStaticActions & SidebarLiveState;
+
+const SidebarStaticContext = createContext<SidebarStaticActions | null>(null);
+const SidebarLiveContext = createContext<SidebarLiveState | null>(null);
 
 export function SidebarActionsProvider({
   value,
@@ -39,17 +45,55 @@ export function SidebarActionsProvider({
   value: SidebarActionsValue;
   children: ReactNode;
 }) {
+  const staticValue = useMemo<SidebarStaticActions>(
+    () => ({
+      folders: value.folders,
+      chatHandlers: value.chatHandlers,
+      folderHandlers: value.folderHandlers,
+      searchQueryMaxLength: value.searchQueryMaxLength,
+      folderNameMaxLength: value.folderNameMaxLength,
+      chatTitleMaxLength: value.chatTitleMaxLength,
+    }),
+    [
+      value.folders,
+      value.chatHandlers,
+      value.folderHandlers,
+      value.searchQueryMaxLength,
+      value.folderNameMaxLength,
+      value.chatTitleMaxLength,
+    ],
+  );
+  const liveValue = useMemo<SidebarLiveState>(
+    () => ({
+      activeChatId: value.activeChatId,
+      history: value.history,
+      generatingChatIds: value.generatingChatIds,
+    }),
+    [value.activeChatId, value.history, value.generatingChatIds],
+  );
+
   return (
-    <SidebarActionsContext.Provider value={value}>
-      {children}
-    </SidebarActionsContext.Provider>
+    <SidebarStaticContext.Provider value={staticValue}>
+      <SidebarLiveContext.Provider value={liveValue}>
+        {children}
+      </SidebarLiveContext.Provider>
+    </SidebarStaticContext.Provider>
   );
 }
 
-export function useSidebarActions(): SidebarActionsValue {
-  const ctx = useContext(SidebarActionsContext);
+export function useSidebarStaticActions(): SidebarStaticActions {
+  const ctx = useContext(SidebarStaticContext);
   if (!ctx) {
-    throw new Error("useSidebarActions must be used inside SidebarActionsProvider");
+    throw new Error("useSidebarStaticActions must be used inside SidebarActionsProvider");
   }
   return ctx;
+}
+
+export function useSidebarActions(): SidebarActionsValue {
+  const staticCtx = useContext(SidebarStaticContext);
+  const liveCtx = useContext(SidebarLiveContext);
+  if (!staticCtx || !liveCtx) {
+    throw new Error("useSidebarActions must be used inside SidebarActionsProvider");
+  }
+  return useMemo(() => ({ ...staticCtx, ...liveCtx }), [staticCtx, liveCtx]);
 }

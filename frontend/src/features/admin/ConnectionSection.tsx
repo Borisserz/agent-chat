@@ -129,10 +129,21 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   }, []);
 
   useEffect(() => {
-    void loadSavedModels().catch((err) => {
-      onError(getErrorMessage(err, "Не удалось загрузить модели"));
-    });
-  }, [loadSavedModels, onError]);
+    let cancelled = false;
+    void adminApi
+      .savedModels()
+      .then((rows) => {
+        if (!cancelled) setSavedModels(rows);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          onError(getErrorMessage(err, "Не удалось загрузить модели"));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onError]);
 
   const reloadAll = useCallback(async () => {
     await reload();
@@ -404,6 +415,13 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             onClick={() => setConnectionOpen((open) => !open)}
           >
             <span className="admin-connection-path">{path.trim() || "Адрес API"}</span>
+            {isDirty && !connectionOpen ? (
+              <span
+                className="admin-dirty-dot"
+                title="Есть несохранённые изменения"
+                aria-label="Есть несохранённые изменения"
+              />
+            ) : null}
             <IconChevron size={16} />
           </button>
           <RevealButton
@@ -594,6 +612,14 @@ export function ConnectionSection({ onError, onSaved }: Props) {
           <Input
             value={draftName}
             onChange={(event) => setDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (busy === null && draftName.trim()) {
+                  void addModel(draftName);
+                }
+              }
+            }}
             placeholder="Имя модели"
             aria-label="Имя новой модели"
           />

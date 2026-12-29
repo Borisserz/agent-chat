@@ -43,16 +43,34 @@ type RowProps = {
 const USER_COLLAPSE_LIMIT = 600;
 const FOCUS_HIGHLIGHT_MS = 1800;
 
-function PendingThinkingIndicator() {
-  const [elapsed, setElapsed] = useState(0);
+const pendingStartTimes = new Map<string, number>();
+
+function getPendingStartTime(msgId: string): number {
+  const existing = pendingStartTimes.get(msgId);
+  if (existing !== undefined) return existing;
+  const now = Date.now();
+  if (pendingStartTimes.size > 64) {
+    const firstKey = pendingStartTimes.keys().next().value;
+    if (firstKey !== undefined) pendingStartTimes.delete(firstKey);
+  }
+  pendingStartTimes.set(msgId, now);
+  return now;
+}
+
+function PendingThinkingIndicator({ msgId }: { msgId: string }) {
+  const [elapsed, setElapsed] = useState(() =>
+    Math.max(0, Math.floor((Date.now() - getPendingStartTime(msgId)) / 1000)),
+  );
 
   useEffect(() => {
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startedAt) / 1000));
-    }, 1000);
+    const startedAt = getPendingStartTime(msgId);
+    const update = () => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [msgId]);
 
   return (
     <p className="agent-wait" role="status" aria-live="polite">
@@ -193,7 +211,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         </div>
       ) : (
         <div className="msg-bot-stack">
-          {msg.pending && !hasText ? <PendingThinkingIndicator /> : null}
+          {msg.pending && !hasText ? <PendingThinkingIndicator msgId={msg.id} /> : null}
 
           {hasText ? (
             <MarkdownRenderer
@@ -319,6 +337,11 @@ export const ChatMessages = memo(function ChatMessages({
       return;
     }
     for (const m of msgs) seenIdsRef.current.add(m.id);
+    for (const m of msgs) {
+      if (!m.pending && pendingStartTimes.has(m.id)) {
+        pendingStartTimes.delete(m.id);
+      }
+    }
   }, [msgs, firstId]);
 
   useEffect(() => {

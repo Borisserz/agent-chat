@@ -512,7 +512,7 @@
   flex-direction: column;
   gap: 0.15rem;
   width: max-content;
-  max-width: min(300px, calc(100vw - 2rem));
+  max-width: min(300px, calc(100dvw - 2rem));
   padding: 0.34rem 0.6rem;
   border-radius: 8px;
   background: var(--ink);

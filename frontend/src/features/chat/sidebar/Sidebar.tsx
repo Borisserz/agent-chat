@@ -14,6 +14,7 @@ import {
 } from "react";
 import { STORAGE_KEYS, readStorage, removeStorage, writeStorage } from "../../../core/storage";
 import { IconBrandMark, IconFolder, IconPanelLeft, IconPlus, IconX } from "../../../shared/ui/icons";
+import { SkeletonRows } from "../../../shared/ui/Skeleton";
 import type { AuthUser } from "../../../types/auth";
 import type { HistoryItem } from "../../../types/chat";
 import { useChatSearch } from "../hooks/useChatSearch";
@@ -52,6 +53,7 @@ export type SidebarFooterConfig = {
 
 type Props = {
   collapsed: boolean;
+  initialLoading?: boolean;
   onToggle: () => void;
   onNew: () => void;
   footer: SidebarFooterConfig;
@@ -105,6 +107,7 @@ function readInitialSidebarWidth(): number {
 
 export const Sidebar = memo(function Sidebar({
   collapsed,
+  initialLoading = false,
   onToggle,
   onNew,
   footer,
@@ -126,6 +129,9 @@ export const Sidebar = memo(function Sidebar({
   const [draggingChat, setDraggingChat] = useState<DraggingChat | null>(null);
   const [looseDropOver, setLooseDropOver] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number; currentWidth: number } | null>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const historyRef = useRef(history);
+  historyRef.current = history;
   const initialOpenFoldersRef = useRef(openFolders);
   const hadFoldersRef = useRef(false);
   const folderSyncRef = useRef<FolderSyncSnapshot | null>(null);
@@ -151,12 +157,13 @@ export const Sidebar = memo(function Sidebar({
       if (!drag) return;
       const next = clampSidebarWidth(drag.startWidth + (event.clientX - drag.startX));
       drag.currentWidth = next;
-      setSidebarWidth(next);
+      asideRef.current?.style.setProperty("--sidebar-w", `${next}px`);
     };
 
     const handlePointerEnd = () => {
       const drag = dragRef.current;
       if (drag) {
+        setSidebarWidth(drag.currentWidth);
         writeStorage(STORAGE_KEYS.sidebarWidth, String(drag.currentWidth));
       }
       dragRef.current = null;
@@ -295,7 +302,7 @@ export const Sidebar = memo(function Sidebar({
 
   const handleDropChat = useCallback(
     (chatId: string, targetFolderId: string | null) => {
-      const item = history.find((entry) => entry.id === chatId);
+      const item = historyRef.current.find((entry) => entry.id === chatId);
       endDrag();
       if (!item) return;
       const currentFolderId = item.folderId ?? null;
@@ -308,7 +315,7 @@ export const Sidebar = memo(function Sidebar({
         });
       }
     },
-    [chatHandlers, endDrag, history],
+    [chatHandlers, endDrag],
   );
 
   const canDropOnLoose = canDropChatOnLooseZone(draggingChat);
@@ -378,6 +385,7 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <aside
+      ref={asideRef}
       className={`sidebar${collapsed ? " is-collapsed" : ""}${resizing ? " is-resizing" : ""}`}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
       aria-label="Навигация Agent Chat"
@@ -432,6 +440,14 @@ export const Sidebar = memo(function Sidebar({
               onRetry={search.retry}
               onOpenHistory={chatHandlers.onOpenHistory}
             />
+          ) : initialLoading && history.length === 0 ? (
+            <div
+              className="sidebar-history-skeleton"
+              aria-busy="true"
+              aria-label="Загрузка чатов"
+            >
+              <SkeletonRows count={5} />
+            </div>
           ) : (
             <SidebarDndProvider value={dndValue}>
               <div className="hist-stack">

@@ -31,6 +31,7 @@ type Props = {
   onChatChange: (value: string) => void;
   onClearQuote?: () => void;
   onAttachFiles: (files: FileList | File[]) => void;
+  onBusyAttachBlocked?: () => void;
   onPreviewDocument: (doc: DocumentPublic) => void;
   onRetryAttachment: (localId: string) => void;
   onRemoveAttachment: (localId: string) => void;
@@ -106,6 +107,7 @@ export const ChatComposer = memo(function ChatComposer({
   onChatChange,
   onClearQuote,
   onAttachFiles,
+  onBusyAttachBlocked,
   onPreviewDocument,
   onRetryAttachment,
   onRemoveAttachment,
@@ -245,9 +247,13 @@ export const ChatComposer = memo(function ChatComposer({
                 queuedTurn
                   ? "Сообщение уже в очереди…"
                   : busy
-                    ? canQueue
-                      ? "Enter — отправить после ответа…"
-                      : "Следующий вопрос — Enter поставит в очередь…"
+                    ? pendingAttachments.length > 0
+                      ? "Отправка с файлами доступна после ответа…"
+                      : overLimit
+                        ? "Сократите сообщение, чтобы поставить в очередь…"
+                        : canQueue
+                          ? "Enter — отправить после ответа…"
+                          : "Следующий вопрос — Enter поставит в очередь…"
                     : hasQuote
                       ? "Спросите о цитате…"
                       : pendingAttachments.length > 0
@@ -258,7 +264,18 @@ export const ChatComposer = memo(function ChatComposer({
               value={chat}
               onChange={(e) => onChatChange(e.target.value)}
               onPaste={(e) => {
-                if (busy) return;
+                if (busy) {
+                  const hasClipboardImage = Array.from(e.clipboardData?.items ?? []).some(
+                    (item) => item.kind === "file" && item.type.startsWith("image/"),
+                  ) || Array.from(e.clipboardData?.files ?? []).some(
+                    (file) => file.type.startsWith("image/"),
+                  );
+                  if (hasClipboardImage) {
+                    e.preventDefault();
+                    onBusyAttachBlocked?.();
+                  }
+                  return;
+                }
                 const now = new Date();
                 const files: File[] = [];
                 const items = e.clipboardData?.items;
