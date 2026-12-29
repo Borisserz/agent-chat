@@ -1,12 +1,14 @@
 /** Command-Dock chat transcript: memoized rows, O(n) prev-user lookup, inline EmptyState. */
 
-import { memo, useEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { systemApi } from "../../../api";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import { WinterSnowman } from "../../../shared/winter";
 import type { ChatMsg, DocumentPublic } from "../../../types/chat";
 import { AttachmentChip } from "../../../shared/documents";
+import { hasCyrillic, homeGreeting } from "../lib/homeGreeting";
 import { formatUserFoldPreview, parseUserMessageSegments } from "../lib/quoteText";
 
 type Props = {
@@ -19,6 +21,7 @@ type Props = {
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
   onPreviewDocument?: (doc: DocumentPublic) => void;
+  userName?: string | null;
 };
 
 type RowProps = {
@@ -221,7 +224,32 @@ export const ChatMessages = memo(function ChatMessages({
   onReusePrompt,
   onRetry,
   onPreviewDocument,
+  userName = null,
 }: Props) {
+  const [greeting, setGreeting] = useState(() => homeGreeting(userName));
+
+  useEffect(() => {
+    const fallback = homeGreeting(userName);
+    setGreeting(fallback);
+    if (msgs.length > 0 || !userName) return;
+    const controller = new AbortController();
+    void systemApi
+      .greeting(new Date().getHours(), controller.signal)
+      .then((next) => {
+        if (
+          next.title.trim() &&
+          next.subtitle.trim() &&
+          hasCyrillic(next.title) &&
+          hasCyrillic(next.subtitle)
+        ) {
+          setGreeting({ title: next.title, subtitle: next.subtitle });
+        }
+      })
+      .catch(() => {
+        // Keep the local greeting if the model is unavailable.
+      });
+    return () => controller.abort();
+  }, [msgs.length, userName]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
   const scrolledFocusIdRef = useRef<string | null>(null);
@@ -304,7 +332,8 @@ export const ChatMessages = memo(function ChatMessages({
       {msgs.length === 0 ? (
         <div className="empty empty-hero">
           <WinterSnowman variant="hero" />
-          <h2>Чем могу помочь?</h2>
+          <h2>{greeting.title}</h2>
+          <p>{greeting.subtitle}</p>
         </div>
       ) : null}
 

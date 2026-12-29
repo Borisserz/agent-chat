@@ -153,6 +153,57 @@ def list_provider_models(settings: RuntimeSettings) -> dict[str, Any]:
     return {"models": models, "truncated": truncated}
 
 
+def _reply_from_payload(payload: Any) -> str:
+    reply = ""
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if isinstance(choices, list) and choices:
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, list):
+                reply = " ".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                ).strip()
+            else:
+                reply = str(content or "").strip()
+            if not reply:
+                reply = str(message.get("reasoning") or message.get("reasoning_content") or "").strip()
+        elif isinstance(choices[0], dict):
+            reply = str(choices[0].get("text") or "").strip()
+    return reply
+
+
+def complete_provider_text(
+    settings: RuntimeSettings,
+    prompt: str,
+    *,
+    max_tokens: int = 160,
+    timeout: float = 12.0,
+) -> str:
+    """Ask the configured model for a short non-streaming completion."""
+    if not settings.model_name.strip() or not settings.model_path.strip():
+        raise ValueError("Нужны адрес API и имя модели")
+    url = _provider_base(settings) + "/chat/completions"
+    payload_body: dict[str, Any] = {
+        "model": settings.model_name.strip(),
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0.7,
+    }
+    if get_settings().model_disable_reasoning:
+        payload_body["reasoning_effort"] = "none"
+        payload_body["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = _open(
+        url,
+        settings,
+        data=json.dumps(payload_body).encode("utf-8"),
+        timeout=timeout,
+    )
+    return _reply_from_payload(payload)
+
+
 def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
     if not settings.model_name.strip() or not settings.model_path.strip():
         raise ValueError("Нужны адрес API и имя модели")
@@ -175,24 +226,7 @@ def test_provider_model(settings: RuntimeSettings) -> dict[str, Any]:
         timeout=max(20.0, settings.model_health_timeout_seconds),
     )
     elapsed_ms = int((time.perf_counter() - started) * 1000)
-    reply = ""
-    choices = payload.get("choices") if isinstance(payload, dict) else None
-    if isinstance(choices, list) and choices:
-        message = choices[0].get("message") if isinstance(choices[0], dict) else None
-        if isinstance(message, dict):
-            content = message.get("content")
-            if isinstance(content, list):
-                reply = " ".join(
-                    str(part.get("text") or "")
-                    for part in content
-                    if isinstance(part, dict)
-                ).strip()
-            else:
-                reply = str(content or "").strip()
-            if not reply:
-                reply = str(message.get("reasoning") or message.get("reasoning_content") or "").strip()
-        elif isinstance(choices[0], dict):
-            reply = str(choices[0].get("text") or "").strip()
+    reply = _reply_from_payload(payload)
     usage = payload.get("usage") if isinstance(payload, dict) else None
     total_tokens = 0
     if isinstance(usage, dict):

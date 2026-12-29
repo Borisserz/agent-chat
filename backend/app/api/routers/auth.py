@@ -12,12 +12,19 @@ from app.core.rate_limit import client_ip, enforce_rate_limit
 from app.core.runtime import get_runtime
 from app.core.security import create_access_token, decode_access_token
 from app.models.user import User
-from app.schemas.auth import AuthResponse, SigninRequest, SignupRequest, UserPublic
+from app.schemas.auth import (
+    AuthResponse,
+    ProfileUpdateRequest,
+    SigninRequest,
+    SignupRequest,
+    UserPublic,
+)
 from app.services.auth import (
     EmailAlreadyExistsError,
     authenticate_user,
     register_user,
 )
+from app.services.greeting import invalidate_user_greetings
 from app.services.tokens import is_token_revoked, revoke_token
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -155,6 +162,25 @@ async def signin(
 @router.get("/me", response_model=UserPublic)
 async def read_current_user(current_user: User = Depends(get_current_user)) -> UserPublic:
     """Return the currently authenticated user profile."""
+    return UserPublic.model_validate(current_user)
+
+
+@router.patch("/me", response_model=UserPublic)
+async def update_current_user(
+    payload: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserPublic:
+    """Update the signed-in user's display name or personal system prompt."""
+    renamed = payload.name is not None and payload.name != current_user.name
+    if payload.name is not None:
+        current_user.name = payload.name
+    if payload.system_prompt is not None:
+        current_user.system_prompt = payload.system_prompt
+    await db.commit()
+    await db.refresh(current_user)
+    if renamed:
+        invalidate_user_greetings(str(current_user.id))
     return UserPublic.model_validate(current_user)
 
 

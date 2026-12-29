@@ -163,7 +163,7 @@ export function GeneralSection({ onError }: Props) {
         <div className="admin-setting-copy">
           <strong>Системный промпт</strong>
           <small>
-            Добавляется перед историей каждого чата. Пустое поле оставляет поведение модели по умолчанию.
+            Общий промпт для всех пользователей. Он всегда уходит в запрос вместе с личным промптом из профиля.
           </small>
         </div>
         <textarea

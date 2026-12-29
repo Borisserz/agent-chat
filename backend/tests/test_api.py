@@ -366,9 +366,65 @@ def test_admin_settings_hide_api_key(client: TestClient) -> None:
     assert restored.status_code == 200
 
 
-def test_admin_saved_models_enable_switch(client: TestClient) -> None:
+def test_bad_model_keeps_auth_and_config_available(client: TestClient) -> None:
+    admin = _signup(client, "bad-model-admin")
+    _promote_admin(admin["email"])
+    original = client.get("/api/admin/settings").json()["model_path"]
+    saved = client.patch(
+        "/api/admin/settings",
+        json={"model_path": "http://127.0.0.1:9/v1"},
+    )
+    assert saved.status_code == 200, saved.text
+    try:
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        config = client.get("/api/config")
+        assert config.status_code == 200
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["model"] == "error"
+    finally:
+        restored = client.patch("/api/admin/settings", json={"model_path": original})
+        assert restored.status_code == 200
+
+
+def test_saved_model_rejects_context_above_provider_limit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = _signup(client, "context-admin")
+    _promote_admin(admin["email"])
+    monkeypatch.setattr(
+        "app.api.routers.admin.inspect_provider_model",
+        lambda _settings, _name: (True, True, 10000),
+    )
+    created = client.post(
+        "/api/admin/saved-models",
+        json={"name": f"too-wide-{uuid4().hex[:8]}", "context_window": 50000},
+    )
+    assert created.status_code == 422
+    assert created.json()["detail"] == "Допустимое контекстное окно: 10000"
+
+    filled = client.post(
+        "/api/admin/saved-models",
+        json={"name": f"from-provider-{uuid4().hex[:8]}"},
+    )
+    assert filled.status_code == 201, filled.text
+    assert filled.json()["context_window"] == 10000
+    deleted = client.delete(f"/api/admin/saved-models/{filled.json()['id']}")
+    assert deleted.status_code == 204
+
+
+def test_admin_saved_models_enable_switch(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     admin = _signup(client, "models-admin")
     _promote_admin(admin["email"])
+    monkeypatch.setattr(
+        "app.api.routers.admin.inspect_provider_model",
+        lambda _settings, _name: (False, None, None),
+    )
     listed = client.get("/api/admin/saved-models")
     assert listed.status_code == 200
     original = listed.json()
@@ -546,3 +602,61 @@ async def test_advisory_lock_invalidates_connection_when_unlock_fails(monkeypatc
             pass
     assert "unlock-fail" in events
     assert "invalidate" in events
+
+
+def test_greeting_endpoint_and_profile_rename(client: TestClient, monkeypatch) -> None:
+    from app.services.greeting import clear_greeting_cache
+
+    clear_greeting_cache()
+    _signup(client, "greet")
+
+    prompts: list[str] = []
+
+    def fake_complete(settings, prompt: str) -> str:
+        prompts.append(prompt)
+        return '{"title":"Добрый день, Илья","subtitle":"Что разберём?"}'
+
+    monkeypatch.setattr("app.services.greeting.complete_provider_text", fake_complete)
+
+    greeting = client.get("/api/greeting", params={"hour": 16})
+    assert greeting.status_code == 200, greeting.text
+    body = greeting.json()
+    assert body["title"] == "Добрый день, Илья"
+    assert body["subtitle"] == "Что разберём?"
+    assert body["source"] == "model"
+    assert prompts
+    assert "greet" in prompts[0]
+    assert "Илья" in prompts[0]
+
+    renamed = client.patch("/api/auth/me", json={"name": "  Ilia  "})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Ilia"
+    assert client.get("/api/auth/me").json()["name"] == "Ilia"
+
+    again = client.get("/api/greeting", params={"hour": 16})
+    assert again.status_code == 200
+    assert any("Ilia" in prompt for prompt in prompts[1:])
+
+
+def test_greeting_requires_auth(client: TestClient) -> None:
+    response = client.get("/api/greeting", params={"hour": 10})
+    assert response.status_code == 401
+
+
+def test_profile_rename_rejects_blank_name(client: TestClient) -> None:
+    _signup(client, "rename")
+    blank = client.patch("/api/auth/me", json={"name": "   "})
+    assert blank.status_code == 422
+
+
+def test_profile_system_prompt_is_saved(client: TestClient) -> None:
+    _signup(client, "prompt")
+    assert client.get("/api/auth/me").json()["system_prompt"] == ""
+    saved = client.patch("/api/auth/me", json={"system_prompt": "  Отвечай коротко  "})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["system_prompt"] == "Отвечай коротко"
+    assert client.get("/api/auth/me").json()["system_prompt"] == "Отвечай коротко"
+    renamed = client.patch("/api/auth/me", json={"name": "Анна"})
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Анна"
+    assert renamed.json()["system_prompt"] == "Отвечай коротко"

@@ -30,8 +30,8 @@ createRoot(document.getElementById("root")!).render(
         <ToastProvider>
           <ConfirmProvider>
             <AuthGate>
-              {({ user, onSignOut }) => (
-                <App currentUser={user} onSignOut={onSignOut} />
+              {({ user, onSignOut, onUserUpdated }) => (
+                <App currentUser={user} onSignOut={onSignOut} onUserUpdated={onUserUpdated} />
               )}
             </AuthGate>
           </ConfirmProvider>

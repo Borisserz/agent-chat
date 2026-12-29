@@ -53,13 +53,14 @@ from app.services.messages import (
     messages_to_public,
     sync_messages_with_checkpoint,
 )
-from app.services.model_context import fill_missing_context_lengths
+from app.services.model_context import fill_missing_context_lengths, inspect_provider_model
 from app.services.provider import list_provider_models, test_provider_model
 from app.services.retention import purge_chat
 from app.services.saved_models import (
     add_saved_model,
     delete_saved_model,
     ensure_saved_models,
+    get_saved_model,
     list_saved_models,
     sync_catalog_from_runtime,
     update_saved_model,
@@ -81,6 +82,33 @@ def _settings_public(settings: RuntimeSettings) -> AdminSettingsPublic:
         model_context_window=settings.model_context_window,
         model_temperature=settings.model_temperature,
     )
+
+
+async def _verified_model_limits(
+    name: str,
+    context_window: int | None,
+    temperature: float | None,
+) -> tuple[int, float]:
+    """Fill context and temperature from the provider and reject an oversized window."""
+    runtime = get_runtime()
+    reachable, found, detected = await asyncio.to_thread(
+        inspect_provider_model,
+        runtime,
+        name,
+    )
+    if reachable and found is False:
+        raise HTTPException(status_code=422, detail="Провайдер не вернул эту модель")
+    if context_window is None:
+        window = detected or runtime.model_context_window or 40000
+    elif detected is not None and context_window > detected:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Допустимое контекстное окно: {detected}",
+        )
+    else:
+        window = context_window
+    resolved_temperature = runtime.model_temperature if temperature is None else temperature
+    return window, resolved_temperature
 
 
 async def _normalize_model_path(value: str) -> str:
@@ -344,11 +372,16 @@ async def admin_add_saved_model(
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSavedModelPublic:
+    context_window, temperature = await _verified_model_limits(
+        payload.name,
+        payload.context_window,
+        payload.temperature,
+    )
     row = await add_saved_model(
         db,
         name=payload.name,
-        context_window=payload.context_window,
-        temperature=payload.temperature,
+        context_window=context_window,
+        temperature=temperature,
         enabled=payload.enabled,
     )
     if row.enabled:
@@ -364,11 +397,19 @@ async def admin_update_saved_model(
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSavedModelPublic:
+    current = await get_saved_model(db, model_id)
+    context_window = payload.context_window
+    if context_window is not None:
+        context_window, _temperature = await _verified_model_limits(
+            current.name,
+            context_window,
+            payload.temperature,
+        )
     row = await update_saved_model(
         db,
         model_id,
         enabled=payload.enabled,
-        context_window=payload.context_window,
+        context_window=context_window,
         temperature=payload.temperature,
     )
     if payload.enabled is True or (

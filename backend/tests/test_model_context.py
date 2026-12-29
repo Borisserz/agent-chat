@@ -59,7 +59,7 @@ def test_effective_window_clamps_to_llama_props(monkeypatch) -> None:
     monkeypatch.setattr(mc, "_discovery_enabled", lambda: True)
 
     def fake_open(url, _settings, *, data=None, timeout):
-        assert url.startswith("http://127.0.0.1:8080/props")
+        assert "/props" in url
         return {"default_generation_settings": {"n_ctx": 31232}}
 
     monkeypatch.setattr(mc.provider, "_open", fake_open)
@@ -79,16 +79,21 @@ def test_effective_window_falls_back_to_models_metadata(monkeypatch) -> None:
     assert mc.effective_context_window(_settings()) == 8192
 
 
-def test_remote_provider_is_not_probed(monkeypatch) -> None:
+def test_remote_provider_clamps_to_reported_context(monkeypatch) -> None:
     monkeypatch.setattr(mc, "_discovery_enabled", lambda: True)
     monkeypatch.setattr(mc.provider, "_provider_base", lambda s: s.model_path)
 
-    def fail(*_args, **_kwargs):
-        raise AssertionError("remote providers must not be probed")
+    def fake_open(url, _settings, *, data=None, timeout):
+        if str(url).endswith("/models"):
+            return {"data": [{"id": "qwen", "context_length": 10000}]}
+        raise AssertionError(f"unexpected probe {url}")
 
-    monkeypatch.setattr(mc.provider, "_open", fail)
-    settings = _settings(model_path="https://openrouter.ai/api/v1")
-    assert mc.effective_context_window(settings) == 40000
+    monkeypatch.setattr(mc.provider, "_open", fake_open)
+    settings = _settings(
+        model_path="https://openrouter.ai/api/v1",
+        model_context_window=50000,
+    )
+    assert mc.effective_context_window(settings) == 10000
     assert mc.count_server_tokens(settings, "hello") is None
 
 

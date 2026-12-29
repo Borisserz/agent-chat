@@ -448,6 +448,7 @@ export function ChatWorkspace({
                 onReusePrompt={handleReusePrompt}
                 onRetry={workspace.retryPrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
+                userName={currentUser?.name}
               />
               <QuotePopover
                 messagesRef={messagesRef}

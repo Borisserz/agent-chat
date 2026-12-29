@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -159,17 +159,21 @@ def _model_window(rows: Any, name: str) -> int | None:
 
 
 def discover_server_window(settings: RuntimeSettings) -> int | None:
-    """Ask a self-hosted server for the context size it was started with."""
+    """Ask the provider for the context size this model actually has."""
     base = _base(settings)
-    if base is None or not _is_self_hosted(base):
+    if base is None:
         return None
     root = server_root(base)
     name = _key(settings)[1]
     try:
-        found = _props_window(_get(f"{root}/props?model={quote(name)}", settings))
-        if found is not None:
-            return found
-        for url in (f"{base}/models", f"{root}/api/v0/models"):
+        if _is_self_hosted(base):
+            found = _props_window(_get(f"{root}/props?model={quote(name)}", settings))
+            if found is not None:
+                return found
+        urls = [f"{base}/models"]
+        if _is_self_hosted(base):
+            urls.append(f"{root}/api/v0/models")
+        for url in urls:
             payload = _get(url, settings)
             rows = payload.get("data") if isinstance(payload, dict) else payload
             found = _model_window(rows, name)
@@ -178,6 +182,44 @@ def discover_server_window(settings: RuntimeSettings) -> int | None:
     except _Unreachable:
         return None
     return None
+
+
+def inspect_provider_model(
+    settings: RuntimeSettings,
+    model_name: str,
+) -> tuple[bool, bool | None, int | None]:
+    """Return whether the provider answered, whether the model is listed, and its context."""
+    probe = replace(settings, model_name=model_name.strip())
+    try:
+        base = provider._provider_base(probe)
+        payload = provider._open(
+            f"{base}/models",
+            probe,
+            timeout=max(8.0, probe.model_health_timeout_seconds),
+        )
+    except _PROVIDER_ERRORS:
+        return False, None, discover_server_window(probe)
+    rows = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list) or not rows:
+        return True, None, discover_server_window(probe)
+    found = False
+    window = None
+    needle = model_name.strip().lower()
+    for item in rows:
+        if isinstance(item, str):
+            model_id = item.strip()
+        elif isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("name") or "").strip()
+        else:
+            continue
+        if model_id.lower() != needle:
+            continue
+        found = True
+        window = _model_window([item] if isinstance(item, dict) else [], model_id)
+        break
+    if window is None:
+        window = discover_server_window(probe)
+    return True, found, window
 
 
 def fill_missing_context_lengths(settings: RuntimeSettings, models: list[dict[str, Any]]) -> None:

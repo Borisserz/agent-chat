@@ -19,9 +19,10 @@ const AdminTabContent = lazy(() => import("../features/admin/AdminTabContent"));
 type AppProps = {
   currentUser: AuthUser | null;
   onSignOut?: () => void;
+  onUserUpdated?: (user: AuthUser) => void;
 };
 
-export default function App({ currentUser, onSignOut }: AppProps) {
+export default function App({ currentUser, onSignOut, onUserUpdated }: AppProps) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
@@ -69,6 +70,7 @@ export default function App({ currentUser, onSignOut }: AppProps) {
         initialTab={settingsTab ?? "profile"}
         onClose={handleCloseSettings}
         currentUser={currentUser}
+        onUserUpdated={onUserUpdated}
         renderAdminTab={renderAdminTab}
       />
     </div>
