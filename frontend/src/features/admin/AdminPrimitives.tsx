@@ -1,6 +1,7 @@
 /** Shared Admin Panel UI primitives: DirtySaveBar, AdminEmptyState, AdminSearchInput, row props. */
 
 import type { KeyboardEvent, ReactNode } from "react";
+import { usePresence } from "../../shared/hooks/usePresence";
 import { Button } from "../../shared/ui/Button";
 import { IconRefresh, IconSearch, IconX } from "../../shared/ui/icons";
 
@@ -25,33 +26,46 @@ export function DirtySaveBar({
   onReset,
   children,
 }: DirtySaveBarProps) {
+  const presence = usePresence(dirty, 180);
   const showActions = Boolean(children) || (!dirty && savedNotice);
 
   return (
     <>
-      {dirty ? (
-        <div className="admin-dirty-bar" role="status">
-          <span>Есть несохранённые изменения</span>
-          <div className="admin-dirty-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onReset}
-              disabled={controlsDisabled}
+      <div
+        className={`admin-dirty-collapse${dirty ? " is-open" : ""}`}
+        aria-hidden={!dirty}
+        inert={!dirty}
+      >
+        <div className="admin-dirty-collapse-inner">
+          {presence.mounted ? (
+            <div
+              className="admin-dirty-bar"
+              data-state={presence.state}
+              role="status"
             >
-              Сбросить
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={onSave}
-              disabled={controlsDisabled || saveDisabled}
-            >
-              {saving ? "Сохраняю…" : "Сохранить"}
-            </Button>
-          </div>
+              <span>Есть несохранённые изменения</span>
+              <div className="admin-dirty-actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onReset}
+                  disabled={controlsDisabled}
+                >
+                  Сбросить
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onSave}
+                  disabled={controlsDisabled || saveDisabled}
+                >
+                  {saving ? "Сохраняю…" : "Сохранить"}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
-      ) : null}
+      </div>
 
       {showActions ? (
         <div className="admin-actions">

@@ -1,5 +1,6 @@
 /** Full-width 3-level drill-down archive workspace delegating state to useAdminArchive. */
 
+import { useRef } from "react";
 import { ArchiveChatsTable } from "./ArchiveChatsTable";
 import { ArchiveTranscript } from "./ArchiveTranscript";
 import { ArchiveUsersTable } from "./ArchiveUsersTable";
@@ -10,11 +11,37 @@ type Props = {
   initialUserId?: string | null;
 };
 
+type Direction = "none" | "forward" | "back";
+
 export function ArchiveSection({ onError, initialUserId = null }: Props) {
   const archive = useAdminArchive(onError, { initialUserId });
 
+  const depth =
+    archive.selectedUser && archive.selectedChatId
+      ? 2
+      : archive.selectedUser
+        ? 1
+        : 0;
+  const prevDepthRef = useRef<number>(depth);
+  const directionRef = useRef<Direction>("none");
+
+  if (prevDepthRef.current !== depth) {
+    directionRef.current = depth > prevDepthRef.current ? "forward" : "back";
+    prevDepthRef.current = depth;
+  }
+
+  const stageClass =
+    directionRef.current === "forward"
+      ? "admin-drill-stage is-forward"
+      : directionRef.current === "back"
+        ? "admin-drill-stage is-back"
+        : "admin-drill-stage";
+
+  const viewKey = `${depth}:${archive.selectedUser?.id ?? ""}:${archive.selectedChatId ?? ""}`;
+
+  let content;
   if (archive.selectedUser && archive.selectedChatId) {
-    return (
+    content = (
       <ArchiveTranscript
         user={archive.selectedUser}
         detail={archive.detail}
@@ -29,10 +56,8 @@ export function ArchiveSection({ onError, initialUserId = null }: Props) {
         onRetry={archive.reloadChat}
       />
     );
-  }
-
-  if (archive.selectedUser) {
-    return (
+  } else if (archive.selectedUser) {
+    content = (
       <ArchiveChatsTable
         user={archive.selectedUser}
         chats={archive.chats}
@@ -52,18 +77,24 @@ export function ArchiveSection({ onError, initialUserId = null }: Props) {
         onDelete={(chat) => void archive.deleteChat(chat)}
       />
     );
+  } else {
+    content = (
+      <ArchiveUsersTable
+        users={archive.visibleUsers}
+        totalCount={archive.users.length}
+        query={archive.query}
+        loading={archive.loadingUsers}
+        error={archive.usersError}
+        onQueryChange={archive.setQuery}
+        onSelectUser={archive.selectUser}
+        onRefresh={archive.reloadUsers}
+      />
+    );
   }
 
   return (
-    <ArchiveUsersTable
-      users={archive.visibleUsers}
-      totalCount={archive.users.length}
-      query={archive.query}
-      loading={archive.loadingUsers}
-      error={archive.usersError}
-      onQueryChange={archive.setQuery}
-      onSelectUser={archive.selectUser}
-      onRefresh={archive.reloadUsers}
-    />
+    <div key={viewKey} className={stageClass}>
+      {content}
+    </div>
   );
 }

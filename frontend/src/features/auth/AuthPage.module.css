@@ -9,6 +9,27 @@
   padding: var(--space-5) var(--space-4);
   background: var(--bg-canopy), var(--bg-app);
   overflow-y: auto;
+  overflow-x: clip;
+}
+
+.authGrid {
+  position: fixed;
+  inset: -44px;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 4.5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--ink) 4.5%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 68% 64% at 50% 48%, #000 18%, transparent 82%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 48%, #000 18%, transparent 82%);
+  animation: authGridDrift 32s linear infinite;
+}
+
+:global(:root[data-theme="dark"]) .authGrid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 5.5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--ink) 5.5%, transparent) 1px, transparent 1px);
 }
 
 .card {
@@ -23,6 +44,7 @@
   border: 1px solid var(--border);
   box-shadow: var(--inset-highlight, none), var(--shadow-card);
   color: var(--ink);
+  animation: authCardIn var(--dur-slow) var(--ease-out) both;
 }
 
 .brand {
@@ -31,6 +53,10 @@
   align-items: flex-start;
   text-align: left;
   margin-bottom: var(--space-5);
+}
+
+.modeCopy {
+  animation: authCopyIn var(--dur-fast) var(--ease-out) both;
 }
 
 .logoMark {
@@ -90,18 +116,56 @@
   border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
   font-size: 0.82rem;
   color: var(--danger);
+  animation: authErrorIn var(--dur-slow) var(--ease-out) both;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 0;
+}
+
+.collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-in-out),
+    opacity var(--dur-fast) var(--ease-out),
+    visibility var(--dur-base) var(--ease-out);
+}
+
+.collapseOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.collapseInnerTop,
+.collapseInnerBottom {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.collapseInnerTop {
+  padding-bottom: var(--space-3);
+}
+
+.collapseInnerBottom {
+  padding-top: var(--space-3);
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.fieldSpaced {
+  margin-top: var(--space-3);
 }
 
 .label {
@@ -120,10 +184,139 @@
   background: var(--sheet);
 }
 
+.form .input[aria-invalid="true"] {
+  border-color: color-mix(in oklch, var(--danger) 68%, var(--border-strong));
+  background: color-mix(in oklch, var(--danger) 4%, var(--bg-app));
+}
+
+.form .input[aria-invalid="true"]:focus,
+.form .input[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 2px var(--sheet),
+    0 0 0 4px color-mix(in oklch, var(--danger) 30%, transparent);
+}
+
 .submitBtn {
-  margin-top: var(--space-1);
+  margin-top: calc(var(--space-3) + var(--space-1));
   height: 42px;
   font-size: 0.9rem;
+}
+
+.submitInner {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spinner {
+  position: absolute;
+  right: calc(100% + 8px);
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in oklch, currentColor 26%, transparent);
+  border-top-color: currentColor;
+  opacity: 0;
+  transform: scale(0.75);
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+  pointer-events: none;
+}
+
+.spinnerVisible {
+  opacity: 1;
+  transform: scale(1);
+  animation: authSpin 720ms linear infinite;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes authGridDrift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(44px, 44px, 0);
+  }
+}
+
+@keyframes authCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes authCopyIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes authErrorIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+  35% {
+    opacity: 1;
+    transform: translateX(3px);
+  }
+  70% {
+    transform: translateX(-1.5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes authSpin {
+  from {
+    transform: rotate(0deg) scale(1);
+  }
+  to {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .authGrid {
+    animation: none;
+  }
+
+  .card,
+  .modeCopy,
+  .error {
+    animation: none;
+  }
+
+  .spinnerVisible {
+    animation: none;
+  }
 }
 
 .switchRow {

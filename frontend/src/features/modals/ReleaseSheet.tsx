@@ -1,5 +1,6 @@
 /** «Что нового» — opened from the profile menu in the sidebar. */
 
+import type { CSSProperties } from "react";
 import { Button } from "../../shared/ui/Button";
 import { DialogShell } from "../../shared/ui/DialogShell";
 import { RELEASE_VERSION, releaseNotes } from "./releaseNotes";
@@ -31,7 +32,7 @@ export function ReleaseSheet({ open, onClose }: Props) {
             <li
               key={note.version}
               className={current ? "release-stop is-current" : "release-stop"}
-              style={{ animationDelay: `${Math.min(index, 3) * 40}ms` }}
+              style={{ "--stop-delay": `${Math.min(index, 5) * 60}ms` } as CSSProperties}
             >
               <div className="release-stop-card">
                 <div className="release-stop-head">

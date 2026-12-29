@@ -26,6 +26,42 @@ export function chatCountLabel(count: number): string {
   return "чатов";
 }
 
+export type DatePreset = "7d" | "30d" | "all";
+
+export function formatLocalDateInput(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function getDatePresetRange(
+  preset: DatePreset,
+  now: Date = new Date(),
+): { from: string; to: string } {
+  if (preset === "all") return { from: "", to: "" };
+  const days = preset === "7d" ? 7 : 30;
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1));
+  return {
+    from: formatLocalDateInput(start),
+    to: formatLocalDateInput(end),
+  };
+}
+
+export function detectDatePreset(
+  from: string,
+  to: string,
+  now: Date = new Date(),
+): DatePreset | null {
+  if (!from && !to) return "all";
+  for (const preset of ["7d", "30d"] as const) {
+    const range = getDatePresetRange(preset, now);
+    if (from === range.from && to === range.to) return preset;
+  }
+  return null;
+}
+
 export function localDateBoundaryIso(dateStr: string, endOfDay: boolean): string | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!match) return undefined;

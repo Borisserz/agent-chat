@@ -126,19 +126,22 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
 
   return (
     <main className={styles.page}>
+      <div className={styles.authGrid} aria-hidden="true" />
       <WinterSnowCanvas scope="auth" />
       <WinterGarland placement="auth" />
       <section className={styles.card} aria-labelledby="auth-heading">
         <div className={styles.brand}>
           <IconBrandMark size={30} className={styles.logoMark} />
-          <h1 id="auth-heading" className={styles.title}>
-            {isSignup ? "Регистрация в Agent Chat" : "Вход в Agent Chat"}
-          </h1>
-          <p className={styles.subtitle}>
-            {isSignup
-              ? "Создайте учётную запись для работы с ассистентом"
-              : "Войдите в рабочее пространство"}
-          </p>
+          <div key={isSignup ? "signup" : "signin"} className={styles.modeCopy}>
+            <h1 id="auth-heading" className={styles.title}>
+              {isSignup ? "Регистрация в Agent Chat" : "Вход в Agent Chat"}
+            </h1>
+            <p className={styles.subtitle}>
+              {isSignup
+                ? "Создайте учётную запись для работы с ассистентом"
+                : "Войдите в рабочее пространство"}
+            </p>
+          </div>
         </div>
 
         {notice && (!error || Boolean(onRetrySession)) ? (
@@ -153,36 +156,46 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
         ) : null}
 
         {error ? (
-          <div id="auth-error" className={styles.error} role="alert">
+          <div key={error} id="auth-error" className={styles.error} role="alert">
             {error}
           </div>
         ) : null}
 
         <form className={styles.form} onSubmit={(e) => void handleSubmit(e)} noValidate>
-          {isSignup ? (
-            <div className={styles.field}>
-              <label htmlFor="auth-name" className={styles.label}>
-                Имя
-              </label>
-              <Input
-                id="auth-name"
-                name="name"
-                type="text"
-                autoComplete="name"
-                maxLength={NAME_MAX_LENGTH}
-                aria-invalid={invalidField === "name"}
-                aria-describedby={error && invalidField === "name" ? "auth-error" : undefined}
-                className={styles.input}
-                placeholder="Иван Иванов"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  clearFeedback();
-                }}
-                required
-              />
+          <div
+            className={`${styles.collapse}${isSignup ? ` ${styles.collapseOpen}` : ""}`}
+            aria-hidden={!isSignup}
+            inert={!isSignup}
+          >
+            <div className={styles.collapseInnerTop}>
+              <div className={styles.field}>
+                <label htmlFor="auth-name" className={styles.label}>
+                  Имя
+                </label>
+                <Input
+                  id="auth-name"
+                  name="name"
+                  type="text"
+                  autoComplete="name"
+                  maxLength={NAME_MAX_LENGTH}
+                  tabIndex={isSignup ? undefined : -1}
+                  disabled={!isSignup}
+                  aria-invalid={isSignup && invalidField === "name"}
+                  aria-describedby={
+                    isSignup && error && invalidField === "name" ? "auth-error" : undefined
+                  }
+                  className={styles.input}
+                  placeholder="Иван Иванов"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFeedback();
+                  }}
+                  required={isSignup}
+                />
+              </div>
             </div>
-          ) : null}
+          </div>
 
           <div className={styles.field}>
             <label htmlFor="auth-email" className={styles.label}>
@@ -210,7 +223,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
             />
           </div>
 
-          <div className={styles.field}>
+          <div className={`${styles.field} ${styles.fieldSpaced}`}>
             <label htmlFor="auth-password" className={styles.label}>
               Пароль
             </label>
@@ -233,42 +246,58 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
             />
           </div>
 
-          {isSignup ? (
-            <div className={styles.field}>
-              <label htmlFor="auth-confirm-password" className={styles.label}>
-                Подтверждение пароля
-              </label>
-              <PasswordInput
-                key={`confirm-${mode}`}
-                id="auth-confirm-password"
-                name="confirmPassword"
-                autoComplete="new-password"
-                maxLength={PASSWORD_MAX_LENGTH}
-                aria-invalid={invalidField === "confirmPassword"}
-                aria-describedby={error && invalidField === "confirmPassword" ? "auth-error" : undefined}
-                className={styles.input}
-                placeholder="Повторите пароль"
-                value={confirmPassword}
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  clearFeedback();
-                }}
-                required
-              />
+          <div
+            className={`${styles.collapse}${isSignup ? ` ${styles.collapseOpen}` : ""}`}
+            aria-hidden={!isSignup}
+            inert={!isSignup}
+          >
+            <div className={styles.collapseInnerBottom}>
+              <div className={styles.field}>
+                <label htmlFor="auth-confirm-password" className={styles.label}>
+                  Подтверждение пароля
+                </label>
+                <PasswordInput
+                  key={`confirm-${mode}`}
+                  id="auth-confirm-password"
+                  name="confirmPassword"
+                  autoComplete="new-password"
+                  maxLength={PASSWORD_MAX_LENGTH}
+                  tabIndex={isSignup ? undefined : -1}
+                  disabled={!isSignup}
+                  aria-invalid={isSignup && invalidField === "confirmPassword"}
+                  aria-describedby={
+                    isSignup && error && invalidField === "confirmPassword"
+                      ? "auth-error"
+                      : undefined
+                  }
+                  className={styles.input}
+                  placeholder="Повторите пароль"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    clearFeedback();
+                  }}
+                  required={isSignup}
+                />
+              </div>
             </div>
-          ) : null}
+          </div>
 
           <Button
             type="submit"
             variant="primary"
             className={`ui-btn-full ${styles.submitBtn}`}
             disabled={submitting}
+            aria-busy={submitting || undefined}
           >
-            {submitting
-              ? "Подождите…"
-              : isSignup
-                ? "Создать аккаунт"
-                : "Войти"}
+            <span className={styles.submitInner}>
+              <span
+                className={`${styles.spinner}${submitting ? ` ${styles.spinnerVisible}` : ""}`}
+                aria-hidden="true"
+              />
+              <span>{isSignup ? "Создать аккаунт" : "Войти"}</span>
+            </span>
+            {submitting ? <span className={styles.srOnly}>Подождите…</span> : null}
           </Button>
         </form>
 

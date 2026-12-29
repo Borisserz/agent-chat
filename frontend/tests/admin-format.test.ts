@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  detectDatePreset,
+  formatLocalDateInput,
+  getDatePresetRange,
   localDateBoundaryIso,
   MAX_MODEL_CONTEXT_WINDOW,
   parseContext,
@@ -53,5 +56,26 @@ describe("admin/adminFormat validation helpers", () => {
     assert.equal(end.getMilliseconds(), 999);
     assert.equal(localDateBoundaryIso("", false), undefined);
     assert.equal(localDateBoundaryIso("2026/12/29", false), undefined);
+  });
+
+  it("formats local dates as YYYY-MM-DD and computes inclusive preset ranges", () => {
+    const ref = new Date(2026, 0, 5, 14, 30, 0);
+    assert.equal(formatLocalDateInput(ref), "2026-01-05");
+
+    assert.deepEqual(getDatePresetRange("all", ref), { from: "", to: "" });
+    assert.deepEqual(getDatePresetRange("7d", ref), {
+      from: "2025-12-30",
+      to: "2026-01-05",
+    });
+    assert.deepEqual(getDatePresetRange("30d", ref), {
+      from: "2025-12-07",
+      to: "2026-01-05",
+    });
+
+    assert.equal(detectDatePreset("", "", ref), "all");
+    assert.equal(detectDatePreset("2025-12-30", "2026-01-05", ref), "7d");
+    assert.equal(detectDatePreset("2025-12-07", "2026-01-05", ref), "30d");
+    assert.equal(detectDatePreset("2025-12-01", "2026-01-05", ref), null);
+    assert.equal(detectDatePreset("2025-12-30", "", ref), null);
   });
 });
