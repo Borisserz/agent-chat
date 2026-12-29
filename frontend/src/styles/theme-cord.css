@@ -229,47 +229,7 @@
   stroke: #2456c6;
 }
 
-/* Hover/focus/armed tooltip placed to the left so it never clips off right edge */
-.theme-cord-tip {
-  position: absolute;
-  top: 40px;
-  right: calc(100% + 10px);
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--border-strong);
-  background: var(--sheet);
-  color: var(--ink);
-  font-size: 12px;
-  line-height: 1.25;
-  white-space: nowrap;
-  box-shadow: var(--shadow-card);
-  pointer-events: none;
-  opacity: 0;
-  transform: translateX(4px);
-  transition: opacity 130ms var(--ease-out), transform 150ms var(--ease-out);
-  z-index: 30;
-}
-
-.theme-cord-anchor.is-auth .theme-cord-tip {
-  top: 94px;
-}
-
-.theme-cord-anchor.is-hover .theme-cord-tip,
-.theme-cord-anchor.is-dragging .theme-cord-tip,
-.theme-cord-trigger:focus-visible + .theme-cord-tip {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.theme-cord-anchor.is-armed .theme-cord-tip {
-  border-color: color-mix(in oklch, var(--accent) 45%, var(--border-strong));
-}
-
 @media (max-width: 640px) {
-  .theme-cord-tip {
-    display: none;
-  }
-
   .theme-cord-anchor.is-auth {
     right: 14px;
   }
@@ -282,7 +242,6 @@
   }
 
   .theme-cord-armed-ring,
-  .theme-cord-tip,
   .theme-cord-finial {
     transition: none;
   }

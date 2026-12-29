@@ -64,7 +64,6 @@ export function ThemePullCord({ placement = "chat" }: ThemePullCordProps): React
   );
   const [dragging, setDragging] = useState(false);
   const [armed, setArmed] = useState(false);
-  const [hovered, setHovered] = useState(false);
   const [rippleKey, setRippleKey] = useState(0);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -314,11 +313,9 @@ export function ThemePullCord({ placement = "chat" }: ThemePullCordProps): React
   };
 
   const isDark = resolvedTheme === "dark";
-  const nextThemeLabel = isDark ? "светлой" : "тёмной";
   const ariaLabel = isDark
     ? "Переключить на светлую тему (потяните шнурок вниз или нажмите)"
     : "Переключить на тёмную тему (потяните шнурок вниз или нажмите)";
-  const tipText = armed ? "Отпусти" : `Потяни для ${nextThemeLabel} темы`;
 
   const bodyGradId = isDark ? `tc-body-d-${uid}` : `tc-body-l-${uid}`;
   const beadGradId = isDark ? `tc-bead-d-${uid}` : `tc-bead-l-${uid}`;
@@ -329,7 +326,6 @@ export function ThemePullCord({ placement = "chat" }: ThemePullCordProps): React
     placement === "auth" ? "is-auth" : "is-chat",
     dragging ? "is-dragging" : "",
     armed ? "is-armed" : "",
-    hovered ? "is-hover" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -337,9 +333,7 @@ export function ThemePullCord({ placement = "chat" }: ThemePullCordProps): React
   const inner = (
     <div
       className={anchorClass}
-      onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => {
-        setHovered(false);
         lastHoverRef.current = null;
       }}
     >
@@ -354,9 +348,6 @@ export function ThemePullCord({ placement = "chat" }: ThemePullCordProps): React
         onPointerCancel={(e) => finishPointer(e, true)}
         onClick={handleKeyboardClick}
       />
-      <span className="theme-cord-tip" aria-hidden="true">
-        {tipText}
-      </span>
 
       <svg
         ref={svgRef}
