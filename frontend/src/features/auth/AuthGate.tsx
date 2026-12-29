@@ -11,6 +11,7 @@ type AuthGateProps = {
   children: (ctx: {
     user: AuthUser | null;
     onSignOut?: () => void;
+    onUserUpdated?: (user: AuthUser) => void;
   }) => ReactNode;
 };
 
@@ -32,27 +33,43 @@ export function AuthGate({ children }: AuthGateProps) {
     setChecking(true);
     setSessionError(false);
 
+    const finish = () => {
+      if (requestId === requestIdRef.current) {
+        setChecking(false);
+      }
+    };
+
+    const acceptUser = (me: AuthUser) => {
+      if (requestId !== requestIdRef.current) return;
+      setUser(me);
+      setNotice(null);
+      finish();
+    };
+
+    const rejectSession = (err: unknown) => {
+      if (requestId !== requestIdRef.current) return;
+      setUser(null);
+      if (err instanceof ApiError && err.status === 401) {
+        setNotice(null);
+      } else {
+        setSessionError(true);
+        setNotice("Сервер авторизации недоступен. Проверьте, запущен ли бэкенд.");
+      }
+      finish();
+    };
+
     authApi
       .me()
-      .then((me) => {
-        if (requestId !== requestIdRef.current) return;
-        setUser(me);
-        setNotice(null);
-      })
+      .then(acceptUser)
       .catch((err) => {
-        if (requestId !== requestIdRef.current) return;
-        setUser(null);
         if (err instanceof ApiError && err.status === 401) {
-          setNotice(null);
-        } else {
-          setSessionError(true);
-          setNotice("Сервер авторизации недоступен. Проверьте, запущен ли бэкенд.");
+          rejectSession(err);
+          return;
         }
-      })
-      .finally(() => {
-        if (requestId === requestIdRef.current) {
-          setChecking(false);
-        }
+        window.setTimeout(() => {
+          if (requestId !== requestIdRef.current) return;
+          void authApi.me().then(acceptUser).catch(rejectSession);
+        }, 800);
       });
   }, []);
 
@@ -97,7 +114,7 @@ export function AuthGate({ children }: AuthGateProps) {
   }, []);
 
   if (!FEATURES.enableAuth) {
-    return <>{children({ user: null, onSignOut: undefined })}</>;
+    return <>{children({ user: null, onSignOut: undefined, onUserUpdated: undefined })}</>;
   }
 
   if (checking) {
@@ -144,5 +161,5 @@ export function AuthGate({ children }: AuthGateProps) {
     );
   }
 
-  return <>{children({ user, onSignOut: handleSignOut })}</>;
+  return <>{children({ user, onSignOut: handleSignOut, onUserUpdated: setUser })}</>;
 }

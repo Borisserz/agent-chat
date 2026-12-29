@@ -8,6 +8,12 @@ export type HealthSnapshot = {
   model?: string;
 };
 
+export type HomeGreeting = {
+  title: string;
+  subtitle: string;
+  source?: string;
+};
+
 export type PublicConfig = {
   message_max_length: number;
   search_query_max_length: number;

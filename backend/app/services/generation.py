@@ -16,6 +16,7 @@ from app.agent.emoji_filter import NO_EMOJI_SYSTEM_INSTRUCTION, StreamingEmojiFi
 from app.agent.graph import (
     active_document_context,
     active_user_context,
+    active_user_system_prompt,
     active_vision_parts,
     cancel_generation,
     extract_content_text,
@@ -124,6 +125,7 @@ class ChatGeneration:
     user_id: uuid.UUID
     message: str
     user_context: str = ""
+    user_system_prompt: str = ""
     document_ids: list[uuid.UUID] = field(default_factory=list)
     title_override: str | None = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -187,6 +189,7 @@ class GenerationHub:
         graph: Any,
         checkpointer: Any,
         user_context: str = "",
+        user_system_prompt: str = "",
         document_ids: list[uuid.UUID] | None = None,
         title_override: str | None = None,
     ) -> ChatGeneration:
@@ -208,6 +211,7 @@ class GenerationHub:
                 user_id=user_id,
                 message=message,
                 user_context=user_context,
+                user_system_prompt=user_system_prompt,
                 document_ids=list(dict.fromkeys(document_ids or [])),
                 title_override=title_override,
             )
@@ -530,6 +534,7 @@ class GenerationHub:
                 state.doc_ctx_text,
                 state.vision_parts,
                 generation.user_context,
+                generation.user_system_prompt,
             )
         )
         emoji_filter = StreamingEmojiFilter()
@@ -787,6 +792,7 @@ def _fixed_prompt_tokens(
     parts = [
         NO_EMOJI_SYSTEM_INSTRUCTION,
         system_prompt if isinstance(system_prompt, str) else "",
+        generation.user_system_prompt,
         generation.user_context,
         generation.message,
         *(extract_content_text(getattr(message, "content", "")) for message in previous_messages),
@@ -861,11 +867,13 @@ async def _run_graph_stream(
     document_context: str = "",
     vision_parts: tuple[dict[str, Any], ...] = (),
     user_context: str = "",
+    user_system_prompt: str = "",
 ) -> None:
     token = cancel_generation.set(cancel_event)
     doc_token = active_document_context.set(document_context)
     vision_token = active_vision_parts.set(vision_parts)
     user_token = active_user_context.set(user_context)
+    prompt_token = active_user_system_prompt.set(user_system_prompt)
     try:
         async for mode, data in graph.astream(
             {"messages": [{"role": "user", "content": message}]},
@@ -877,6 +885,7 @@ async def _run_graph_stream(
     except Exception as exc:
         await queue.put(exc)
     finally:
+        active_user_system_prompt.reset(prompt_token)
         active_user_context.reset(user_token)
         active_vision_parts.reset(vision_token)
         active_document_context.reset(doc_token)

@@ -13,6 +13,11 @@ export type SignupRequest = {
   password: string;
 };
 
+export type ProfileUpdateRequest = {
+  name?: string;
+  system_prompt?: string;
+};
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -20,6 +25,7 @@ export type AuthUser = {
   role: string;
   is_active: boolean;
   created_at: string;
+  system_prompt?: string;
 };
 
 export type AuthResponse = {

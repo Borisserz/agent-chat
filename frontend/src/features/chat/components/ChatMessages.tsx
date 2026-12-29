@@ -1,12 +1,14 @@
 /** Command-Dock chat transcript: memoized rows, O(n) prev-user lookup, inline EmptyState. */
 
 import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { systemApi } from "../../../api";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
 import { WinterSnowman } from "../../../shared/winter";
 import type { ChatMsg, DocumentPublic } from "../../../types/chat";
 import { AttachmentChip } from "../../../shared/documents";
+import { hasCyrillic, homeGreeting } from "../lib/homeGreeting";
 import { formatUserFoldPreview, parseUserMessageSegments } from "../lib/quoteText";
 
 type Props = {
@@ -19,6 +21,8 @@ type Props = {
   onReusePrompt?: (text: string) => void;
   onRetry?: (promptText: string) => void;
   onPreviewDocument?: (doc: DocumentPublic) => void;
+  userName?: string | null;
+  greetingEpoch?: number;
 };
 
 type RowProps = {
@@ -242,7 +246,47 @@ export const ChatMessages = memo(function ChatMessages({
   onReusePrompt,
   onRetry,
   onPreviewDocument,
+  userName = null,
+  greetingEpoch = 0,
 }: Props) {
+  const [greeting, setGreeting] = useState(() => homeGreeting(userName));
+  const modelGreetingRef = useRef(false);
+  const greetingNameRef = useRef(userName);
+
+  useEffect(() => {
+    if (greetingNameRef.current !== userName) {
+      greetingNameRef.current = userName;
+      modelGreetingRef.current = false;
+    }
+    if (!userName) {
+      modelGreetingRef.current = false;
+      setGreeting(homeGreeting(userName));
+      return;
+    }
+    if (msgs.length > 0) return;
+    if (!modelGreetingRef.current) {
+      setGreeting(homeGreeting(userName));
+    }
+    const controller = new AbortController();
+    void systemApi
+      .greeting(new Date().getHours(), controller.signal, greetingEpoch > 0)
+      .then((next) => {
+        if (
+          next.source === "model" &&
+          next.title.trim() &&
+          next.subtitle.trim() &&
+          hasCyrillic(next.title) &&
+          hasCyrillic(next.subtitle)
+        ) {
+          modelGreetingRef.current = true;
+          setGreeting({ title: next.title, subtitle: next.subtitle });
+        }
+      })
+      .catch(() => {
+        // Keep the current greeting if the model is unavailable.
+      });
+    return () => controller.abort();
+  }, [greetingEpoch, msgs.length, userName]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
   const scrolledFocusIdRef = useRef<string | null>(null);
@@ -325,7 +369,8 @@ export const ChatMessages = memo(function ChatMessages({
       {msgs.length === 0 ? (
         <div className="empty empty-hero">
           <WinterSnowman variant="hero" />
-          <h2>Чем могу помочь?</h2>
+          <h2>{greeting.title}</h2>
+          <p>{greeting.subtitle}</p>
         </div>
       ) : null}
 

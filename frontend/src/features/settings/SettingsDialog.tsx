@@ -56,6 +56,7 @@ export type SettingsDialogProps = {
   initialTab: SettingsTab;
   onClose: () => void;
   currentUser: AuthUser | null;
+  onUserUpdated?: (user: AuthUser) => void;
   renderAdminTab?: (props: {
     tab: AdminSlotTab;
     initialArchiveUserId: string | null;
@@ -69,6 +70,7 @@ export function SettingsDialog({
   initialTab,
   onClose,
   currentUser,
+  onUserUpdated,
   renderAdminTab,
 }: SettingsDialogProps) {
   const isAdmin = currentUser?.role === "admin" && Boolean(renderAdminTab);
@@ -161,7 +163,9 @@ export function SettingsDialog({
               </button>
             </header>
 
-            {tab === "profile" ? <ProfileTab currentUser={currentUser} /> : null}
+            {tab === "profile" ? (
+              <ProfileTab currentUser={currentUser} onUserUpdated={onUserUpdated} />
+            ) : null}
             {tab === "theme" ? <ThemeTab /> : null}
             {isAdmin && tab === "services" ? (
               <ServicesTab

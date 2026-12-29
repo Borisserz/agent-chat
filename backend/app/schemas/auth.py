@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class SignupRequest(BaseModel):
@@ -19,6 +19,36 @@ class SignupRequest(BaseModel):
         if not stripped:
             raise ValueError("Имя не может быть пустым")
         return stripped
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Payload for changing the signed-in user's name or personal prompt."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    system_prompt: str | None = Field(default=None, max_length=8000)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Имя не может быть пустым")
+        return stripped
+
+    @field_validator("system_prompt")
+    @classmethod
+    def validate_system_prompt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @model_validator(mode="after")
+    def require_any_field(self) -> "ProfileUpdateRequest":
+        if self.name is None and self.system_prompt is None:
+            raise ValueError("Нужно указать имя или системный промпт")
+        return self
 
 
 class SigninRequest(BaseModel):
@@ -39,6 +69,7 @@ class UserPublic(BaseModel):
     role: str
     is_active: bool
     created_at: datetime
+    system_prompt: str = ""
 
 
 class AuthResponse(BaseModel):

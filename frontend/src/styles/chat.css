@@ -896,9 +896,9 @@
   align-items: center;
   justify-content: flex-start;
   flex-shrink: 0;
-  width: 22px;
-  height: 18px;
-  padding: 0 2px;
+  width: 28px;
+  height: 22px;
+  padding: 0 4px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -908,11 +908,11 @@
 .thread-jump-dot {
   display: block;
   width: 16px;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
-  background: color-mix(in oklch, var(--muted-2) 48%, transparent);
+  background: color-mix(in oklch, var(--muted-2) 72%, transparent);
   transform-origin: left center;
-  transform: scaleX(0.375);
+  transform: scaleX(0.4375);
   transition:
     transform var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
@@ -949,14 +949,6 @@
   white-space: nowrap;
   overflow: hidden;
   z-index: 20;
-}
-
-.thread-jump-tip-num {
-  font-family: var(--mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--accent);
-  flex-shrink: 0;
 }
 
 .thread-jump-tip-text {

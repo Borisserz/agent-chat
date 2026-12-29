@@ -148,8 +148,18 @@ export function ChatWorkspace({
     [workspace.history, otherBusyId],
   );
 
+  const handleRailJump = useCallback(
+    (messageId: string) => {
+      stickBottom.current = false;
+      workspace.focusMessage(messageId);
+    },
+    [workspace.focusMessage],
+  );
+
+  const [greetingEpoch, setGreetingEpoch] = useState(0);
   const handleNewChat = useCallback(() => {
     workspace.startNewChat();
+    setGreetingEpoch((value) => value + 1);
     chatRef.current?.focus();
   }, [workspace.startNewChat]);
 
@@ -453,6 +463,8 @@ export function ChatWorkspace({
                 onReusePrompt={handleReusePrompt}
                 onRetry={workspace.retryPrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
+                userName={currentUser?.name}
+                greetingEpoch={greetingEpoch}
               />
               <QuotePopover
                 messagesRef={messagesRef}
@@ -461,7 +473,11 @@ export function ChatWorkspace({
                 onQuote={handleQuoteSelection}
               />
 
-              <ThreadJumpRail msgs={workspace.msgs} messagesRef={messagesRef} />
+              <ThreadJumpRail
+                msgs={workspace.msgs}
+                messagesRef={messagesRef}
+                onJump={handleRailJump}
+              />
 
               {showScrollBottom ? (
                 <div className="scroll-bottom-slot">

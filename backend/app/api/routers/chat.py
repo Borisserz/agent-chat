@@ -143,6 +143,7 @@ async def chat(
                 email=user.email,
                 role=user.role,
             ),
+            user_system_prompt=(user.system_prompt or "").strip(),
             document_ids=document_ids,
             title_override=title_override,
         )

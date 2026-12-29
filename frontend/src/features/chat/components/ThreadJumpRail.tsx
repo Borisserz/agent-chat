@@ -12,6 +12,7 @@ import {
 type Props = {
   msgs: ChatMsg[];
   messagesRef: RefObject<HTMLDivElement | null>;
+  onJump?: (messageId: string) => void;
 };
 
 type HoveredTurn = {
@@ -19,14 +20,15 @@ type HoveredTurn = {
   top: number;
 };
 
-export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef }: Props) {
+export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef, onJump }: Props) {
   const turns = useMemo(() => extractUserTurns(msgs), [msgs]);
   const railRef = useRef<HTMLElement>(null);
   const [wideEnough, setWideEnough] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<HoveredTurn | null>(null);
 
-  const visible = turns.length >= MIN_RAIL_TURNS && wideEnough;
+  const visible = turns.length >= MIN_RAIL_TURNS && wideEnough && overflowing;
   const firstTurnId = turns[0]?.id ?? null;
   const lastTurnId = turns[turns.length - 1]?.id ?? null;
 
@@ -34,20 +36,22 @@ export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef }
     const scroller = messagesRef.current;
     if (!scroller) return;
 
-    const updateWidth = () => {
+    const updateMetrics = () => {
       setWideEnough(scroller.clientWidth >= MIN_RAIL_STAGE_WIDTH);
+      setOverflowing(scroller.scrollHeight - scroller.clientHeight > 24);
     };
-    updateWidth();
+    updateMetrics();
 
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", updateWidth, { passive: true });
-      return () => window.removeEventListener("resize", updateWidth);
+      window.addEventListener("resize", updateMetrics, { passive: true });
+      return () => window.removeEventListener("resize", updateMetrics);
     }
 
-    const observer = new ResizeObserver(updateWidth);
+    const observer = new ResizeObserver(updateMetrics);
     observer.observe(scroller);
+    for (const child of scroller.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [messagesRef]);
+  }, [messagesRef, turns]);
 
   // Keep activeId valid when switching threads or appending new turns.
   useEffect(() => {
@@ -153,10 +157,18 @@ export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef }
       const reduced =
         typeof window !== "undefined" &&
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const nextTop =
+        scroller.scrollTop +
+        (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) -
+        16;
       setActiveId(turn.id);
-      node.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+      onJump?.(turn.id);
+      scroller.scrollTo({
+        top: Math.max(0, nextTop),
+        behavior: reduced ? "auto" : "smooth",
+      });
     },
-    [messagesRef],
+    [messagesRef, onJump],
   );
 
   if (!visible) return null;
@@ -175,9 +187,12 @@ export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef }
               key={turn.id}
               type="button"
               className={`thread-jump-btn${isActive ? " is-active" : ""}`}
-              aria-label={`Перейти к запросу #${turn.index}: ${turn.snippet}`}
+              aria-label={`Перейти к запросу: ${turn.snippet}`}
               aria-current={isActive ? "location" : undefined}
-              onClick={() => jumpToTurn(turn)}
+              onClick={() => {
+                hideTip();
+                jumpToTurn(turn);
+              }}
               onMouseEnter={(e) => showTip(turn, e.currentTarget)}
               onMouseLeave={hideTip}
               onFocus={(e) => showTip(turn, e.currentTarget)}
@@ -195,7 +210,6 @@ export const ThreadJumpRail = memo(function ThreadJumpRail({ msgs, messagesRef }
           style={{ top: `${hovered.top}px` }}
           aria-hidden="true"
         >
-          <span className="thread-jump-tip-num">#{hovered.turn.index}</span>
           <span className="thread-jump-tip-text">{hovered.turn.snippet}</span>
         </div>
       ) : null}
