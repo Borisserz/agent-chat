@@ -612,7 +612,7 @@ def test_greeting_endpoint_and_profile_rename(client: TestClient, monkeypatch) -
 
     prompts: list[str] = []
 
-    def fake_complete(settings, prompt: str) -> str:
+    def fake_complete(settings, prompt: str, **kwargs) -> str:
         prompts.append(prompt)
         return '{"title":"Добрый день, Илья","subtitle":"Что разберём?"}'
 
@@ -641,7 +641,8 @@ def test_greeting_endpoint_and_profile_rename(client: TestClient, monkeypatch) -
     assert len(prompts) == cached_calls
     fresh = client.get("/api/greeting", params={"hour": 16, "fresh": True})
     assert fresh.status_code == 200
-    assert len(prompts) == cached_calls + 1
+    assert len(prompts) == cached_calls + 3
+    assert "Что разберём?" in prompts[-1]
 
 
 def test_greeting_requires_auth(client: TestClient) -> None:

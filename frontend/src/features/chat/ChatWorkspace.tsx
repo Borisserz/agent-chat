@@ -460,7 +460,14 @@ export function ChatWorkspace({
                 onQuote={handleQuoteSelection}
               />
 
-              <ThreadJumpRail msgs={workspace.msgs} messagesRef={messagesRef} />
+              <ThreadJumpRail
+                msgs={workspace.msgs}
+                messagesRef={messagesRef}
+                onJump={(messageId) => {
+                  stickBottom.current = false;
+                  workspace.focusMessage(messageId);
+                }}
+              />
 
               {showScrollBottom ? (
                 <div className="scroll-bottom-slot">

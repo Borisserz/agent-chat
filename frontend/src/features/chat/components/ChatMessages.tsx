@@ -229,26 +229,40 @@ export const ChatMessages = memo(function ChatMessages({
   greetingEpoch = 0,
 }: Props) {
   const [greeting, setGreeting] = useState(() => homeGreeting(userName));
+  const modelGreetingRef = useRef(false);
+  const greetingNameRef = useRef(userName);
 
   useEffect(() => {
-    const fallback = homeGreeting(userName);
-    setGreeting(fallback);
-    if (msgs.length > 0 || !userName) return;
+    if (greetingNameRef.current !== userName) {
+      greetingNameRef.current = userName;
+      modelGreetingRef.current = false;
+    }
+    if (!userName) {
+      modelGreetingRef.current = false;
+      setGreeting(homeGreeting(userName));
+      return;
+    }
+    if (msgs.length > 0) return;
+    if (!modelGreetingRef.current) {
+      setGreeting(homeGreeting(userName));
+    }
     const controller = new AbortController();
     void systemApi
       .greeting(new Date().getHours(), controller.signal, greetingEpoch > 0)
       .then((next) => {
         if (
+          next.source === "model" &&
           next.title.trim() &&
           next.subtitle.trim() &&
           hasCyrillic(next.title) &&
           hasCyrillic(next.subtitle)
         ) {
+          modelGreetingRef.current = true;
           setGreeting({ title: next.title, subtitle: next.subtitle });
         }
       })
       .catch(() => {
-        // Keep the local greeting if the model is unavailable.
+        // Keep the current greeting if the model is unavailable.
       });
     return () => controller.abort();
   }, [greetingEpoch, msgs.length, userName]);

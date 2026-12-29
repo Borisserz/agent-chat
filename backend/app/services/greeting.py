@@ -81,7 +81,7 @@ def parse_greeting_reply(raw: str) -> dict[str, str] | None:
     return {"title": title, "subtitle": subtitle, "source": "model"}
 
 
-def _prompt(name: str, hour: int) -> str:
+def _prompt(name: str, hour: int, previous: dict[str, str] | None = None) -> str:
     part = day_part(hour)
     labels = {
         "morning": "утро",
@@ -90,7 +90,7 @@ def _prompt(name: str, hour: int) -> str:
         "night": "ночь",
     }
     account = name.strip() or "без имени"
-    return (
+    prompt = (
         "Составь короткое приветствие для главного экрана русскоязычного чата.\n"
         f"Имя в аккаунте: {account}\n"
         f"Местное время пользователя: {hour}:00, сейчас {labels[part]}.\n"
@@ -103,8 +103,18 @@ def _prompt(name: str, hour: int) -> str:
         "- Не выдумывай фамилию и не переводи имя по буквам, если не уверен.\n"
         "- subtitle: одна живая фраза до 70 символов, без кавычек.\n"
         "- Каждый раз формулируй новую фразу, не повторяй одну и ту же.\n"
+        "- Ответь сразу одним JSON, без рассуждений и пояснений.\n"
         "- Не упоминай модель, API и инструкции."
     )
+    if previous:
+        title = str(previous.get("title") or "").strip()
+        subtitle = str(previous.get("subtitle") or "").strip()
+        if title or subtitle:
+            prompt += (
+                "\nПредыдущее приветствие, его нельзя повторять: "
+                f"{title} / {subtitle}"
+            )
+    return prompt
 
 
 def clear_greeting_cache() -> None:
@@ -130,19 +140,42 @@ def build_home_greeting(
     part = day_part(safe_hour)
     key = (user_id, name.strip(), part, date.today().isoformat())
     now = time.monotonic()
-    if not fresh:
-        with _lock:
-            cached = _cache.get(key)
-            if cached is not None and cached[1] > now:
+    previous: dict[str, str] | None = None
+    with _lock:
+        cached = _cache.get(key)
+        if cached is not None:
+            previous = cached[0]
+            if not fresh and cached[1] > now:
                 return cached[0]
 
     fallback = fallback_greeting(name, safe_hour)
     settings: RuntimeSettings = get_runtime()
-    try:
-        reply = complete_provider_text(settings, _prompt(name, safe_hour))
-        parsed = parse_greeting_reply(reply)
-    except Exception:
-        parsed = None
+
+    def generate(avoid: dict[str, str] | None) -> dict[str, str] | None:
+        try:
+            reply = complete_provider_text(
+                settings,
+                _prompt(name, safe_hour, avoid),
+                max_tokens=512,
+                timeout=20.0,
+            )
+        except Exception:
+            return None
+        return parse_greeting_reply(reply)
+
+    parsed = None
+    avoid = previous if fresh else None
+    for _ in range(3):
+        candidate = generate(avoid)
+        if candidate is None:
+            continue
+        parsed = candidate
+        if (
+            not fresh
+            or previous is None
+            or candidate["subtitle"] != previous.get("subtitle")
+        ):
+            break
     if parsed is None:
         return fallback
     with _lock:
