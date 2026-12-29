@@ -150,12 +150,12 @@
   min-height: 0;
 }
 
-.collapseInnerTop {
-  padding-bottom: var(--space-3);
+.collapseInnerTop > .field {
+  margin-bottom: var(--space-3);
 }
 
-.collapseInnerBottom {
-  padding-top: var(--space-3);
+.collapseInnerBottom > .field {
+  margin-top: var(--space-3);
 }
 
 .field {
