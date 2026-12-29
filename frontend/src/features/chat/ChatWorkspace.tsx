@@ -148,8 +148,10 @@ export function ChatWorkspace({
     [workspace.history, otherBusyId],
   );
 
+  const [greetingEpoch, setGreetingEpoch] = useState(0);
   const handleNewChat = useCallback(() => {
     workspace.startNewChat();
+    setGreetingEpoch((value) => value + 1);
     chatRef.current?.focus();
   }, [workspace.startNewChat]);
 
@@ -449,6 +451,7 @@ export function ChatWorkspace({
                 onRetry={workspace.retryPrompt}
                 onPreviewDocument={workspace.setPreviewDoc}
                 userName={currentUser?.name}
+                greetingEpoch={greetingEpoch}
               />
               <QuotePopover
                 messagesRef={messagesRef}

@@ -22,6 +22,7 @@ type Props = {
   onRetry?: (promptText: string) => void;
   onPreviewDocument?: (doc: DocumentPublic) => void;
   userName?: string | null;
+  greetingEpoch?: number;
 };
 
 type RowProps = {
@@ -225,6 +226,7 @@ export const ChatMessages = memo(function ChatMessages({
   onRetry,
   onPreviewDocument,
   userName = null,
+  greetingEpoch = 0,
 }: Props) {
   const [greeting, setGreeting] = useState(() => homeGreeting(userName));
 
@@ -234,7 +236,7 @@ export const ChatMessages = memo(function ChatMessages({
     if (msgs.length > 0 || !userName) return;
     const controller = new AbortController();
     void systemApi
-      .greeting(new Date().getHours(), controller.signal)
+      .greeting(new Date().getHours(), controller.signal, greetingEpoch > 0)
       .then((next) => {
         if (
           next.title.trim() &&
@@ -249,7 +251,7 @@ export const ChatMessages = memo(function ChatMessages({
         // Keep the local greeting if the model is unavailable.
       });
     return () => controller.abort();
-  }, [msgs.length, userName]);
+  }, [greetingEpoch, msgs.length, userName]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
   const scrolledFocusIdRef = useRef<string | null>(null);

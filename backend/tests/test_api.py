@@ -636,6 +636,12 @@ def test_greeting_endpoint_and_profile_rename(client: TestClient, monkeypatch) -
     again = client.get("/api/greeting", params={"hour": 16})
     assert again.status_code == 200
     assert any("Ilia" in prompt for prompt in prompts[1:])
+    cached_calls = len(prompts)
+    client.get("/api/greeting", params={"hour": 16})
+    assert len(prompts) == cached_calls
+    fresh = client.get("/api/greeting", params={"hour": 16, "fresh": True})
+    assert fresh.status_code == 200
+    assert len(prompts) == cached_calls + 1
 
 
 def test_greeting_requires_auth(client: TestClient) -> None:

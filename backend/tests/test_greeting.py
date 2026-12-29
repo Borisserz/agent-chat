@@ -46,6 +46,23 @@ def test_build_home_greeting_uses_model_reply(monkeypatch) -> None:
     assert cached["title"] == "Добрый день, Илья"
 
 
+def test_build_home_greeting_fresh_skips_cache(monkeypatch) -> None:
+    clear_greeting_cache()
+    replies = [
+        '{"title":"Добрый день, Илья","subtitle":"С чего начнём?"}',
+        '{"title":"Добрый день, Илья","subtitle":"Что разберём дальше?"}',
+    ]
+
+    def fake_complete(settings, prompt: str) -> str:
+        return replies.pop(0)
+
+    monkeypatch.setattr("app.services.greeting.complete_provider_text", fake_complete)
+    first = build_home_greeting("user-3", "Ilya", 16)
+    second = build_home_greeting("user-3", "Ilya", 16, fresh=True)
+    assert first["subtitle"] == "С чего начнём?"
+    assert second["subtitle"] == "Что разберём дальше?"
+
+
 def test_build_home_greeting_falls_back_when_model_fails(monkeypatch) -> None:
     clear_greeting_cache()
 

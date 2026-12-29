@@ -7,9 +7,9 @@ export const systemApi = {
   health: (signal?: AbortSignal) =>
     apiJson<HealthSnapshot>("/api/health", signal ? { signal } : undefined),
   config: () => apiJson<PublicConfig>("/api/config"),
-  greeting: (hour: number, signal?: AbortSignal) =>
+  greeting: (hour: number, signal?: AbortSignal, fresh = false) =>
     apiJson<HomeGreeting>(
-      `/api/greeting?hour=${hour}`,
+      `/api/greeting?hour=${hour}${fresh ? "&fresh=1" : ""}`,
       signal ? { signal } : undefined,
     ),
 };

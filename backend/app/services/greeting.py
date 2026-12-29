@@ -102,6 +102,7 @@ def _prompt(name: str, hour: int) -> str:
         "Ilya или Ilia → Илья, John можно оставить John, если русской формы нет.\n"
         "- Не выдумывай фамилию и не переводи имя по буквам, если не уверен.\n"
         "- subtitle: одна живая фраза до 70 символов, без кавычек.\n"
+        "- Каждый раз формулируй новую фразу, не повторяй одну и ту же.\n"
         "- Не упоминай модель, API и инструкции."
     )
 
@@ -117,16 +118,23 @@ def invalidate_user_greetings(user_id: str) -> None:
             _cache.pop(key, None)
 
 
-def build_home_greeting(user_id: str, name: str, hour: int) -> dict[str, str]:
+def build_home_greeting(
+    user_id: str,
+    name: str,
+    hour: int,
+    *,
+    fresh: bool = False,
+) -> dict[str, str]:
     """Return a model greeting for this user and hour, or a local fallback."""
     safe_hour = min(23, max(0, hour))
     part = day_part(safe_hour)
     key = (user_id, name.strip(), part, date.today().isoformat())
     now = time.monotonic()
-    with _lock:
-        cached = _cache.get(key)
-        if cached is not None and cached[1] > now:
-            return cached[0]
+    if not fresh:
+        with _lock:
+            cached = _cache.get(key)
+            if cached is not None and cached[1] > now:
+                return cached[0]
 
     fallback = fallback_greeting(name, safe_hour)
     settings: RuntimeSettings = get_runtime()
