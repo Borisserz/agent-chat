@@ -26,7 +26,16 @@
   background: var(--sheet);
   color: var(--ink);
   box-shadow: var(--inset-highlight, none), var(--shadow-card);
-  animation: find-bar-in var(--dur-fast) var(--ease-out) both;
+  transform-origin: top right;
+}
+
+.bar[data-state="open"] {
+  animation: find-bar-in 150ms var(--ease-out) both;
+}
+
+.bar[data-state="closing"] {
+  pointer-events: none;
+  animation: find-bar-out 120ms var(--ease-exit) both;
 }
 
 :global(:root[data-winter="on"]) :global(.chat-stage:has(> .winter-garland--chat)) .bar {
@@ -81,6 +90,32 @@
   color: var(--muted-2);
 }
 
+.kbdHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex: none;
+  padding-left: 0.15rem;
+  user-select: none;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 18px;
+  padding: 0 0.28rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--muted-2);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
 .divider {
   width: 1px;
   height: 16px;
@@ -128,6 +163,23 @@
   }
 }
 
+@keyframes find-bar-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (max-width: 640px) {
+  .kbdHint {
+    display: none;
+  }
+}
+
 @media (max-width: 600px) {
   .bar {
     left: 0.65rem;
@@ -143,7 +195,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar {
+  .bar[data-state="open"],
+  .bar[data-state="closing"] {
     animation: none;
   }
 }

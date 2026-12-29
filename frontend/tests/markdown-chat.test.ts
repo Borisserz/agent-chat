@@ -31,6 +31,15 @@ describe("chat markdown: math & GitHub callouts", () => {
     assert.ok(html.includes("doc-math-frac"));
     assert.ok(html.includes("α") && html.includes("β") && html.includes("γ"));
     assert.ok(!html.includes("style="));
+
+    // Raw LaTeX is captured on display math blocks only for safe React copy button rendering.
+    assert.ok(blocks[0].kind === "html" && blocks[0].mathLatex === undefined);
+    assert.ok(
+      blocks[1].kind === "html" &&
+        blocks[1].mathLatex === "\\sum_{i=1}^{n} i^2 = \\frac{n(n+1)(2n+1)}{6}",
+    );
+    assert.ok(blocks[2].kind === "html" && blocks[2].mathLatex === undefined);
+    assert.ok(blocks[3].kind === "html" && blocks[3].mathLatex === "\\alpha + \\beta = \\gamma");
   });
 
   it("keeps code blocks and inline code untouched when they contain math delimiters", () => {

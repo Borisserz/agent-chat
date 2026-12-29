@@ -1,47 +1,133 @@
-/* Floating quote-to-reply action button (Obsidian Linear Pro). */
+/* Floating quote & copy selection toolbar with directional caret (Obsidian Linear Pro). */
 
 .popover {
   position: fixed;
   z-index: var(--z-menu);
   pointer-events: auto;
-  animation: quote-popover-in var(--dur-fast) var(--ease-out) both;
+  transform-origin: var(--caret-x, 50%) bottom;
+}
+
+.popover[data-placement="below"] {
+  transform-origin: var(--caret-x, 50%) top;
+}
+
+.popover[data-state="open"][data-placement="above"] {
+  animation: quote-popover-in-above 150ms var(--ease-out) both;
+}
+
+.popover[data-state="open"][data-placement="below"] {
+  animation: quote-popover-in-below 150ms var(--ease-out) both;
+}
+
+.popover[data-state="closing"] {
+  pointer-events: none;
+}
+
+.popover[data-state="closing"][data-placement="above"] {
+  animation: quote-popover-out-above 120ms var(--ease-exit) both;
+}
+
+.popover[data-state="closing"][data-placement="below"] {
+  animation: quote-popover-out-below 120ms var(--ease-exit) both;
+}
+
+/* Crisp border-matched directional caret */
+.popover::before,
+.popover::after {
+  content: "";
+  position: absolute;
+  left: var(--caret-x, 50%);
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.popover[data-placement="above"]::before {
+  bottom: -6px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 6px solid var(--border-strong);
+}
+
+.popover[data-placement="above"]::after {
+  bottom: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 5px solid var(--sheet);
+}
+
+.popover[data-placement="below"]::before {
+  top: -6px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-bottom: 6px solid var(--border-strong);
+}
+
+.popover[data-placement="below"]::after {
+  top: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 5px solid var(--sheet);
+}
+
+.toolbar {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--sheet);
+  box-shadow: var(--inset-highlight, none), var(--shadow-card);
+}
+
+.divider {
+  width: 1px;
+  height: 15px;
+  margin: 0 2px;
+  background: var(--rule);
+  flex: none;
 }
 
 .button {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.36rem;
-  height: 30px;
-  padding: 0 0.68rem 0 0.56rem;
-  border-radius: 9px;
-  border: 1px solid var(--border-strong);
-  background: var(--sheet);
+  gap: 0.34rem;
+  height: 26px;
+  padding: 0 0.56rem;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink);
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   font-weight: 550;
   letter-spacing: -0.005em;
   line-height: 1;
   white-space: nowrap;
-  box-shadow: var(--inset-highlight, none), var(--shadow-card);
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   transition:
     background var(--dur-micro) var(--ease-out),
-    border-color var(--dur-micro) var(--ease-out),
     color var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-out);
 }
 
 .button:hover {
   background: var(--surface-2);
-  border-color: color-mix(in oklch, var(--accent) 42%, var(--border-strong));
   color: var(--ink);
 }
 
 .button:active {
   transform: scale(0.97);
+}
+
+.buttonCopied,
+.buttonCopied:hover {
+  color: var(--ok);
+  background: color-mix(in oklch, var(--ok) 12%, transparent);
 }
 
 .icon {
@@ -54,10 +140,59 @@
   color: var(--accent);
 }
 
-@keyframes quote-popover-in {
+.copyIconSlot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--muted);
+  transition: color var(--dur-micro) var(--ease-out);
+}
+
+.button:hover .copyIconSlot {
+  color: var(--accent);
+}
+
+.buttonCopied .copyIconSlot,
+.buttonCopied:hover .copyIconSlot {
+  color: var(--ok);
+}
+
+.copyIconSlot svg {
+  position: absolute;
+  inset: 0;
+  transition:
+    transform var(--dur-fast) var(--ease-tactile),
+    opacity var(--dur-micro) var(--ease-out);
+}
+
+.buttonCopied .icoCopy,
+.button:not(.buttonCopied) .icoCheck {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.buttonCopied .icoCheck path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: quote-check-draw 220ms var(--ease-out) both;
+}
+
+@keyframes quote-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes quote-popover-in-above {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.96);
+    transform: translateY(4px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -65,8 +200,45 @@
   }
 }
 
+@keyframes quote-popover-in-below {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes quote-popover-out-above {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(3px) scale(0.97);
+  }
+}
+
+@keyframes quote-popover-out-below {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .popover {
+  .popover[data-state="open"][data-placement="above"],
+  .popover[data-state="open"][data-placement="below"],
+  .popover[data-state="closing"][data-placement="above"],
+  .popover[data-state="closing"][data-placement="below"],
+  .buttonCopied .icoCheck path {
     animation: none;
   }
 }

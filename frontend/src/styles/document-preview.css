@@ -80,16 +80,11 @@
   transition:
     background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    padding var(--dur-base) var(--ease-out);
+    color var(--dur-fast) var(--ease-out);
 }
 
 .ui-dialog-head-actions .doc-preview-head-btn svg {
   flex-shrink: 0;
-}
-
-.ui-dialog-head-actions .doc-preview-head-btn.is-reveal:is(:hover, :focus-visible, .is-copied, .is-error) {
-  padding-right: 0.66rem;
 }
 
 .ui-dialog-head-actions .doc-preview-head-btn:is(:hover, :focus-visible) {
@@ -224,7 +219,7 @@
 /* ——— Markdown YAML frontmatter strip ——— */
 .doc-frontmatter {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0.35rem 1rem;
   margin: 0 0 1.4rem;
   padding: 0 0 1rem;
@@ -322,7 +317,7 @@
 .doc-preview-prose .msg-table-wrap {
   margin: 1.15rem 0;
   border-color: var(--border);
-  background: var(--sheet);
+  background-color: var(--sheet);
 }
 
 .doc-preview-prose .msg-table {

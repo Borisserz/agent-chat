@@ -11,6 +11,11 @@ import {
   parseMarkdownBlocks,
   tableDataToTsv,
 } from "../src/shared/markdown/parser.ts";
+import {
+  nextTableSort,
+  parseNumericCell,
+  sortTableRows,
+} from "../src/shared/markdown/tableSort.ts";
 
 describe("shared/markdown/parser", () => {
   it("parses h1-h6 headings mapped to h2-h6", () => {
@@ -555,6 +560,71 @@ describe("shared/markdown/math", () => {
       rows: [["10", "20"], ["30", "40"]],
     });
     assert.equal(headerless, "10\t20\n30\t40");
+  });
+});
+
+describe("shared/markdown/tableSort", () => {
+  it("cycles sort direction none -> ascending -> descending -> none and resets on column change", () => {
+    assert.deepEqual(nextTableSort(null, 1), { column: 1, direction: "ascending" });
+    assert.deepEqual(nextTableSort({ column: 1, direction: "ascending" }, 1), {
+      column: 1,
+      direction: "descending",
+    });
+    assert.equal(nextTableSort({ column: 1, direction: "descending" }, 1), null);
+    assert.deepEqual(nextTableSort({ column: 1, direction: "descending" }, 0), {
+      column: 0,
+      direction: "ascending",
+    });
+  });
+
+  it("parses numeric formats conservatively without mangling dates or versions", () => {
+    assert.equal(parseNumericCell("42"), 42);
+    assert.equal(parseNumericCell("−3,5"), -3.5);
+    assert.equal(parseNumericCell("1 250,75 ₽"), 1250.75);
+    assert.equal(parseNumericCell("$1,200.50"), 1200.5);
+    assert.equal(parseNumericCell("1.200,50 €"), 1200.5);
+    assert.equal(parseNumericCell("98,4%"), 98.4);
+    assert.equal(parseNumericCell("—"), null);
+    assert.equal(parseNumericCell(""), null);
+    assert.equal(parseNumericCell("2025-01-02"), null);
+    assert.equal(parseNumericCell("1.2.3"), null);
+    assert.equal(parseNumericCell("Phase 2"), null);
+  });
+
+  it("sorts numeric columns numerically, text columns with RU/EN locale, and keeps empties last", () => {
+    const numRows = [
+      ["<strong>c</strong>", "100"],
+      ["a", "—"],
+      ["b", "20"],
+      ["d", "3"],
+      ["e", ""],
+    ];
+    const ascNum = sortTableRows(numRows, { column: 1, direction: "ascending" });
+    assert.deepEqual(
+      ascNum.map((e) => e.originalIdx),
+      [3, 2, 0, 1, 4],
+    );
+    const descNum = sortTableRows(numRows, { column: 1, direction: "descending" });
+    assert.deepEqual(
+      descNum.map((e) => e.originalIdx),
+      [0, 2, 3, 1, 4],
+    );
+
+    const textRows = [["яблоко"], ["Арбуз"], ["beta"], ["alpha"], ["—"]];
+    const ascText = sortTableRows(textRows, { column: 0, direction: "ascending" });
+    assert.equal(ascText[ascText.length - 1].originalIdx, 4);
+    const alphaIdx = ascText.findIndex((e) => e.originalIdx === 3);
+    const betaIdx = ascText.findIndex((e) => e.originalIdx === 2);
+    const arbuzIdx = ascText.findIndex((e) => e.originalIdx === 1);
+    const yablokoIdx = ascText.findIndex((e) => e.originalIdx === 0);
+    assert.ok(alphaIdx < betaIdx, "alpha should precede beta");
+    assert.ok(arbuzIdx < yablokoIdx, "Арбуз should precede яблоко");
+
+    const unsorted = sortTableRows(numRows, null);
+    assert.deepEqual(
+      unsorted.map((e) => e.originalIdx),
+      [0, 1, 2, 3, 4],
+    );
   });
 });
 

@@ -1,4 +1,4 @@
-/** Floating "Цитировать" action that appears over prose text selections inside .messages. */
+/** Floating "Цитировать" + "Копировать" toolbar that appears over prose selections inside .messages. */
 
 import {
   memo,
@@ -7,9 +7,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
+import { usePresence } from "../../../shared/hooks/usePresence";
+import { IconCheck, IconCopy } from "../../../shared/ui/icons";
 import { computeQuotePopoverCoords, type PopoverBounds } from "../lib/quoteText";
 import styles from "./QuotePopover.module.css";
 
@@ -24,12 +27,16 @@ type PopoverState = {
   text: string;
   top: number;
   left: number;
+  caretX: number;
   placement: "above" | "below";
 };
 
-const POPOVER_FALLBACK_WIDTH = 112;
-const POPOVER_FALLBACK_HEIGHT = 30;
+const POPOVER_FALLBACK_WIDTH = 216;
+const POPOVER_FALLBACK_HEIGHT = 32;
 const SELECTION_DEBOUNCE_MS = 110;
+const PRESENCE_EXIT_MS = 120;
+const COPY_FEEDBACK_MS = 750;
+const CARET_EDGE_PADDING = 14;
 
 const EXCLUDED_SELECTOR = [
   "input",
@@ -72,6 +79,43 @@ function isCoarsePointer(): boolean {
   );
 }
 
+function computeCaretX(
+  selectionRect: { left: number; width: number },
+  popoverLeft: number,
+  popoverWidth: number,
+): number {
+  const centerX = selectionRect.left + selectionRect.width / 2;
+  const raw = centerX - popoverLeft;
+  const minX = Math.min(CARET_EDGE_PADDING, popoverWidth / 2);
+  const maxX = Math.max(minX, popoverWidth - CARET_EDGE_PADDING);
+  return Math.min(Math.max(raw, minX), maxX);
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy.
+    }
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function QuoteGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -100,10 +144,18 @@ export const QuotePopover = memo(function QuotePopover({
   onQuote,
 }: Props) {
   const [popover, setPopover] = useState<PopoverState | null>(null);
+  const [copied, setCopied] = useState(false);
+  const lastPopoverRef = useRef<PopoverState | null>(null);
+  if (popover) {
+    lastPopoverRef.current = popover;
+  }
+  const presence = usePresence(Boolean(popover), PRESENCE_EXIT_MS);
+
   const popoverRef = useRef<HTMLDivElement>(null);
   const lastAnchorRef = useRef<Pick<PopoverBounds, "selectionRect" | "containerRect"> | null>(null);
   const pointerSelectingRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const onQuoteRef = useRef(onQuote);
   onQuoteRef.current = onQuote;
@@ -119,11 +171,20 @@ export const QuotePopover = memo(function QuotePopover({
     }
   }, []);
 
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
   const dismiss = useCallback(() => {
     clearTimers();
+    clearCopyTimer();
     lastAnchorRef.current = null;
+    setCopied(false);
     setPopover(null);
-  }, [clearTimers]);
+  }, [clearTimers, clearCopyTimer]);
 
   const evaluateSelection = useCallback(() => {
     const root = messagesRef.current;
@@ -188,13 +249,17 @@ export const QuotePopover = memo(function QuotePopover({
       },
       preferBelow: isCoarsePointer(),
     });
+    const caretX = computeCaretX(selectionRect, coords.left, measuredWidth);
+    clearCopyTimer();
+    setCopied(false);
     setPopover({
       text: rawText,
       top: coords.top,
       left: coords.left,
+      caretX,
       placement: coords.placement,
     });
-  }, [enabled, messagesRef]);
+  }, [enabled, messagesRef, clearCopyTimer]);
 
   // Re-clamp once mounted with actual rendered dimensions so edges never clip.
   useLayoutEffect(() => {
@@ -215,9 +280,15 @@ export const QuotePopover = memo(function QuotePopover({
       },
       preferBelow: isCoarsePointer(),
     });
+    const caretX = computeCaretX(
+      lastAnchorRef.current.selectionRect,
+      coords.left,
+      actualWidth,
+    );
     if (
       Math.abs(coords.left - popover.left) > 0.5 ||
       Math.abs(coords.top - popover.top) > 0.5 ||
+      Math.abs(caretX - popover.caretX) > 0.5 ||
       coords.placement !== popover.placement
     ) {
       setPopover((prev) =>
@@ -226,6 +297,7 @@ export const QuotePopover = memo(function QuotePopover({
               ...prev,
               top: coords.top,
               left: coords.left,
+              caretX,
               placement: coords.placement,
             }
           : null,
@@ -236,6 +308,8 @@ export const QuotePopover = memo(function QuotePopover({
   useEffect(() => {
     dismiss();
   }, [chatKey, enabled, dismiss]);
+
+  useEffect(() => () => clearCopyTimer(), [clearCopyTimer]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -343,9 +417,13 @@ export const QuotePopover = memo(function QuotePopover({
     };
   }, [enabled, messagesRef, clearTimers, dismiss, evaluateSelection]);
 
-  const triggerQuote = useCallback(() => {
+  const readChosenText = useCallback(() => {
     const liveText = window.getSelection()?.toString() ?? "";
-    const chosen = liveText.trim() ? liveText : popover?.text ?? "";
+    return liveText.trim() ? liveText : popover?.text ?? lastPopoverRef.current?.text ?? "";
+  }, [popover?.text]);
+
+  const triggerQuote = useCallback(() => {
+    const chosen = readChosenText();
     if (!chosen.trim()) {
       dismiss();
       return;
@@ -353,9 +431,27 @@ export const QuotePopover = memo(function QuotePopover({
     window.getSelection()?.removeAllRanges();
     dismiss();
     onQuoteRef.current(chosen);
-  }, [dismiss, popover?.text]);
+  }, [dismiss, readChosenText]);
 
-  const handleQuoteMouseDown = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+  const triggerCopy = useCallback(() => {
+    const chosen = readChosenText();
+    if (!chosen.trim()) {
+      dismiss();
+      return;
+    }
+    void copyTextToClipboard(chosen).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      clearCopyTimer();
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+        setPopover(null);
+      }, COPY_FEEDBACK_MS);
+    });
+  }, [clearCopyTimer, dismiss, readChosenText]);
+
+  const handleActionMouseDown = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     // Prevent mouseDown from collapsing the active selection before onClick runs.
     event.preventDefault();
@@ -371,27 +467,62 @@ export const QuotePopover = memo(function QuotePopover({
     [triggerQuote],
   );
 
-  if (!popover) return null;
+  const handleCopyClick = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      triggerCopy();
+    },
+    [triggerCopy],
+  );
+
+  const display = lastPopoverRef.current;
+  if (!presence.mounted || !display) return null;
+
+  const style = {
+    top: `${display.top}px`,
+    left: `${display.left}px`,
+    "--caret-x": `${display.caretX}px`,
+  } as CSSProperties;
 
   return (
     <div
       ref={popoverRef}
       className={styles.popover}
-      data-placement={popover.placement}
-      style={{ top: `${popover.top}px`, left: `${popover.left}px` }}
+      data-placement={display.placement}
+      data-state={presence.state}
+      style={style}
       role="toolbar"
       aria-label="Действия с выделенным текстом"
+      aria-hidden={presence.state === "closing" || undefined}
     >
-      <button
-        type="button"
-        className={styles.button}
-        onMouseDown={handleQuoteMouseDown}
-        onClick={handleQuoteClick}
-        title="Цитировать выделенный текст"
-      >
-        <QuoteGlyph className={styles.icon} />
-        <span>Цитировать</span>
-      </button>
+      <div className={styles.toolbar}>
+        <button
+          type="button"
+          className={styles.button}
+          onMouseDown={handleActionMouseDown}
+          onClick={handleQuoteClick}
+          title="Цитировать выделенный текст"
+        >
+          <QuoteGlyph className={styles.icon} />
+          <span>Цитировать</span>
+        </button>
+        <span className={styles.divider} aria-hidden="true" />
+        <button
+          type="button"
+          className={`${styles.button}${copied ? ` ${styles.buttonCopied}` : ""}`}
+          onMouseDown={handleActionMouseDown}
+          onClick={handleCopyClick}
+          title={copied ? "Скопировано" : "Копировать выделенный текст"}
+          aria-label={copied ? "Скопировано" : "Копировать выделенный текст"}
+        >
+          <span className={styles.copyIconSlot} aria-hidden="true">
+            <IconCopy size={13} className={styles.icoCopy} />
+            <IconCheck size={13} className={styles.icoCheck} />
+          </span>
+          <span>{copied ? "Скопировано" : "Копировать"}</span>
+        </button>
+      </div>
     </div>
   );
 });

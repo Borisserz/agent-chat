@@ -74,6 +74,27 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
               onCopied={onCopied}
             />
           </div>
+        ) : block.mathLatex ? (
+          <div key={block.key} className="msg-md-block md-math-wrap">
+            <MdHtmlBlock
+              html={block.html}
+              allowDocumentImages={allowDocumentImages}
+              documentId={documentId}
+            />
+            {!(streaming && idx === blocks.length - 1) ? (
+              <div className="md-block-copy">
+                <CopyButton
+                  text={block.mathLatex}
+                  label="LaTeX"
+                  copiedLabel="Скопировано"
+                  title="Копировать LaTeX"
+                  revealLabel
+                  className="md-block-copy-btn"
+                  onCopied={onCopied}
+                />
+              </div>
+            ) : null}
+          </div>
         ) : block.copyText ? (
           <div key={block.key} className="msg-md-block md-quote-wrap">
             <MdHtmlBlock

@@ -26,6 +26,7 @@ export type MarkdownBlock =
       html: string;
       table?: ParsedTableData;
       copyText?: string;
+      mathLatex?: string;
     };
 
 const HTML_ENTITY_MAP: Record<string, string> = {
@@ -654,12 +655,15 @@ export function parseMarkdownBlocks(
     }
     if (!html) continue;
     const copyText = token.type === "blockquote" ? htmlToPlainText(html) : "";
+    const mathLatex =
+      token.type === "mathBlock" ? String((token as Tokens.Generic).text || "").trim() : "";
     blocks.push({
       kind: "html",
       key: token.type === "table" ? `t${tableOrdinal++}` : `p${htmlOrdinal++}`,
       html,
       ...(tableData ? { table: tableData } : {}),
       ...(copyText ? { copyText } : {}),
+      ...(mathLatex ? { mathLatex } : {}),
     });
   }
 

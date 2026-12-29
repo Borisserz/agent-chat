@@ -9,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
+import { usePresence } from "../../../shared/hooks/usePresence";
 import { IconSearch, IconX } from "../../../shared/ui/icons";
 import type { ChatMsg } from "../../../types/chat";
 import {
@@ -69,6 +70,7 @@ function readShortSelectionInRoot(root: HTMLElement | null): string {
 }
 
 const STREAM_REINDEX_THROTTLE_MS = 200;
+const PRESENCE_EXIT_MS = 120;
 
 export const ThreadFindBar = memo(function ThreadFindBar({
   messagesRef,
@@ -82,6 +84,7 @@ export const ThreadFindBar = memo(function ThreadFindBar({
   const [activeIndex, setActiveIndex] = useState(-1);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const matchesRef = useRef<ThreadFindDomMatch[]>([]);
   const activeIndexRef = useRef(-1);
   const openRef = useRef(open);
@@ -112,15 +115,27 @@ export const ThreadFindBar = memo(function ThreadFindBar({
     });
   }, []);
 
-  const close = useCallback(() => {
-    cancelReindexTimer();
-    setOpen(false);
-    setMatchCount(0);
-    setActiveIndex(-1);
-    matchesRef.current = [];
-    activeIndexRef.current = -1;
-    clearFindHighlights();
-  }, [cancelReindexTimer]);
+  const close = useCallback(
+    (restoreFocus = false) => {
+      cancelReindexTimer();
+      setOpen(false);
+      setMatchCount(0);
+      setActiveIndex(-1);
+      matchesRef.current = [];
+      activeIndexRef.current = -1;
+      clearFindHighlights();
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (restoreFocus && target && target.isConnected) {
+        window.requestAnimationFrame(() => {
+          if (target.isConnected) {
+            target.focus({ preventScroll: true });
+          }
+        });
+      }
+    },
+    [cancelReindexTimer],
+  );
 
   const activateMatch = useCallback(
     (matches: ThreadFindDomMatch[], idx: number, shouldReveal: boolean) => {
@@ -195,6 +210,9 @@ export const ThreadFindBar = memo(function ThreadFindBar({
         if (!hasMessagesRef.current) return;
         if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
         event.preventDefault();
+        if (!openRef.current && document.activeElement instanceof HTMLElement) {
+          previousFocusRef.current = document.activeElement;
+        }
         const seeded = readShortSelectionInRoot(messagesRef.current);
         if (seeded) {
           setQuery(seeded);
@@ -207,7 +225,7 @@ export const ThreadFindBar = memo(function ThreadFindBar({
         !document.querySelector('[aria-modal="true"], dialog[open]')
       ) {
         event.preventDefault();
-        close();
+        close(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -269,7 +287,7 @@ export const ThreadFindBar = memo(function ThreadFindBar({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        close();
+        close(true);
         return;
       }
       if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -280,7 +298,10 @@ export const ThreadFindBar = memo(function ThreadFindBar({
     [close, step],
   );
 
-  if (!open || !hasMessages) return null;
+  const visible = open && hasMessages;
+  const presence = usePresence(visible, PRESENCE_EXIT_MS);
+
+  if (!presence.mounted) return null;
 
   const hasQuery = query.trim().length > 0;
   const counterLabel = formatMatchCounter(activeIndex, matchCount, hasQuery);
@@ -290,7 +311,9 @@ export const ThreadFindBar = memo(function ThreadFindBar({
       className={styles.bar}
       role="search"
       aria-label="Поиск в текущем чате"
-      data-thread-find-bar="open"
+      aria-hidden={presence.state === "closing" || undefined}
+      data-thread-find-bar={presence.state}
+      data-state={presence.state}
     >
       <IconSearch size={14} className={styles.searchIcon} />
       <input
@@ -313,6 +336,10 @@ export const ThreadFindBar = memo(function ThreadFindBar({
           {counterLabel}
         </span>
       ) : null}
+      <span className={styles.kbdHint} aria-hidden="true">
+        <kbd className={styles.kbd}>⇧↵</kbd>
+        <kbd className={styles.kbd}>↵</kbd>
+      </span>
       <span className={styles.divider} aria-hidden="true" />
       <button
         type="button"
@@ -320,7 +347,7 @@ export const ThreadFindBar = memo(function ThreadFindBar({
         disabled={matchCount === 0}
         onClick={() => step(-1)}
         aria-label="Предыдущее совпадение"
-        title="Предыдущее (Shift+Enter)"
+        title="Предыдущее (⇧↵)"
       >
         <ArrowUpIcon />
       </button>
@@ -330,14 +357,14 @@ export const ThreadFindBar = memo(function ThreadFindBar({
         disabled={matchCount === 0}
         onClick={() => step(1)}
         aria-label="Следующее совпадение"
-        title="Следующее (Enter)"
+        title="Следующее (↵)"
       >
         <ArrowDownIcon />
       </button>
       <button
         type="button"
         className={styles.navBtn}
-        onClick={close}
+        onClick={() => close(true)}
         aria-label="Закрыть поиск"
         title="Закрыть (Esc)"
       >

@@ -20,8 +20,7 @@
   transition:
     background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    padding var(--dur-base) var(--ease-out);
+    color var(--dur-fast) var(--ease-out);
 }
 
 .copy-btn.is-compact {
@@ -34,19 +33,12 @@
   padding: 0 0.44rem;
 }
 
-.copy-btn.is-reveal:is(:hover, :focus-visible, .is-copied, .is-error) {
-  padding-right: 0.62rem;
-}
-
-/* Smooth icon-only → label expand reveal (CSS Grid 0fr → 1fr) */
+/* Smooth icon-only → label expand reveal (CSS Grid 0fr → 1fr, zero padding/margin transitions) */
 .btn-reveal-track {
   display: inline-grid;
   grid-template-columns: 0fr;
   align-items: center;
-  margin-left: 0;
-  transition:
-    grid-template-columns 210ms var(--ease-out),
-    margin-left 210ms var(--ease-out);
+  transition: grid-template-columns 210ms var(--ease-out);
 }
 
 .btn-reveal-inner {
@@ -60,9 +52,20 @@
     transform 210ms var(--ease-out);
 }
 
+.btn-reveal-inner::before {
+  content: "";
+  display: inline-block;
+  width: 0.35rem;
+}
+
+.btn-reveal-inner::after {
+  content: "";
+  display: inline-block;
+  width: 0.16rem;
+}
+
 .is-reveal:is(:hover, :focus-visible, .is-copied, .is-error) .btn-reveal-track {
   grid-template-columns: 1fr;
-  margin-left: 0.35rem;
 }
 
 .is-reveal:is(:hover, :focus-visible, .is-copied, .is-error) .btn-reveal-inner {
@@ -199,8 +202,7 @@
   transition:
     background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    padding var(--dur-base) var(--ease-out);
+    color var(--dur-fast) var(--ease-out);
 }
 
 .md-code-tool svg {
@@ -210,10 +212,6 @@
 .md-code-tool.is-reveal {
   gap: 0;
   padding: 0 0.42rem;
-}
-
-.md-code-tool.is-reveal:is(:hover, :focus-visible) {
-  padding-right: 0.56rem;
 }
 
 .md-code-tool:hover {
@@ -247,6 +245,14 @@
   color: var(--accent);
 }
 
+.md-code-lines {
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-2);
+  user-select: none;
+}
+
 .md-code-live-dot {
   width: 6px;
   height: 6px;
@@ -263,10 +269,6 @@
 
 .md-code-copy.is-reveal {
   padding: 0 0.38rem;
-}
-
-.md-code-copy.is-reveal:is(:hover, :focus-visible, .is-copied, .is-error) {
-  padding-right: 0.56rem;
 }
 
 .md-code-pre {
@@ -292,6 +294,11 @@
   overflow-y: hidden;
   mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+
+.md-code-pre.is-animating {
+  overflow-y: hidden;
+  transition: max-height var(--dur-slow) var(--ease-out);
 }
 
 @media (max-width: 767px) {
@@ -326,7 +333,10 @@
 }
 
 .md-code-expand {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
   width: 100%;
   border: none;
   border-top: 1px solid var(--code-border);
@@ -335,6 +345,7 @@
   font-family: var(--font);
   font-size: 0.76rem;
   font-weight: 550;
+  font-variant-numeric: tabular-nums;
   padding: 0.45rem 0.75rem;
   cursor: pointer;
   transition:
@@ -345,6 +356,15 @@
 .md-code-expand:hover {
   background: var(--surface-2);
   color: var(--ink);
+}
+
+.md-code-expand-ico {
+  flex-shrink: 0;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.md-code-expand-ico.is-expanded {
+  transform: rotate(180deg);
 }
 
 /* Inline code pill */
@@ -403,11 +423,117 @@
 
 .md-quote-wrap:hover .md-block-copy,
 .md-quote-wrap:focus-within .md-block-copy,
+.md-math-wrap:hover .md-block-copy,
+.md-math-wrap:focus-within .md-block-copy,
 .msg-table-card:hover .md-block-copy,
 .msg-table-card:focus-within .md-block-copy,
 .md-block-copy:has(.is-copied, .is-error) {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Table overrides (loaded after chat.css): remove permanent right padding, add scroll-edge shadows & column sort */
+.msg-md .msg-table-card .msg-table th:last-child {
+  padding-right: 0.78rem;
+}
+
+.msg-table-wrap {
+  background-color: var(--sheet);
+  background-image:
+    linear-gradient(to right, var(--sheet) 30%, transparent),
+    linear-gradient(to left, var(--sheet) 30%, transparent),
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 12%, transparent), transparent),
+    linear-gradient(to left, color-mix(in oklch, var(--ink) 12%, transparent), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.msg-md .msg-table th.is-sortable,
+.msg-md .msg-table-card .msg-table th.is-sortable:last-child {
+  padding: 0;
+}
+
+.msg-table-sort-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.28rem;
+  width: 100%;
+  min-height: 100%;
+  padding: 0.52rem 0.78rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  white-space: inherit;
+  cursor: pointer;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.msg-md .msg-table th.is-align-center .msg-table-sort-btn {
+  justify-content: center;
+}
+
+.msg-md .msg-table th.is-align-right .msg-table-sort-btn {
+  justify-content: flex-end;
+}
+
+.msg-table-sort-btn:hover {
+  background: color-mix(in oklch, var(--surface-3) 55%, transparent);
+  color: var(--ink);
+}
+
+.msg-table-sort-btn:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.msg-table-sort-btn.is-sorted {
+  color: var(--ink);
+}
+
+.msg-table-sort-label {
+  min-width: 0;
+}
+
+.msg-table-sort-ind {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  color: var(--muted-2);
+  opacity: 0;
+  transition:
+    opacity var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.msg-table-sort-btn:hover .msg-table-sort-ind,
+.msg-table-sort-btn:focus-visible .msg-table-sort-ind {
+  opacity: 0.55;
+}
+
+.msg-table-sort-ind.is-ascending {
+  opacity: 1;
+  color: var(--accent);
+  transform: rotate(0deg);
+}
+
+.msg-table-sort-ind.is-descending {
+  opacity: 1;
+  color: var(--accent);
+  transform: rotate(180deg);
 }
 
 .md-block-copy-btn {
@@ -583,18 +709,42 @@
 }
 
 /* Semantic math formatting (zero inline styles; always loaded for chat & document preview) */
+.md-math-wrap {
+  position: relative;
+}
+
 .doc-math-block {
+  --math-bg: color-mix(in oklch, var(--bg-app) 55%, var(--sheet));
   margin: 0.95rem 0;
   padding: 0.85rem 1rem;
   overflow-x: auto;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: color-mix(in oklch, var(--bg-app) 55%, var(--sheet));
+  background-color: var(--math-bg);
+  background-image:
+    linear-gradient(to right, var(--math-bg) 30%, transparent),
+    linear-gradient(to left, var(--math-bg) 30%, transparent),
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 12%, transparent), transparent),
+    linear-gradient(to left, color-mix(in oklch, var(--ink) 12%, transparent), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
   color: var(--ink);
   font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif;
   font-size: 1.05rem;
   line-height: 1.5;
   text-align: center;
+}
+
+.md-math-wrap .doc-math-block {
+  padding: 0.85rem 2.5rem;
+}
+
+@media (max-width: 600px) {
+  .md-math-wrap .doc-math-block {
+    padding: 0.85rem 1.25rem;
+  }
 }
 
 .doc-math-inline {
