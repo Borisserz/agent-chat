@@ -132,6 +132,7 @@ export type PopoverBounds = {
   popoverSize: { width: number; height: number };
   gap?: number;
   margin?: number;
+  preferBelow?: boolean;
 };
 
 export type PopoverCoords = {
@@ -147,16 +148,29 @@ export function computeQuotePopoverCoords({
   popoverSize,
   gap = 8,
   margin = 8,
+  preferBelow = false,
 }: PopoverBounds): PopoverCoords {
   const minTop = Math.max(containerRect.top + margin, margin);
   const maxTop = Math.max(minTop, viewport.height - popoverSize.height - margin);
   const aboveTop = selectionRect.top - popoverSize.height - gap;
+  const belowTop = selectionRect.bottom + gap;
 
-  let placement: "above" | "below" = "above";
-  let top = aboveTop;
-  if (aboveTop < minTop) {
+  let placement: "above" | "below";
+  let top: number;
+  if (preferBelow) {
+    if (belowTop <= maxTop) {
+      placement = "below";
+      top = belowTop;
+    } else {
+      placement = "above";
+      top = aboveTop;
+    }
+  } else if (aboveTop < minTop) {
     placement = "below";
-    top = selectionRect.bottom + gap;
+    top = belowTop;
+  } else {
+    placement = "above";
+    top = aboveTop;
   }
   top = Math.min(Math.max(top, margin), maxTop);
 

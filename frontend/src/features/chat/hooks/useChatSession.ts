@@ -11,7 +11,7 @@ import {
 import { chatApi, readChatStream } from "../../../api";
 import type { ChatMsg } from "../../../types/chat";
 import type { PublicConfig } from "../../../types/system";
-import { createChatStreamStore } from "../lib/chatStreamStore";
+import { createChatStreamStore, type TurnFinishOutcome } from "../lib/chatStreamStore";
 
 import type { ShowToast } from "../../../shared/providers/ToastProvider";
 
@@ -26,6 +26,7 @@ type Deps = {
   setChat: Dispatch<SetStateAction<string>>;
   config: PublicConfig;
   showToast: ShowToast;
+  onTurnFinished?: (chatId: string, outcome: TurnFinishOutcome) => void;
 };
 
 export function useChatSession(deps: Deps) {
@@ -55,6 +56,7 @@ export function useChatSession(deps: Deps) {
       refreshHistory: () => depsRef.current.refreshHistory(),
       getMessageMaxLength: () => depsRef.current.config.message_max_length,
       showToast: (message, tone, durationMs) => depsRef.current.showToast(message, tone, durationMs),
+      onTurnFinished: (chatId, outcome) => depsRef.current.onTurnFinished?.(chatId, outcome),
     });
   }
 

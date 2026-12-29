@@ -62,7 +62,7 @@
   padding: 0;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  background: color-mix(in oklch, var(--sheet) 92%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   color: var(--ink);
@@ -140,16 +140,16 @@
 
 @keyframes msg-focus-pulse {
   0% {
-    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+    background-color: color-mix(in oklch, var(--accent) 12%, transparent);
     box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent),
-      0 0 0 5.5px color-mix(in srgb, var(--accent) 44%, transparent);
+      0 0 0 4px color-mix(in oklch, var(--accent) 12%, transparent),
+      0 0 0 5.5px color-mix(in oklch, var(--accent) 44%, transparent);
   }
   30% {
-    background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+    background-color: color-mix(in oklch, var(--accent) 9%, transparent);
     box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent),
-      0 0 0 5.5px color-mix(in srgb, var(--accent) 38%, transparent);
+      0 0 0 4px color-mix(in oklch, var(--accent) 9%, transparent),
+      0 0 0 5.5px color-mix(in oklch, var(--accent) 38%, transparent);
   }
   100% {
     background-color: transparent;
@@ -161,10 +161,10 @@
 
 .msg.is-focus {
   border-radius: 12px;
-  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+  background-color: color-mix(in oklch, var(--accent) 9%, transparent);
   box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent),
-    0 0 0 5.5px color-mix(in srgb, var(--accent) 38%, transparent);
+    0 0 0 4px color-mix(in oklch, var(--accent) 9%, transparent),
+    0 0 0 5.5px color-mix(in oklch, var(--accent) 38%, transparent);
   animation: msg-focus-pulse 1.8s var(--ease-out) both;
 }
 
@@ -269,9 +269,9 @@
   gap: 0.45rem;
   padding: 0.44rem 0.72rem;
   border-radius: 4px 10px 10px 4px;
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-left: 2.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
-  background: color-mix(in srgb, var(--bg-app) 58%, var(--surface-2));
+  border: 1px solid color-mix(in oklch, var(--border) 75%, transparent);
+  border-left: 2.5px solid color-mix(in oklch, var(--accent) 72%, transparent);
+  background: color-mix(in oklch, var(--bg-app) 58%, var(--surface-2));
   max-height: 14rem;
   overflow-y: auto;
 }
@@ -279,7 +279,7 @@
 .msg-user-quote-icon {
   flex-shrink: 0;
   margin-top: 0.22rem;
-  color: color-mix(in srgb, var(--accent) 76%, var(--muted));
+  color: color-mix(in oklch, var(--accent) 76%, var(--muted));
   opacity: 0.85;
 }
 
@@ -336,6 +336,18 @@
 
 .msg-intent-fold[open] .msg-intent-chev {
   transform: rotate(90deg);
+}
+
+.msg-intent-toggle-less {
+  display: none;
+}
+
+.msg-intent-fold[open] .msg-intent-toggle-more {
+  display: none;
+}
+
+.msg-intent-fold[open] .msg-intent-toggle-less {
+  display: inline;
 }
 
 .msg-intent-preview {
@@ -418,9 +430,15 @@
 
 /* Quiet thinking shimmer */
 .agent-wait {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
   margin: 0.1rem 0;
   font-size: 0.94rem;
   font-weight: 500;
+}
+
+.agent-wait-label {
   background: linear-gradient(
     90deg,
     var(--muted) 0%,
@@ -428,10 +446,19 @@
     var(--muted) 100%
   );
   background-size: 200% 100%;
+  /* deslop-ignore-next-line 02 */
   background-clip: text;
+  /* deslop-ignore-next-line 02 */
   -webkit-background-clip: text;
   color: transparent;
   animation: wait-shimmer 1.6s linear infinite;
+}
+
+.agent-wait-time {
+  font-size: 0.82rem;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-2);
 }
 
 @keyframes wait-shimmer {
@@ -451,7 +478,10 @@
   min-height: 1.75rem;
   margin-top: 0.35rem;
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  transform: translateY(0);
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
 
 .msg.is-last-bot .msg-actions {
@@ -460,6 +490,7 @@
 
 .msg-actions.is-hidden {
   opacity: 0;
+  transform: translateY(2px);
   pointer-events: none;
 }
 
@@ -476,6 +507,10 @@
 }
 
 @media (hover: none) {
+  .msg .msg-actions:not(.is-hidden) {
+    opacity: 0.68;
+  }
+
   .msg.is-last-bot .msg-actions:not(.is-hidden) {
     opacity: 0.85;
   }
@@ -600,7 +635,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--accent) 70%, transparent) 50%,
+    color-mix(in oklch, var(--accent) 70%, transparent) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
@@ -664,7 +699,7 @@
 }
 
 .msg-md .msg-table tbody tr:hover {
-  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  background: color-mix(in oklch, var(--surface-2) 55%, transparent);
 }
 
 .msg-md .msg-table th {
@@ -872,25 +907,25 @@
 
 .thread-jump-dot {
   display: block;
-  width: 6px;
-  height: 6px;
+  width: 16px;
+  height: 5px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--muted-2) 48%, transparent);
+  background: color-mix(in oklch, var(--muted-2) 48%, transparent);
+  transform-origin: left center;
+  transform: scaleX(0.375);
   transition:
-    width var(--dur-fast) var(--ease-out),
-    height var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
+    transform var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 .thread-jump-btn:hover .thread-jump-dot,
 .thread-jump-btn:focus-visible .thread-jump-dot {
-  width: 12px;
-  background: color-mix(in srgb, var(--ink-2) 92%, transparent);
+  transform: scaleX(0.75);
+  background: color-mix(in oklch, var(--ink-2) 92%, transparent);
 }
 
 .thread-jump-btn.is-active .thread-jump-dot {
-  width: 16px;
-  height: 5px;
+  transform: scaleX(1);
   background: var(--accent);
 }
 

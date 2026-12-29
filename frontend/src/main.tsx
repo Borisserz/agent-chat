@@ -17,7 +17,6 @@ import "./styles/composer.css";
 import "./styles/documents.css";
 import "./styles/modals.css";
 import "./styles/settings.css";
-import "./styles/winter.css";
 
 applyTheme();
 applyWinter();

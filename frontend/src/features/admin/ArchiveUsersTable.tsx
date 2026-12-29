@@ -1,6 +1,6 @@
 /** Level 1 archive view: searchable full-width users table with skeletons and keyboard nav. */
 
-import { formatDateShort, getInitials } from "../../core/format";
+import { formatDateShort, formatUserRole, getInitials } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { IconRefresh } from "../../shared/ui/icons";
@@ -113,8 +113,8 @@ export function ArchiveUsersTable({
                     </div>
                   </td>
                   <td>
-                    <Badge tone={user.role === "admin" ? "accent" : "neutral"} mono>
-                      {user.role}
+                    <Badge tone={user.role === "admin" ? "accent" : "neutral"}>
+                      {formatUserRole(user.role)}
                     </Badge>
                   </td>
                   <td className="admin-td-muted admin-td-num">

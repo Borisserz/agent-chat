@@ -50,6 +50,145 @@
   color: var(--danger);
 }
 
+/* Queued follow-up message card shown above composer while generating */
+.composer-queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.48rem 0.55rem 0.48rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--border));
+  background: var(--sheet);
+  box-shadow: var(--inset-highlight, none), var(--shadow-msg-user);
+  animation: composer-quote-enter var(--dur-fast) var(--ease-out) both;
+}
+
+.composer-queue-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.composer-queue-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.25;
+}
+
+.composer-queue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: msg-caret-breathe 1.2s ease-in-out infinite;
+}
+
+.composer-queue-tag {
+  padding: 0.05rem 0.38rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.composer-queue-text {
+  font-size: 0.82rem;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-queue-cancel {
+  appearance: none;
+  flex-shrink: 0;
+  height: 1.75rem;
+  padding: 0 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.composer-queue-cancel:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.composer-queue-cancel:active {
+  transform: scale(0.97);
+}
+
+.composer-queue-btn {
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  height: 2rem;
+  padding: 0 0.68rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklch, var(--accent) 34%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.composer-queue-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.composer-queue-btn:active {
+  transform: scale(0.97);
+}
+
+@media (max-width: 480px) {
+  .composer-queue-btn {
+    width: 2rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .composer-queue-btn-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-queue,
+  .composer-queue-dot {
+    animation: none;
+  }
+}
+
 .generation-banner {
   display: flex;
   align-items: center;
@@ -180,9 +319,9 @@
   margin: 0.05rem 0 0.45rem -0.35rem;
   padding: 0.4rem 0.42rem 0.4rem 0.68rem;
   border-radius: 5px 10px 10px 5px;
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-left: 2.5px solid color-mix(in srgb, var(--accent) 76%, transparent);
-  background: color-mix(in srgb, var(--bg-app) 58%, var(--surface-2));
+  border: 1px solid color-mix(in oklch, var(--border) 75%, transparent);
+  border-left: 2.5px solid color-mix(in oklch, var(--accent) 76%, transparent);
+  background: color-mix(in oklch, var(--bg-app) 58%, var(--surface-2));
   user-select: none;
   -webkit-user-select: none;
   animation: composer-quote-enter 150ms var(--ease-out) both;
@@ -197,7 +336,7 @@
 .composer-quote-icon {
   flex-shrink: 0;
   margin-top: 0.2rem;
-  color: color-mix(in srgb, var(--accent) 76%, var(--muted));
+  color: color-mix(in oklch, var(--accent) 76%, var(--muted));
   opacity: 0.85;
 }
 
@@ -296,9 +435,12 @@
   gap: 0.3rem;
   min-width: 1.75rem;
   height: 1.75rem;
-  padding: 0 0.25rem;
+  padding: 0;
+  border: none;
   border-radius: 999px;
-  cursor: default;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
   outline: none;
   transition: background var(--dur-fast) var(--ease-out);
 }
@@ -325,7 +467,8 @@
 }
 
 .context-ring:hover,
-.context-ring:focus-visible {
+.context-ring:focus-visible,
+.context-ring.is-open {
   background: var(--surface-2);
 }
 
@@ -397,7 +540,8 @@
 }
 
 .context-ring:hover .context-ring-tip,
-.context-ring:focus-visible .context-ring-tip {
+.context-ring:focus-visible .context-ring-tip,
+.context-ring.is-open .context-ring-tip {
   opacity: 1;
   transform: translateY(0);
 }

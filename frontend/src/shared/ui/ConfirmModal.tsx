@@ -19,7 +19,7 @@ interface ConfirmOptions {
 
 interface NormalizedConfirmOptions {
   title: string;
-  eyebrow: string;
+  eyebrow?: string;
   message: string;
   confirmLabel: string;
   cancelLabel: string;
@@ -38,7 +38,7 @@ function normalizeConfirmOptions(
 
   return {
     title: raw.title,
-    eyebrow: raw.eyebrow?.trim() || "Подтверждение",
+    eyebrow: raw.eyebrow?.trim() || undefined,
     message: raw.message,
     confirmLabel:
       raw.confirmLabel?.trim() || (isDanger ? "Удалить" : "Подтвердить"),
@@ -129,7 +129,7 @@ function ConfirmDialog({ open, options, onConfirm, onCancel }: ConfirmDialogProp
       {({ titleId }) => (
         <div className="confirm-sheet" role="document">
           <header className="confirm-head">
-            <p className="confirm-eyebrow">{shown.eyebrow}</p>
+            {shown.eyebrow ? <p className="confirm-eyebrow">{shown.eyebrow}</p> : null}
             <h3 id={titleId} className="confirm-title">
               {shown.title}
             </h3>

@@ -27,6 +27,7 @@ import {
 } from "./garlandPhysics";
 import { dispatchSnowBurst } from "./snowEngine";
 import { useWinter } from "./useWinter";
+import "../../styles/winter.css";
 
 export type WinterGarlandProps = {
   streaming?: boolean;

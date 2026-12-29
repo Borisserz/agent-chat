@@ -1,6 +1,6 @@
 /** Compact minimalist attachment chip for staged composer files, messages, and admin archive. */
 
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { documentApi } from "../../api";
 import type { DocumentPublic } from "../../types/chat";
 import { IconRotateCcw, IconX } from "../ui/icons";
@@ -42,6 +42,11 @@ export const AttachmentChip = memo(function AttachmentChip({
     (status === "ready" && doc && isImageDocument(doc)
       ? documentApi.previewUrl(doc.id, "thumb")
       : null);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [thumbSrc]);
 
   const deletedAt = doc?.deleted_at ?? null;
   const deletedTitle = deletedAt
@@ -61,8 +66,14 @@ export const AttachmentChip = memo(function AttachmentChip({
 
   const innerContent = (
     <>
-      {thumbSrc ? (
-        <img className="doc-chip-thumb" src={thumbSrc} alt="" loading="lazy" />
+      {thumbSrc && !thumbFailed ? (
+        <img
+          className="doc-chip-thumb"
+          src={thumbSrc}
+          alt=""
+          loading="lazy"
+          onError={() => setThumbFailed(true)}
+        />
       ) : (
         <span className="doc-chip-ext">{formatLabel}</span>
       )}
@@ -72,7 +83,7 @@ export const AttachmentChip = memo(function AttachmentChip({
         </span>
         {statusText ? (
           <span
-            className={`doc-chip-meta${status === "error" || deletedAt ? " is-error" : ""}`}
+            className={`doc-chip-meta${status === "error" ? " is-error" : deletedAt ? " is-deleted" : ""}`}
             title={status === "error" ? statusText : deletedTitle}
           >
             {statusText}

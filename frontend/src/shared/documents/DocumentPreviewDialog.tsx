@@ -7,6 +7,7 @@ import { getErrorMessage, isAbortError } from "../../core/errors";
 import type { DocumentDetail, DocumentPublic } from "../../types/chat";
 import { MarkdownRenderer } from "../markdown";
 import type { ShowToast } from "../providers/ToastProvider";
+import { Badge } from "../ui/Badge";
 import { CopyButton } from "../ui/CopyButton";
 import { DialogShell } from "../ui/DialogShell";
 import {
@@ -131,47 +132,63 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
     return parseMarkdownFrontmatter(currentDetail.parsed_markdown);
   }, [currentDetail, isImage, previewMode]);
 
-  const headerActions = shown ? (
-    <>
-      {!isImage && currentDetail?.parsed_markdown ? (
-        <CopyButton
-          text={currentDetail.parsed_markdown}
-          label="Копировать"
-          copiedLabel="Скопировано"
-          revealLabel
-          className="doc-preview-head-btn"
-          title="Копировать текст"
-          onCopied={() => showToast?.("Текст документа скопирован", "ok", 2000)}
-        />
-      ) : null}
-      <a
-        className="doc-preview-head-btn is-reveal"
-        href={documentApi.downloadUrl(shown.id)}
-        download={shown.original_filename}
-        aria-label={`Скачать ${shown.original_filename}`}
-      >
-        <IconDownload size={14} />
-        <span className="btn-reveal-track">
-          <span className="btn-reveal-inner">Скачать</span>
-        </span>
-      </a>
-      {onDelete ? (
-        <button
-          type="button"
-          className="doc-preview-head-btn is-reveal is-danger"
-          disabled={deleting}
-          onClick={() => void handleDelete()}
-          aria-label={`Удалить ${shown.original_filename}`}
-        >
-          <IconTrash size={14} />
-          <span className="btn-reveal-track">
-            <span className="btn-reveal-inner">Удалить</span>
-          </span>
-        </button>
-      ) : null}
-      <span className="doc-preview-head-sep" aria-hidden="true" />
-    </>
-  ) : undefined;
+  const isDeletedUnreadable = Boolean(
+    shown?.deleted_at && (isImage ? imgStatus === "error" : Boolean(error)),
+  );
+  const copyText = !isImage ? currentDetail?.parsed_markdown || null : null;
+  const hasCopy = Boolean(copyText);
+  const hasDownload = Boolean(shown && !isDeletedUnreadable);
+  const hasDelete = Boolean(shown && onDelete && !shown.deleted_at);
+
+  const headerActions =
+    shown && (hasCopy || hasDownload || hasDelete) ? (
+      <>
+        {copyText ? (
+          <CopyButton
+            text={copyText}
+            label="Копировать"
+            copiedLabel="Скопировано"
+            revealLabel
+            className="doc-preview-head-btn"
+            title="Копировать текст"
+            onCopied={() => showToast?.("Текст документа скопирован", "ok", 2000)}
+          />
+        ) : null}
+        {hasDownload ? (
+          <a
+            className="doc-preview-head-btn is-reveal"
+            href={documentApi.downloadUrl(shown.id)}
+            download={shown.original_filename}
+            title={
+              shown.deleted_at
+                ? "Скачать из архива (доступно до плановой очистки)"
+                : undefined
+            }
+            aria-label={`Скачать ${shown.original_filename}`}
+          >
+            <IconDownload size={14} />
+            <span className="btn-reveal-track">
+              <span className="btn-reveal-inner">Скачать</span>
+            </span>
+          </a>
+        ) : null}
+        {onDelete && !shown.deleted_at ? (
+          <button
+            type="button"
+            className="doc-preview-head-btn is-reveal is-danger"
+            disabled={deleting}
+            onClick={() => void handleDelete()}
+            aria-label={`Удалить ${shown.original_filename}`}
+          >
+            <IconTrash size={14} />
+            <span className="btn-reveal-track">
+              <span className="btn-reveal-inner">Удалить</span>
+            </span>
+          </button>
+        ) : null}
+        <span className="doc-preview-head-sep" aria-hidden="true" />
+      </>
+    ) : undefined;
 
   return (
     <DialogShell
@@ -179,8 +196,9 @@ export function DocumentPreviewDialog({ doc, onClose, onDelete, showToast }: Pro
       onClose={onClose}
       initialFocusRef={closeButtonRef}
       closeButtonRef={closeButtonRef}
-      eyebrow={`${formatLabel || (isImage ? "IMG" : "Документ")}${shown?.deleted_at ? " · Удалён" : ""}`}
+      eyebrow={formatLabel || (isImage ? "IMG" : "Документ")}
       title={shown?.original_filename ?? "Файл"}
+      titleBadge={shown?.deleted_at ? <Badge tone="danger">Удалён</Badge> : undefined}
       headerActions={headerActions}
       size="lg"
       className={`doc-preview-dialog${isSpreadsheet ? " is-spreadsheet" : ""}`}

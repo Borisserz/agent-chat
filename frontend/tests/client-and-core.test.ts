@@ -7,7 +7,13 @@ import {
   apiStreamOrNoContent,
 } from "../src/api/client.ts";
 import { ApiError } from "../src/core/errors.ts";
-import { formatDateShort, formatDateTime, formatNumber, getInitials } from "../src/core/format.ts";
+import {
+  formatDateShort,
+  formatDateTime,
+  formatNumber,
+  formatUserRole,
+  getInitials,
+} from "../src/core/format.ts";
 import { escapeHtml } from "../src/core/sanitize.ts";
 import { readStorage, removeStorage, writeStorage } from "../src/core/storage.ts";
 
@@ -26,6 +32,12 @@ describe("core/format", () => {
     assert.equal(formatDateTime("not-a-date"), "—");
     assert.equal(formatDateShort(""), "—");
     assert.equal(formatDateShort("invalid"), "—");
+  });
+
+  it("localizes known user roles and falls back to the raw value", () => {
+    assert.equal(formatUserRole("admin"), "Администратор");
+    assert.equal(formatUserRole("user"), "Пользователь");
+    assert.equal(formatUserRole("auditor"), "auditor");
   });
 });
 

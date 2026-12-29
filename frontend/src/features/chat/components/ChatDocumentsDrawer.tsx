@@ -1,6 +1,6 @@
 /** Slide-over drawer listing all persistent documents active in the current chat context. */
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { documentApi } from "../../../api";
 import { useModalDialog } from "../../../shared/hooks/useModalDialog";
@@ -31,6 +31,28 @@ type Props = {
   onAddFiles: () => void;
 };
 
+function DrawerThumb({ src, formatLabel }: { src: string; formatLabel: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (failed) {
+    return <span className="doc-chip-ext">{formatLabel}</span>;
+  }
+
+  return (
+    <img
+      className="docs-drawer-thumb"
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export function ChatDocumentsDrawer({
   open,
   documents,
@@ -54,6 +76,7 @@ export function ChatDocumentsDrawer({
     () => summarizeDocumentContext(documents, maxContextTokens, maxVisionImages),
     [documents, maxContextTokens, maxVisionImages],
   );
+  const clampedPct = Math.max(0, Math.min(100, fillPct));
 
   if (!mounted || typeof document === "undefined") return null;
 
@@ -108,14 +131,18 @@ export function ChatDocumentsDrawer({
           >
             <div
               className={`docs-drawer-meter-fill is-${meterTone}`}
-              style={{ width: `${fillPct}%` }}
+              style={{ transform: `scaleX(${clampedPct / 100})` }}
             />
           </div>
+          <p className="docs-drawer-meter-note">
+            Окно контекста общее с историей диалога и резервом ответа
+          </p>
         </div>
 
         <div className="docs-drawer-list">
           {documents.map((doc) => {
             const isImage = isImageDocument(doc);
+            const formatLabel = formatDocFormatLabel(doc.ext || doc.original_filename);
             const outsideVisionWindow =
               isImage &&
               doc.status !== "parsing" &&
@@ -138,16 +165,12 @@ export function ChatDocumentsDrawer({
                   onClick={() => onPreview(doc)}
                 >
                   {isImage ? (
-                    <img
-                      className="docs-drawer-thumb"
+                    <DrawerThumb
                       src={documentApi.previewUrl(doc.id, "thumb")}
-                      alt=""
-                      loading="lazy"
+                      formatLabel={formatLabel}
                     />
                   ) : (
-                    <span className="doc-chip-ext">
-                      {formatDocFormatLabel(doc.ext || doc.original_filename)}
-                    </span>
+                    <span className="doc-chip-ext">{formatLabel}</span>
                   )}
                   <span className="docs-drawer-item-copy">
                     <span className="docs-drawer-item-name" title={doc.original_filename}>
@@ -187,8 +210,9 @@ export function ChatDocumentsDrawer({
                   <button
                     type="button"
                     className="docs-drawer-icon-btn is-danger"
+                    disabled={disabled}
                     onClick={() => void onDelete(doc)}
-                    title="Удалить из чата"
+                    title={disabled ? "Доступно после завершения ответа" : "Удалить из чата"}
                     aria-label={`Удалить ${doc.original_filename}`}
                   >
                     <IconTrash size={14} />

@@ -1,6 +1,6 @@
 /** Command-Dock chat transcript: memoized rows, O(n) prev-user lookup, inline EmptyState. */
 
-import { memo, useEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
 import { IconChevron, IconRotateCcw } from "../../../shared/ui/icons";
@@ -36,6 +36,25 @@ type RowProps = {
 
 const USER_COLLAPSE_LIMIT = 600;
 const FOCUS_HIGHLIGHT_MS = 1800;
+
+function PendingThinkingIndicator() {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <p className="agent-wait" role="status" aria-live="polite">
+      <span className="agent-wait-label">Думает…</span>
+      {elapsed >= 1 ? <span className="agent-wait-time">{elapsed} с</span> : null}
+    </p>
+  );
+}
 
 function UserMessageBody({ text }: { text: string }) {
   const segments = parseUserMessageSegments(text);
@@ -128,7 +147,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   <span className="msg-intent-head">
                     <IconChevron size={13} className="msg-intent-chev" />
                     <span className="msg-intent-label">
-                      Длинный запрос ({msg.text.length} симв.) · Показать полностью
+                      Длинный запрос ({msg.text.length} симв.) ·{" "}
+                      <span className="msg-intent-toggle-more">Показать полностью</span>
+                      <span className="msg-intent-toggle-less">Свернуть</span>
                     </span>
                   </span>
                   <span className="msg-intent-preview">{formatUserFoldPreview(msg.text)}</span>
@@ -165,7 +186,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         </div>
       ) : (
         <div className="msg-bot-stack">
-          {msg.pending && !hasText ? <p className="agent-wait">Думает…</p> : null}
+          {msg.pending && !hasText ? <PendingThinkingIndicator /> : null}
 
           {hasText ? (
             <MarkdownRenderer

@@ -180,7 +180,7 @@ export const SidebarFolder = memo(function SidebarFolder({
           </>
         )}
       </div>
-      <div className="hist-folder-body" aria-hidden={!open}>
+      <div className="hist-folder-body" aria-hidden={!open} inert={!open}>
         <div className="hist-folder-inner">
           <SidebarRowList items={items} className="hist-list" emptyLabel="Пусто" />
         </div>

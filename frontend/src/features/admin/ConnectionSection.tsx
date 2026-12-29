@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../api";
 import { getErrorMessage } from "../../core/errors";
 import { formatNumber } from "../../core/format";
+import { useToast } from "../../shared/providers/ToastProvider";
 import { Button } from "../../shared/ui/Button";
 import { useConfirm } from "../../shared/ui/ConfirmModal";
 import { IconPlus, IconTrash } from "../../shared/ui/icons";
@@ -16,7 +17,7 @@ import type {
   AdminSettings,
 } from "../../types/admin";
 import { MAX_MODEL_CONTEXT_WINDOW, parseContext, parseTemperature } from "./adminFormat";
-import { AdminEmptyState, DirtySaveBar } from "./AdminPrimitives";
+import { AdminEmptyState, AdminSearchInput, DirtySaveBar } from "./AdminPrimitives";
 import { useAdminSettings } from "./useAdminSettings";
 
 type Props = {
@@ -51,6 +52,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
   const [test, setTest] = useState<AdminModelTest | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const confirm = useConfirm();
+  const showToast = useToast();
   const hasHydratedRef = useRef(false);
   const isDirtyRef = useRef(false);
 
@@ -252,6 +254,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         await reload();
         onSaved?.();
       }
+      showToast("Окно контекста сохранено", "ok", 2000);
     } catch (err) {
       input.value = String(model.context_window);
       onError(getErrorMessage(err, "Не удалось сохранить окно контекста"));
@@ -280,6 +283,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         await reload();
         onSaved?.();
       }
+      showToast("Температура сохранена", "ok", 2000);
     } catch (err) {
       input.value = String(model.temperature);
       onError(getErrorMessage(err, "Не удалось сохранить температуру"));
@@ -354,6 +358,7 @@ export function ConnectionSection({ onError, onSaved }: Props) {
           <Input
             value={path}
             aria-invalid={Boolean(urlError)}
+            aria-describedby={urlError ? "admin-api-url-error" : undefined}
             onChange={(event) => {
               setPath(event.target.value);
               clearSavedNotice();
@@ -361,7 +366,9 @@ export function ConnectionSection({ onError, onSaved }: Props) {
             placeholder="https://openrouter.ai/api/v1"
           />
           {urlError ? (
-            <span className="admin-field-error">{urlError}</span>
+            <span id="admin-api-url-error" className="admin-field-error">
+              {urlError}
+            </span>
           ) : (
             <span className="admin-note">
               Любой OpenAI-совместимый API: OpenRouter, LM Studio, Ollama, vLLM.
@@ -485,6 +492,11 @@ export function ConnectionSection({ onError, onSaved }: Props) {
                     onClick={() => void removeModel(item)}
                     disabled={busy !== null || savedModels.length < 2}
                     aria-label={`Удалить ${item.name}`}
+                    title={
+                      savedModels.length < 2
+                        ? "Нельзя удалить единственную модель"
+                        : `Удалить ${item.name}`
+                    }
                   >
                     <IconTrash size={13} />
                   </button>
@@ -506,28 +518,37 @@ export function ConnectionSection({ onError, onSaved }: Props) {
         )}
 
         <div className="admin-saved-model-add">
-          <Input
-            value={draftName}
-            onChange={(event) => setDraftName(event.target.value)}
-            placeholder="provider/model-name"
-            aria-label="Имя новой модели"
-          />
-          <input
-            className="admin-days-input"
-            value={draftContext}
-            onChange={(event) => setDraftContext(event.target.value)}
-            inputMode="numeric"
-            aria-label="Окно контекста новой модели"
-            title="Окно контекста"
-          />
-          <input
-            className="admin-days-input"
-            value={draftTemperature}
-            onChange={(event) => setDraftTemperature(event.target.value)}
-            inputMode="decimal"
-            aria-label="Температура новой модели"
-            title="Температура"
-          />
+          <label className="admin-saved-model-add-field">
+            <span>Модель</span>
+            <Input
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              placeholder="provider/model-name"
+              aria-label="Имя новой модели"
+            />
+          </label>
+          <label className="admin-saved-model-add-field">
+            <span>Контекст</span>
+            <input
+              className="admin-days-input"
+              value={draftContext}
+              onChange={(event) => setDraftContext(event.target.value)}
+              inputMode="numeric"
+              aria-label="Окно контекста новой модели"
+              title="Окно контекста"
+            />
+          </label>
+          <label className="admin-saved-model-add-field">
+            <span>Температура</span>
+            <input
+              className="admin-days-input"
+              value={draftTemperature}
+              onChange={(event) => setDraftTemperature(event.target.value)}
+              inputMode="decimal"
+              aria-label="Температура новой модели"
+              title="Температура"
+            />
+          </label>
           <Button
             variant="secondary"
             size="sm"
@@ -584,12 +605,13 @@ export function ConnectionSection({ onError, onSaved }: Props) {
       {models.length > 0 ? (
         <div className="admin-models">
           <div className="admin-models-head">
-            <input
-              className="admin-search"
+            <AdminSearchInput
               value={modelQuery}
-              onChange={(event) => setModelQuery(event.target.value)}
+              onChange={setModelQuery}
               placeholder="Найти модель…"
-              aria-label="Поиск моделей"
+              ariaLabel="Поиск моделей"
+              clearLabel="Сбросить поиск"
+              compact
             />
             <span className="admin-count-pill">{visibleModels.length}</span>
           </div>

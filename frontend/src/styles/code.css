@@ -78,14 +78,14 @@
 
 .copy-btn.is-copied {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 12%, transparent);
-  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: color-mix(in oklch, var(--ok) 12%, transparent);
+  border-color: color-mix(in oklch, var(--ok) 28%, transparent);
 }
 
 .copy-btn.is-error {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+  border-color: color-mix(in oklch, var(--danger) 28%, transparent);
 }
 
 .copy-icon-slot {
@@ -224,7 +224,7 @@
 
 .md-code-tool.is-active {
   background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-color: color-mix(in oklch, var(--accent) 28%, transparent);
   color: var(--accent);
 }
 
@@ -353,8 +353,8 @@
   font-size: 0.875em;
   padding: 0.12em 0.38em;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
-  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  border: 1px solid color-mix(in oklch, var(--ink) 9%, transparent);
+  background: color-mix(in oklch, var(--ink) 5.5%, transparent);
   color: var(--ink);
   word-break: break-word;
 }
@@ -363,7 +363,7 @@
 .md-link {
   color: var(--link);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
+  text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent);
   text-underline-offset: 2px;
   transition: color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out);
 }
@@ -411,11 +411,11 @@
 }
 
 .md-block-copy-btn {
-  background: color-mix(in srgb, var(--sheet) 90%, transparent);
+  background: color-mix(in oklch, var(--sheet) 90%, transparent);
   border-color: var(--border);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 8%, transparent);
+  box-shadow: 0 1px 4px color-mix(in oklch, var(--ink) 8%, transparent);
 }
 
 @media (hover: none) {
@@ -518,7 +518,7 @@
   display: inline-block;
   min-width: 100%;
   color: var(--hl-add);
-  background: color-mix(in srgb, var(--hl-add) 12%, transparent);
+  background: color-mix(in oklch, var(--hl-add) 12%, transparent);
   border-radius: 2px;
 }
 
@@ -526,7 +526,7 @@
   display: inline-block;
   min-width: 100%;
   color: var(--hl-del);
-  background: color-mix(in srgb, var(--hl-del) 12%, transparent);
+  background: color-mix(in oklch, var(--hl-del) 12%, transparent);
   border-radius: 2px;
 }
 
@@ -544,9 +544,9 @@
   margin: 0.9rem 0;
   padding: 0.7rem 0.95rem;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--callout-color) 24%, var(--rule));
+  border: 1px solid color-mix(in oklch, var(--callout-color) 24%, var(--rule));
   border-left: 3px solid var(--callout-color);
-  background: color-mix(in srgb, var(--callout-color) 7%, var(--sheet));
+  background: color-mix(in oklch, var(--callout-color) 7%, var(--sheet));
   color: var(--ink-2);
 }
 
@@ -589,7 +589,7 @@
   overflow-x: auto;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-app) 55%, var(--sheet));
+  background: color-mix(in oklch, var(--bg-app) 55%, var(--sheet));
   color: var(--ink);
   font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif;
   font-size: 1.05rem;

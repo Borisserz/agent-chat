@@ -1,5 +1,6 @@
 /** Compact 40k circular context indicator with progressive disclosure (>=70%). */
 
+import { useEffect, useRef, useState } from "react";
 import { formatNumber } from "../../../core/format";
 import type { ContextEstimate } from "../lib/contextEstimate";
 
@@ -11,6 +12,29 @@ type Props = {
 };
 
 export function ContextRing({ estimate }: Props) {
+  const [tipOpen, setTipOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!tipOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && btnRef.current?.contains(target)) return;
+      setTipOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTipOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [tipOpen]);
+
   if (estimate.tokens === 0) return null;
 
   const offset = CIRCUMFERENCE * (1 - estimate.ratio);
@@ -22,11 +46,13 @@ export function ContextRing({ estimate }: Props) {
   const showInlinePct = estimate.percent >= 70;
 
   return (
-    <div
-      className={`context-ring is-${estimate.tone}${showInlinePct ? " has-pct" : ""}`}
-      tabIndex={0}
-      role="img"
+    <button
+      ref={btnRef}
+      type="button"
+      className={`context-ring is-${estimate.tone}${showInlinePct ? " has-pct" : ""}${tipOpen ? " is-open" : ""}`}
       aria-label={label}
+      aria-expanded={tipOpen}
+      onClick={() => setTipOpen((v) => !v)}
     >
       <svg
         width="20"
@@ -65,6 +91,6 @@ export function ContextRing({ estimate }: Props) {
           </span>
         ) : null}
       </span>
-    </div>
+    </button>
   );
 }

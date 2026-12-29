@@ -52,3 +52,9 @@ export function getInitials(name?: string | null, email?: string | null): string
   const cleanEmail = (email ?? "").trim();
   return (cleanEmail.slice(0, 2) || "?").toUpperCase();
 }
+
+export function formatUserRole(role: string): string {
+  if (role === "admin") return "Администратор";
+  if (role === "user") return "Пользователь";
+  return role;
+}

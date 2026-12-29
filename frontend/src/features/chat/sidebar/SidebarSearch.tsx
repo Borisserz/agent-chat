@@ -1,6 +1,7 @@
 /** Sidebar search input and highlighted server-side search results. */
 
 import { IconSearch, IconX } from "../../../shared/ui/icons";
+import { Skeleton } from "../../../shared/ui/Skeleton";
 import type { ChatSearchHit, HistoryItem } from "../../../types/chat";
 import { highlightMatch } from "./highlightMatch";
 
@@ -10,6 +11,7 @@ type Props = {
   hits: ChatSearchHit[];
   searching: boolean;
   error?: boolean;
+  onRetry?: () => void;
   maxLength: number;
   onOpenHistory: (item: HistoryItem, target?: { messageId?: string | null }) => void;
 };
@@ -61,13 +63,41 @@ export function SidebarSearchResults({
   hits,
   searching,
   error = false,
+  onRetry,
   onOpenHistory,
 }: Omit<Props, "onQueryChange" | "maxLength">) {
   if (searching) {
-    return <p className="sidebar-history-empty">Ищу…</p>;
+    return (
+      <div
+        className="hist-search-skeleton"
+        role="status"
+        aria-busy="true"
+        aria-label="Поиск по чатам"
+      >
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="hist-search-skeleton-row">
+            <Skeleton width={`${62 + ((idx * 15) % 24)}%`} height={12} radius={6} />
+            <Skeleton width={`${82 - ((idx * 11) % 22)}%`} height={10} radius={5} />
+          </div>
+        ))}
+      </div>
+    );
   }
   if (error) {
-    return <p className="sidebar-history-empty">Не удалось выполнить поиск</p>;
+    return (
+      <div className="hist-search-error" role="alert">
+        <p className="sidebar-history-empty">Не удалось выполнить поиск</p>
+        {onRetry ? (
+          <button
+            type="button"
+            className="hist-search-retry"
+            onClick={onRetry}
+          >
+            Повторить
+          </button>
+        ) : null}
+      </div>
+    );
   }
   if (hits.length === 0) {
     return <p className="sidebar-history-empty">Ничего не найдено</p>;

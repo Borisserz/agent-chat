@@ -76,6 +76,8 @@ export const SidebarRow = memo(function SidebarRow({
     onClose: closeMenu,
     menuRef,
     excludeRefs: [moreBtnRef],
+    triggerRef: moreBtnRef,
+    manageFocus: true,
     closeOnExternalScroll: true,
   });
 

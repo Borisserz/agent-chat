@@ -1,6 +1,6 @@
 /** Winter ambiance controls and live miniature SVG preview for Settings -> Appearance. */
 
-import { useId } from "react";
+import { useId, type KeyboardEvent } from "react";
 import type { SnowIntensity } from "../../core/winter";
 import { IconSnowflake } from "../../shared/ui/icons";
 import { useWinter } from "../../shared/winter/useWinter";
@@ -65,6 +65,42 @@ export function WinterSettingsCard() {
   const { winter, reducedMotion, setEnabled, setIntensity, setGarland, setSnowman } = useWinter();
   const garlandLabelId = useId();
   const snowmanLabelId = useId();
+
+  const handleIntensityKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!winter.enabled) return;
+    if (
+      event.key !== "ArrowRight" &&
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const currentIndex = Math.max(
+      0,
+      INTENSITY_OPTIONS.findIndex((option) => option.id === winter.intensity),
+    );
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % INTENSITY_OPTIONS.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + INTENSITY_OPTIONS.length) % INTENSITY_OPTIONS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = INTENSITY_OPTIONS.length - 1;
+    }
+    const nextOption = INTENSITY_OPTIONS[nextIndex];
+    if (!nextOption) return;
+    setIntensity(nextOption.id);
+    const radios = event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[role="radio"]:not(:disabled)',
+    );
+    radios[nextIndex]?.focus();
+  };
 
   return (
     <section className="winter-settings-card" aria-label="Зимнее оформление">
@@ -172,7 +208,12 @@ export function WinterSettingsCard() {
       <div className={`winter-settings-controls${winter.enabled ? "" : " is-disabled"}`}>
         <div className="winter-settings-row">
           <span className="winter-settings-label">Снегопад</span>
-          <div className="winter-seg" role="radiogroup" aria-label="Интенсивность снегопада">
+          <div
+            className="winter-seg"
+            role="radiogroup"
+            aria-label="Интенсивность снегопада"
+            onKeyDown={handleIntensityKeyDown}
+          >
             {INTENSITY_OPTIONS.map((option) => {
               const active = winter.intensity === option.id;
               return (
@@ -181,6 +222,7 @@ export function WinterSettingsCard() {
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active && winter.enabled ? 0 : -1}
                   disabled={!winter.enabled}
                   className={`winter-seg-btn${active ? " is-active" : ""}`}
                   onClick={() => setIntensity(option.id)}

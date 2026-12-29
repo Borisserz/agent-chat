@@ -219,6 +219,32 @@ describe("features/chat/lib/quoteText", () => {
     assert.equal(flipped.left, 268);
   });
 
+  it("prefers below placement when preferBelow is set and flips above near bottom edge", () => {
+    const containerRect = { top: 48, bottom: 700, left: 0, right: 390 };
+    const viewport = { width: 390, height: 800 };
+    const popoverSize = { width: 112, height: 30 };
+
+    const below = computeQuotePopoverCoords({
+      selectionRect: { top: 240, bottom: 260, left: 100, width: 100 },
+      containerRect,
+      viewport,
+      popoverSize,
+      preferBelow: true,
+    });
+    assert.equal(below.placement, "below");
+    assert.equal(below.top, 268);
+
+    const flippedAbove = computeQuotePopoverCoords({
+      selectionRect: { top: 740, bottom: 760, left: 100, width: 100 },
+      containerRect,
+      viewport,
+      popoverSize,
+      preferBelow: true,
+    });
+    assert.equal(flippedAbove.placement, "above");
+    assert.equal(flippedAbove.top, 702);
+  });
+
   it("parses user message blockquotes into styled quote and text segments", () => {
     assert.deepEqual(parseUserMessageSegments("Обычный текст\n\nВторой абзац"), [
       { kind: "text", text: "Обычный текст\n\nВторой абзац" },

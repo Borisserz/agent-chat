@@ -429,6 +429,7 @@ export const Sidebar = memo(function Sidebar({
               hits={search.hits}
               searching={search.searching}
               error={search.error}
+              onRetry={search.retry}
               onOpenHistory={chatHandlers.onOpenHistory}
             />
           ) : (

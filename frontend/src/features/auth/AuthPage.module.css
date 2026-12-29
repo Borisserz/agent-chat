@@ -155,12 +155,24 @@
   border-radius: var(--space-1);
 }
 
-.loadingWrap {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  font-size: 0.88rem;
+.loadingBrand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.loadingForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.loadingField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 @media (max-width: 767px) {

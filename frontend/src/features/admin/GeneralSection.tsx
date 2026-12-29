@@ -145,6 +145,7 @@ export function GeneralSection({ onError }: Props) {
             step={1}
             aria-label="Хранение архива чатов, дней"
             aria-invalid={Boolean(retention.error)}
+            aria-describedby={retention.error ? "admin-retention-error" : undefined}
             value={retentionDraft}
             onChange={(event) => {
               setRetentionDraft(event.target.value);
@@ -152,7 +153,7 @@ export function GeneralSection({ onError }: Props) {
             }}
           />
           {retention.error ? (
-            <div className="admin-field-error" role="alert">
+            <div id="admin-retention-error" className="admin-field-error" role="alert">
               {retention.error}
             </div>
           ) : null}

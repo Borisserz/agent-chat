@@ -535,7 +535,7 @@ describe("shared DocumentPreviewDialog & nested modal guardrails", () => {
       "utf8",
     );
     assert.match(dialogSource, /onDelete\?:\s*\(doc:\s*DocumentPublic\)\s*=>\s*Promise<boolean>/);
-    assert.match(dialogSource, /\{onDelete\s*\?\s*\(/);
+    assert.match(dialogSource, /\{onDelete\s*&&\s*!shown\.deleted_at\s*\?\s*\(/);
 
     const modalSource = readFileSync(
       resolve(FRONTEND_ROOT, "src/shared/hooks/useModalDialog.ts"),

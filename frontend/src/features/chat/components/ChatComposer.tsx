@@ -13,6 +13,8 @@ import { useFlipVertical } from "./useFlipVertical";
 type Props = {
   busy: boolean;
   canSend: boolean;
+  queuedTurn?: { draft: string; quote: string } | null;
+  canQueue?: boolean;
   chat: string;
   pendingQuote?: string;
   composedLength?: number;
@@ -34,6 +36,8 @@ type Props = {
   onRemoveAttachment: (localId: string) => void;
   onSend: () => void;
   onStop?: () => void;
+  onQueue?: () => void;
+  onCancelQueue?: () => void;
 };
 
 function isSingleFilenameOrUrl(text: string): boolean {
@@ -84,6 +88,8 @@ const ComposerAttachmentItem = memo(function ComposerAttachmentItem({
 export const ChatComposer = memo(function ChatComposer({
   busy,
   canSend,
+  queuedTurn = null,
+  canQueue = false,
   chat,
   pendingQuote,
   composedLength,
@@ -105,6 +111,8 @@ export const ChatComposer = memo(function ChatComposer({
   onRemoveAttachment,
   onSend,
   onStop,
+  onQueue,
+  onCancelQueue,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const pasteSeqRef = useRef(0);
@@ -141,6 +149,32 @@ export const ChatComposer = memo(function ChatComposer({
               ? `Сообщение длиннее ${maxLength} символов`
               : `${length} / ${maxLength}`}
           </p>
+        ) : null}
+        {queuedTurn ? (
+          <div className="composer-queue" role="status" aria-live="polite">
+            <div className="composer-queue-main">
+              <div className="composer-queue-head">
+                <span className="composer-queue-dot" aria-hidden="true" />
+                <span>Отправится после ответа</span>
+                {queuedTurn.quote ? (
+                  <span className="composer-queue-tag">цитата</span>
+                ) : null}
+              </div>
+              <span className="composer-queue-text" title={queuedTurn.draft}>
+                {queuedTurn.draft}
+              </span>
+            </div>
+            {onCancelQueue ? (
+              <button
+                type="button"
+                className="composer-queue-cancel"
+                onClick={onCancelQueue}
+                aria-label="Отменить отправку из очереди"
+              >
+                Отменить
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <div className={`composer${multiline ? " is-multiline" : ""}${hasQuote ? " has-quote" : ""}`}>
           {hasQuote ? (
@@ -199,7 +233,7 @@ export const ChatComposer = memo(function ChatComposer({
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Прикрепить файл или изображение"
-              title="Прикрепить файл или изображение"
+              title={busy ? "Доступно после завершения ответа" : "Прикрепить файл или изображение"}
             >
               <IconPaperclip size={17} />
             </button>
@@ -208,13 +242,17 @@ export const ChatComposer = memo(function ChatComposer({
               className="composer-input"
               rows={1}
               placeholder={
-                busy
-                  ? "Можно набрать следующий вопрос…"
-                  : hasQuote
-                    ? "Спросите о цитате…"
-                    : pendingAttachments.length > 0
-                      ? "Спросите про файл или отправьте…"
-                      : "Напишите сообщение…"
+                queuedTurn
+                  ? "Сообщение уже в очереди…"
+                  : busy
+                    ? canQueue
+                      ? "Enter — отправить после ответа…"
+                      : "Следующий вопрос — Enter поставит в очередь…"
+                    : hasQuote
+                      ? "Спросите о цитате…"
+                      : pendingAttachments.length > 0
+                        ? "Спросите про файл или отправьте…"
+                        : "Напишите сообщение…"
               }
               aria-label="Сообщение"
               value={chat}
@@ -276,11 +314,24 @@ export const ChatComposer = memo(function ChatComposer({
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (canSend) onSend();
+                  else if (busy && canQueue && onQueue) onQueue();
                 }
               }}
             />
             <div className="composer-actions">
               <ContextRing estimate={contextEstimate} />
+              {isStopMode && canQueue && onQueue ? (
+                <button
+                  type="button"
+                  className="composer-queue-btn"
+                  onClick={onQueue}
+                  aria-label="Отправить после ответа"
+                  title="Отправить после ответа (Enter)"
+                >
+                  <IconSend size={13} aria-hidden="true" />
+                  <span className="composer-queue-btn-label">В очередь</span>
+                </button>
+              ) : null}
               <div className={`composer-send-wrap${isStopMode ? " is-generating" : ""}`}>
                 {isStopMode ? (
                   <svg

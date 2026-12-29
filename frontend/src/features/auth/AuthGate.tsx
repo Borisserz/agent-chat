@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AUTH_EXPIRED_EVENT, authApi } from "../../api";
 import { FEATURES } from "../../core/config";
 import { ApiError } from "../../core/errors";
+import { Skeleton } from "../../shared/ui/Skeleton";
 import type { AuthUser } from "../../types/auth";
 import { AuthPage } from "./AuthPage";
 import styles from "./AuthPage.module.css";
@@ -101,9 +102,31 @@ export function AuthGate({ children }: AuthGateProps) {
 
   if (checking) {
     return (
-      <div className={styles.loadingWrap} role="status">
-        Проверяем сессию…
-      </div>
+      <main className={styles.page}>
+        <section
+          className={styles.card}
+          role="status"
+          aria-busy="true"
+          aria-label="Проверяем сессию"
+        >
+          <div className={styles.loadingBrand}>
+            <Skeleton width={30} height={30} radius={8} />
+            <Skeleton width="62%" height={20} radius={6} />
+            <Skeleton width="78%" height={13} radius={5} />
+          </div>
+          <div className={styles.loadingForm}>
+            <div className={styles.loadingField}>
+              <Skeleton width={44} height={12} radius={4} />
+              <Skeleton width="100%" height={42} radius={8} />
+            </div>
+            <div className={styles.loadingField}>
+              <Skeleton width={56} height={12} radius={4} />
+              <Skeleton width="100%" height={42} radius={8} />
+            </div>
+            <Skeleton width="100%" height={42} radius={8} />
+          </div>
+        </section>
+      </main>
     );
   }
 

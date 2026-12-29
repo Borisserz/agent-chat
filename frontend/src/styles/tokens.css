@@ -16,8 +16,8 @@
   /* Typography ink */
   --ink: #10131a;
   --ink-2: #2d3545;
-  --muted: #525c70;
-  --muted-2: #626d82;
+  --muted: #4b5568;
+  --muted-2: #586378;
 
   /* Surface elevation ramp */
   --bg-app: #f8f9fb;
@@ -77,7 +77,9 @@
     0 10px 26px rgba(16, 19, 26, 0.085);
 
   /* Radii & typography */
+  --radius-xs: 6px;
   --radius-sm: 10px;
+  --radius-md: 12px;
   --radius-lg: 16px;
 
   --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -107,6 +109,9 @@
 
   /* Z-index layering scale */
   --z-sidebar: 20;
+  --z-sticky-bar: 25;
+  --z-resizer: 30;
+  --z-overlay: 40;
   --z-scrim: 50;
   --z-drawer: 60;
   --z-menu: 1100;
@@ -133,8 +138,8 @@
   /* Typography ink */
   --ink: #f0f2f6;
   --ink-2: #c5ccd9;
-  --muted: #909aaf;
-  --muted-2: #7d889e;
+  --muted: #9aa4b8;
+  --muted-2: #8b96ac;
 
   /* Obsidian Graphite elevation ramp */
   --bg-app: #0c0d11;
@@ -210,6 +215,7 @@
     --dur-base: 0.01ms;
     --dur-exit: 0.01ms;
     --dur-slow: 0.01ms;
+    --ease-tactile: var(--ease-out);
   }
   *,
   *::before,

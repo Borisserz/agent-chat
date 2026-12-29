@@ -1,6 +1,6 @@
 /** Debounced server-side chat message search with AbortController and error state. */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { chatApi } from "../../../api";
 import { isAbortError } from "../../../core/errors";
 import type { ChatSearchHit } from "../../../types/chat";
@@ -10,7 +10,12 @@ export function useChatSearch() {
   const [hits, setHits] = useState<ChatSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const seqRef = useRef(0);
+
+  const retry = useCallback(() => {
+    setRetryTick((tick) => tick + 1);
+  }, []);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -49,7 +54,7 @@ export function useChatSearch() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, retryTick]);
 
-  return { query, setQuery, hits, searching, error };
+  return { query, setQuery, hits, searching, error, retry };
 }

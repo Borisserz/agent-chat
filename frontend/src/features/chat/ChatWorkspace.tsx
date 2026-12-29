@@ -185,6 +185,11 @@ export function ChatWorkspace({
     [workspace.setPendingQuote, focusComposerEnd],
   );
 
+  const handleCancelQueue = useCallback(() => {
+    workspace.cancelQueuedTurn();
+    focusComposerEnd();
+  }, [workspace.cancelQueuedTurn, focusComposerEnd]);
+
   const handleFindJump = useCallback(
     (messageId: string | null, needsPulse: boolean) => {
       stickBottom.current = false;
@@ -491,6 +496,8 @@ export function ChatWorkspace({
               <ChatComposer
                 busy={workspace.composerBusy}
                 canSend={workspace.canSend}
+                queuedTurn={workspace.queuedTurn}
+                canQueue={workspace.canQueue}
                 chat={workspace.draft}
                 pendingQuote={workspace.pendingQuote}
                 composedLength={workspace.composedLength}
@@ -512,6 +519,8 @@ export function ChatWorkspace({
                 onRemoveAttachment={handleRemoveAttachment}
                 onSend={workspace.send}
                 onStop={workspace.stopActive}
+                onQueue={workspace.queueCurrentDraft}
+                onCancelQueue={handleCancelQueue}
               />
 
               {!isEmptyHome ? (

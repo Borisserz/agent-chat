@@ -40,6 +40,8 @@ export type SendMessageOptions = {
   onUsage?: (chatId: string, tokens: number) => void;
 };
 
+export type TurnFinishOutcome = "done" | "aborted" | "error";
+
 export type ChatStreamStoreDeps = {
   api: ChatStreamApi;
   readStream: (response: Response, onEvent: (event: ChatStreamEvent) => void) => Promise<void>;
@@ -52,6 +54,7 @@ export type ChatStreamStoreDeps = {
   refreshHistory: () => Promise<unknown>;
   getMessageMaxLength: () => number;
   showToast: (message: string, tone?: "default" | "warn", durationMs?: number) => void;
+  onTurnFinished?: (chatId: string, outcome: TurnFinishOutcome) => void;
 };
 
 function clearStreamingFlags(msgs: ChatMsg[]): ChatMsg[] {
@@ -165,6 +168,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
     }
 
     let sawTerminal = false;
+    let outcome: TurnFinishOutcome = "error";
     try {
       await deps.readStream(response, (event) => {
         if (event.type === "message" && event.content) {
@@ -198,10 +202,12 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
         pending: false,
         streaming: false,
       });
+      outcome = "done";
       deps.persistChatTurn(chatId);
     } catch (err) {
       pacer.stop(false);
       if (isAbortError(err)) {
+        outcome = "aborted";
         await syncAfterAbort(chatId, controller, current);
       } else if (isCurrentRun(chatId, controller)) {
         const isInterrupted =
@@ -221,6 +227,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
               lastSynced.text.trim()
             ) {
               applyChatMsgs(chatId, withGeneratingState(synced, false));
+              outcome = "done";
               deps.persistChatTurn(chatId);
               return;
             }
@@ -243,6 +250,9 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
       controller.signal.removeEventListener("abort", onAbort);
       pacer.stop(false);
       cleanupRun(chatId, controller);
+      if (!detached.has(controller)) {
+        deps.onTurnFinished?.(chatId, outcome);
+      }
     }
   };
 

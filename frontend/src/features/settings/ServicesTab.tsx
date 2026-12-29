@@ -101,7 +101,6 @@ export function ServicesTab({
       <ul className="desk-health-list settings-services-card">
         {probes.map((probe) => (
           <li key={probe.id} className="desk-health-row">
-            <span className={`desk-health-dot is-${probe.status}`} aria-hidden="true" />
             <span className="desk-health-label">{probe.label}</span>
             <Badge tone={PROBE_META[probe.status].tone} dot>
               {PROBE_META[probe.status].label}

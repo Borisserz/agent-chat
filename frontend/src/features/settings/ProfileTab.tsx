@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AUTH_EXPIRED_EVENT, authApi } from "../../api";
 import { ApiError, getErrorMessage } from "../../core/errors";
-import { getInitials } from "../../core/format";
+import { formatUserRole, getInitials } from "../../core/format";
 import { useToast } from "../../shared/providers/ToastProvider";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
@@ -74,8 +74,8 @@ export function ProfileTab({ currentUser }: ProfileTabProps) {
             <strong>{currentUser.name}</strong>
             <span>{currentUser.email}</span>
           </div>
-          <Badge tone={currentUser.role === "admin" ? "accent" : "neutral"} mono>
-            {currentUser.role}
+          <Badge tone={currentUser.role === "admin" ? "accent" : "neutral"}>
+            {formatUserRole(currentUser.role)}
           </Badge>
         </div>
         <dl className="settings-account-list settings-profile-rows">
@@ -89,7 +89,7 @@ export function ProfileTab({ currentUser }: ProfileTabProps) {
           </div>
           <div className="settings-account-row">
             <dt>Роль</dt>
-            <dd>{currentUser.role === "admin" ? "Администратор" : "Пользователь"}</dd>
+            <dd>{formatUserRole(currentUser.role)}</dd>
           </div>
         </dl>
         <div className="settings-profile-security">

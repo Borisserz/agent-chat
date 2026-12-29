@@ -1,12 +1,12 @@
 /* Floating in-thread find pill pinned top-right of .desk + CSS Custom Highlight styles. */
 
 :global(::highlight(thread-find)) {
-  background-color: color-mix(in srgb, var(--warn) 28%, transparent);
+  background-color: color-mix(in oklch, var(--warn) 28%, transparent);
   color: inherit;
 }
 
 :global(::highlight(thread-find-active)) {
-  background-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background-color: color-mix(in oklch, var(--accent) 44%, transparent);
   color: inherit;
 }
 
@@ -14,7 +14,7 @@
   position: absolute;
   top: 0.65rem;
   right: 0.85rem;
-  z-index: 25;
+  z-index: var(--z-sticky-bar);
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -23,9 +23,7 @@
   padding: 0 0.32rem 0 0.62rem;
   border-radius: 11px;
   border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--sheet) 94%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--sheet);
   color: var(--ink);
   box-shadow: var(--inset-highlight, none), var(--shadow-card);
   animation: find-bar-in var(--dur-fast) var(--ease-out) both;
@@ -36,7 +34,7 @@
 }
 
 .bar:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--border-strong));
+  border-color: color-mix(in oklch, var(--accent) 52%, var(--border-strong));
   box-shadow: var(--inset-highlight, none), var(--shadow-sheet-focus);
 }
 

@@ -1,4 +1,4 @@
-/* Winter ambiance styles: canopy sheen, snow canvas, garland, snowman, and settings card (eager). */
+/* Winter ambiance styles: canopy sheen, snow canvas, garland, and snowman (lazy-loaded). */
 
 /* ——— Atmospheric canopy & frosted composer sheen ——— */
 
@@ -43,20 +43,20 @@
 }
 
 :root[data-winter="on"] .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  border-color: color-mix(in oklch, var(--accent) 42%, var(--border-strong));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     var(--shadow-sheet-focus),
-    0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 0 0 1px color-mix(in oklch, var(--accent) 28%, transparent),
     0 0 22px -6px rgba(107, 155, 245, 0.24);
 }
 
 :root[data-theme="dark"][data-winter="on"] .composer:focus-within {
-  border-color: color-mix(in srgb, #a8c9ff 40%, var(--border-strong));
+  border-color: color-mix(in oklch, #a8c9ff 40%, var(--border-strong));
   box-shadow:
     inset 0 1px 0 rgba(214, 232, 255, 0.18),
     var(--shadow-sheet-focus),
-    0 0 0 1px color-mix(in srgb, #93bfff 32%, transparent),
+    0 0 0 1px color-mix(in oklch, #93bfff 32%, transparent),
     0 0 26px -6px rgba(107, 155, 245, 0.28);
 }
 
@@ -92,7 +92,7 @@
   background: linear-gradient(
     180deg,
     var(--bg-app) 0%,
-    color-mix(in srgb, var(--bg-app) 76%, transparent) 46%,
+    color-mix(in oklch, var(--bg-app) 76%, transparent) 46%,
     transparent 100%
   );
 }
@@ -366,7 +366,7 @@
   stroke: var(--accent);
   stroke-width: 1.5;
   rx: 6;
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 45%, transparent));
+  filter: drop-shadow(0 0 3px color-mix(in oklch, var(--accent) 45%, transparent));
 }
 
 @keyframes winter-garland-twinkle {
@@ -382,10 +382,12 @@
 @keyframes winter-garland-stream {
   0%,
   100% {
-    filter: brightness(1);
+    opacity: 0.78;
+    transform: scale(1);
   }
   42% {
-    filter: brightness(1.32) drop-shadow(0 0 9px #6b9bf5);
+    opacity: 1;
+    transform: scale(1.07);
   }
 }
 
@@ -395,6 +397,8 @@
 }
 
 .winter-garland.is-streaming:not(.is-reduced-motion) .winter-garland-bulb-anchor .winter-garland-bulb:not(.is-off) .winter-garland-glass {
+  transform-box: fill-box;
+  transform-origin: center;
   animation: winter-garland-stream 1.85s ease-in-out infinite;
   animation-delay: calc(var(--bulb-i, 0) * 0.11s);
 }
@@ -906,388 +910,6 @@
   animation-delay: -1.04s;
 }
 
-/* ——— Settings -> Appearance: WinterSettingsCard (eagerly loaded, zero admin.css dep) ——— */
-
-.winter-settings-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  padding: 1.05rem 1.15rem;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-app) 45%, var(--sheet));
-}
-
-.winter-settings-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.9rem;
-}
-
-.winter-settings-head-main {
-  display: flex;
-  align-items: center;
-  gap: 0.72rem;
-  min-width: 0;
-}
-
-.winter-settings-icon {
-  display: grid;
-  place-items: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-  background: var(--accent-soft);
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.winter-settings-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.winter-settings-copy strong {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.25;
-}
-
-.winter-settings-copy small {
-  font-size: 0.76rem;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-/* Switch toggle */
-.winter-switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 2.35rem;
-  height: 1.32rem;
-  padding: 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--surface-3);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
-}
-
-.winter-switch.is-on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.winter-switch-thumb {
-  width: 0.95rem;
-  height: 0.95rem;
-  border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(16, 19, 26, 0.22);
-  transform: translateX(0);
-  transition: transform var(--dur-fast) var(--ease-tactile);
-}
-
-.winter-switch.is-on .winter-switch-thumb {
-  background: var(--on-accent);
-  transform: translateX(1.02rem);
-}
-
-.winter-switch:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-/* Live miniature visual preview */
-.winter-settings-preview {
-  position: relative;
-  width: 100%;
-  height: 88px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse 92% 62% at 50% -18%, rgba(36, 86, 198, 0.14), transparent 72%),
-    linear-gradient(180deg, #eff4fc 0%, #f8f9fb 100%);
-  transition: opacity var(--dur-base) var(--ease-out);
-}
-
-:root[data-theme="dark"] .winter-settings-preview {
-  background:
-    radial-gradient(ellipse 92% 64% at 50% -18%, rgba(107, 155, 245, 0.22), transparent 70%),
-    linear-gradient(180deg, #101420 0%, #0c0d11 100%);
-}
-
-.winter-settings-preview.is-off {
-  opacity: 0.56;
-}
-
-.winter-preview-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.winter-preview-ui {
-  fill: color-mix(in srgb, var(--ink) 14%, transparent);
-}
-
-.winter-preview-ui.is-muted {
-  fill: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-
-.winter-preview-flake {
-  fill: #6e8ec4;
-  opacity: 0.62;
-}
-
-.winter-preview-flake.is-near {
-  fill: #4f74b8;
-  opacity: 0.85;
-}
-
-:root[data-theme="dark"] .winter-preview-flake {
-  fill: #cfe0ff;
-  opacity: 0.58;
-}
-
-:root[data-theme="dark"] .winter-preview-flake.is-near {
-  fill: #f0f6ff;
-  opacity: 0.9;
-}
-
-.winter-preview-wind line {
-  stroke: rgba(79, 116, 184, 0.42);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-
-:root[data-theme="dark"] .winter-preview-wind line {
-  stroke: rgba(196, 219, 255, 0.34);
-}
-
-.winter-preview-wire {
-  stroke: #4c5b75;
-  stroke-width: 1.25;
-  opacity: 0.75;
-}
-
-:root[data-theme="dark"] .winter-preview-wire {
-  stroke: #56688a;
-  opacity: 0.88;
-}
-
-.winter-preview-socket {
-  fill: #3d4b63;
-}
-
-:root[data-theme="dark"] .winter-preview-socket {
-  fill: #6a7c9c;
-}
-
-.winter-preview-bulb.is-amber {
-  fill: #e8a43b;
-}
-
-.winter-preview-bulb.is-cobalt {
-  fill: #3e74db;
-}
-
-.winter-preview-bulb.is-pearl {
-  fill: #dce7f8;
-  stroke: #7a94bd;
-  stroke-width: 0.6;
-}
-
-.winter-preview-bulb.is-mint {
-  fill: #2db886;
-}
-
-.winter-preview-bulb.is-cranberry {
-  fill: #dd585b;
-}
-
-:root[data-theme="dark"] .winter-preview-bulb.is-amber {
-  fill: #f6c478;
-}
-
-:root[data-theme="dark"] .winter-preview-bulb.is-cobalt {
-  fill: #6b9bf5;
-}
-
-:root[data-theme="dark"] .winter-preview-bulb.is-pearl {
-  fill: #e8f1ff;
-  stroke: none;
-}
-
-:root[data-theme="dark"] .winter-preview-bulb.is-mint {
-  fill: #6ee7b7;
-}
-
-:root[data-theme="dark"] .winter-preview-bulb.is-cranberry {
-  fill: #f28482;
-}
-
-.winter-preview-mound {
-  fill: #d4e2f3;
-  stroke: #86a0c4;
-  stroke-width: 0.7;
-}
-
-.winter-preview-snow-body {
-  fill: #f5f8fd;
-  stroke: #7f99be;
-  stroke-width: 0.85;
-}
-
-:root[data-theme="dark"] .winter-preview-mound {
-  fill: #7d96ba;
-  stroke: rgba(186, 214, 255, 0.45);
-}
-
-:root[data-theme="dark"] .winter-preview-snow-body {
-  fill: #e4edf9;
-  stroke: rgba(186, 214, 255, 0.55);
-}
-
-.winter-preview-beanie {
-  fill: #2a5dcc;
-}
-
-.winter-preview-pom {
-  fill: #dce8ff;
-  stroke: #5679b8;
-  stroke-width: 0.5;
-}
-
-.winter-preview-scarf {
-  fill: #b03246;
-}
-
-.winter-preview-eye {
-  fill: #1b2230;
-}
-
-.winter-preview-carrot {
-  fill: #f06c1f;
-}
-
-/* Controls list */
-.winter-settings-controls {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--rule);
-  padding-top: 0.2rem;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-
-.winter-settings-controls.is-disabled {
-  opacity: 0.52;
-}
-
-.winter-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  min-height: 2.5rem;
-  padding: 0.42rem 0;
-}
-
-.winter-settings-row + .winter-settings-row {
-  border-top: 1px solid var(--rule);
-}
-
-.winter-settings-label {
-  font-size: 0.84rem;
-  font-weight: 500;
-  color: var(--ink);
-}
-
-/* Segmented control */
-.winter-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-}
-
-.winter-seg-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.76rem;
-  font-weight: 500;
-  padding: 0.26rem 0.62rem;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
-}
-
-.winter-seg-btn:hover:not(:disabled) {
-  color: var(--ink);
-}
-
-.winter-seg-btn.is-active {
-  background: var(--sheet);
-  border-color: var(--border);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(16, 19, 26, 0.08);
-}
-
-:root[data-theme="dark"] .winter-seg-btn.is-active {
-  background: var(--surface-3);
-  border-color: var(--border-strong);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-}
-
-.winter-seg-btn:disabled {
-  cursor: not-allowed;
-}
-
-.winter-settings-note {
-  margin: 0;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--rule);
-  font-size: 0.75rem;
-  line-height: 1.4;
-  color: var(--muted);
-}
-
-@media (max-width: 560px) {
-  .winter-settings-row {
-    flex-wrap: wrap;
-  }
-
-  .winter-seg {
-    width: 100%;
-  }
-
-  .winter-seg-btn {
-    flex: 1;
-    text-align: center;
-  }
-}
-
 /* ——— Reduced Motion Accessibility ——— */
 
 @media (prefers-reduced-motion: reduce) {
@@ -1303,6 +925,7 @@
   .winter-snowman .winter-snowman-arm-left,
   .winter-snowman .winter-snowman-arm-right,
   .winter-snowman .winter-snowman-companion,
+  .winter-snowman .winter-snowman-poof,
   .winter-snowman .winter-snowman-orbit-star {
     animation: none !important;
   }

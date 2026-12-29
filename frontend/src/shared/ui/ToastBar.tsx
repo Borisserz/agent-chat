@@ -45,6 +45,12 @@ export function ToastBar({
       role={isAlert ? "alert" : "status"}
       onMouseEnter={onPause}
       onMouseLeave={onResume}
+      onFocus={onPause}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          onResume?.();
+        }
+      }}
     >
       {shown.tone === "ok" ? (
         <IconCheck size={15} className="app-toast-ico" />

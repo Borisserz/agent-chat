@@ -13,8 +13,41 @@ import {
   type SnowWorld,
 } from "./snowEngine";
 import { useWinter } from "./useWinter";
+import "../../styles/winter.css";
 
 const MAX_DPR = 2;
+const HALO_SPRITE_SIZE = 64;
+const haloSpriteCache = new Map<string, HTMLCanvasElement | null>();
+
+function getHaloSprite(color: string): HTMLCanvasElement | null {
+  if (haloSpriteCache.has(color)) {
+    return haloSpriteCache.get(color) ?? null;
+  }
+  if (typeof document === "undefined") return null;
+  try {
+    const sprite = document.createElement("canvas");
+    sprite.width = HALO_SPRITE_SIZE;
+    sprite.height = HALO_SPRITE_SIZE;
+    const sctx = sprite.getContext("2d");
+    if (!sctx) {
+      haloSpriteCache.set(color, null);
+      return null;
+    }
+    const half = HALO_SPRITE_SIZE / 2;
+    const grad = sctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, "rgba(184, 212, 255, 0)");
+    sctx.fillStyle = grad;
+    sctx.beginPath();
+    sctx.arc(half, half, half, 0, Math.PI * 2);
+    sctx.fill();
+    haloSpriteCache.set(color, sprite);
+    return sprite;
+  } catch {
+    haloSpriteCache.set(color, null);
+    return null;
+  }
+}
 
 function isDarkTheme(): boolean {
   if (typeof document === "undefined") return false;
@@ -140,23 +173,12 @@ function renderWorld(
     // Depth 2: crisp rotating 6-branch geometric crystal (softened behind chat text).
     const crystalRadius = isChat ? radius * 0.86 : radius * 0.94;
     if (dark) {
-      ctx.save();
-      ctx.globalAlpha = flake.alpha * (isChat ? 0.08 : 0.18);
-      const halo = ctx.createRadialGradient(
-        flake.x,
-        flake.y,
-        0,
-        flake.x,
-        flake.y,
-        crystalRadius * 1.85,
-      );
-      halo.addColorStop(0, coolTint ? "#b8d4ff" : "#eef4ff");
-      halo.addColorStop(1, "rgba(184, 212, 255, 0)");
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(flake.x, flake.y, crystalRadius * 1.85, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const sprite = getHaloSprite(coolTint ? "#b8d4ff" : "#eef4ff");
+      if (sprite) {
+        const haloR = crystalRadius * 1.85;
+        ctx.globalAlpha = flake.alpha * (isChat ? 0.08 : 0.18);
+        ctx.drawImage(sprite, flake.x - haloR, flake.y - haloR, haloR * 2, haloR * 2);
+      }
 
       ctx.globalAlpha = flake.alpha * (isChat ? 0.42 : 0.72);
       drawCrystal(

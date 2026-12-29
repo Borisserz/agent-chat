@@ -16,9 +16,7 @@
   padding: 0 0.68rem 0 0.56rem;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--sheet) 94%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--sheet);
   color: var(--ink);
   font-size: 0.78rem;
   font-weight: 550;
@@ -38,7 +36,7 @@
 
 .button:hover {
   background: var(--surface-2);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  border-color: color-mix(in oklch, var(--accent) 42%, var(--border-strong));
   color: var(--ink);
 }
 

@@ -153,7 +153,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
         ) : null}
 
         {error ? (
-          <div className={styles.error} role="alert">
+          <div id="auth-error" className={styles.error} role="alert">
             {error}
           </div>
         ) : null}
@@ -171,6 +171,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
                 autoComplete="name"
                 maxLength={NAME_MAX_LENGTH}
                 aria-invalid={invalidField === "name"}
+                aria-describedby={error && invalidField === "name" ? "auth-error" : undefined}
                 className={styles.input}
                 placeholder="Иван Иванов"
                 value={name}
@@ -197,6 +198,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
               autoCorrect="off"
               spellCheck={false}
               aria-invalid={invalidField === "email"}
+              aria-describedby={error && invalidField === "email" ? "auth-error" : undefined}
               className={styles.input}
               placeholder="name@example.com"
               value={email}
@@ -219,6 +221,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
               autoComplete={isSignup ? "new-password" : "current-password"}
               maxLength={PASSWORD_MAX_LENGTH}
               aria-invalid={invalidField === "password"}
+              aria-describedby={error && invalidField === "password" ? "auth-error" : undefined}
               className={styles.input}
               placeholder={isSignup ? "Минимум 8 символов" : "Введите пароль"}
               value={password}
@@ -242,6 +245,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
                 autoComplete="new-password"
                 maxLength={PASSWORD_MAX_LENGTH}
                 aria-invalid={invalidField === "confirmPassword"}
+                aria-describedby={error && invalidField === "confirmPassword" ? "auth-error" : undefined}
                 className={styles.input}
                 placeholder="Повторите пароль"
                 value={confirmPassword}

@@ -50,6 +50,7 @@ export function ArchiveChatsTable({
 }: Props) {
   const activeCount = chats.filter((c) => !c.deleted_at).length;
   const archivedCount = chats.length - activeCount;
+  const rowActionBusy = Boolean(restoringId || deletingId);
 
   return (
     <div className="admin-drill">
@@ -142,8 +143,9 @@ export function ArchiveChatsTable({
                         <span
                           className="admin-chat-files-pill"
                           title={formatFilesCountRu(chat.document_count!)}
+                          aria-label={formatFilesCountRu(chat.document_count!)}
                         >
-                          <IconPaperclip size={11} />
+                          <IconPaperclip size={11} aria-hidden="true" />
                           <span>{chat.document_count}</span>
                         </span>
                       ) : null}
@@ -162,7 +164,13 @@ export function ArchiveChatsTable({
                           type="button"
                           className="admin-row-btn"
                           onClick={() => onRestore(chat.id)}
-                          disabled={restoringId === chat.id || deletingId === chat.id}
+                          disabled={rowActionBusy}
+                          aria-busy={restoringId === chat.id}
+                          aria-label={
+                            restoringId === chat.id
+                              ? `Восстановление чата «${chat.title}»`
+                              : `Восстановить чат «${chat.title}»`
+                          }
                         >
                           {restoringId === chat.id ? "…" : "Восстановить"}
                         </button>
@@ -171,8 +179,13 @@ export function ArchiveChatsTable({
                         type="button"
                         className="admin-row-btn is-danger"
                         onClick={() => onDelete(chat)}
-                        disabled={restoringId === chat.id || deletingId === chat.id}
-                        aria-label={`Удалить чат «${chat.title}»`}
+                        disabled={rowActionBusy}
+                        aria-busy={deletingId === chat.id}
+                        aria-label={
+                          deletingId === chat.id
+                            ? `Удаление чата «${chat.title}»`
+                            : `Удалить чат «${chat.title}»`
+                        }
                       >
                         {deletingId === chat.id ? "…" : "Удалить"}
                       </button>

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { dispatchSnowBurst } from "./snowEngine";
 import { useWinter } from "./useWinter";
+import "../../styles/winter.css";
 
 type SnowmanOutfit = "beanie" | "tophat" | "earmuffs" | "lantern";
 type FamilyCount = 1 | 2 | 3;

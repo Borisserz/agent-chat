@@ -33,6 +33,13 @@ import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
 import { useChatHistory } from "./useChatHistory";
 import { useChatSession } from "./useChatSession";
+import type { TurnFinishOutcome } from "../lib/chatStreamStore";
+
+export type QueuedTurn = {
+  chatId: string;
+  draft: string;
+  quote: string;
+};
 
 export function useChatWorkspace(userId: string | null) {
   const { config } = useAppConfig();
@@ -51,6 +58,10 @@ export function useChatWorkspace(userId: string | null) {
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
+  const [queuedByChat, setQueuedByChat] = useState<Record<string, QueuedTurn>>({});
+  const queuedByChatRef = useRef(queuedByChat);
+  queuedByChatRef.current = queuedByChat;
+  const [pendingQueuedSend, setPendingQueuedSend] = useState<QueuedTurn | null>(null);
   const lastUserIdRef = useRef<string | null | undefined>(undefined);
   const prevBusyStateRef = useRef<{ chatId: string | null; busy: boolean }>({
     chatId: null,
@@ -188,6 +199,46 @@ export function useChatWorkspace(userId: string | null) {
     onDocumentRemoved: handleDocumentRemovedFromMsgs,
   });
 
+  const restoreQueuedToDraft = useCallback(
+    (chatId: string, queued: QueuedTurn) => {
+      if (activeChatIdRef.current === chatId) {
+        if (draftRef.current.trim() === "" && pendingQuoteRef.current === "") {
+          setDraft(queued.draft);
+          if (queued.quote) setPendingQuote(queued.quote);
+        }
+        return;
+      }
+      if (loadChatDraft(chatId, { userId }).trim() === "") {
+        saveChatDraft(chatId, queued.draft, { userId });
+        if (queued.quote) saveChatQuote(chatId, queued.quote, { userId });
+      }
+    },
+    [activeChatIdRef, setDraft, setPendingQuote, userId],
+  );
+
+  const handleTurnFinished = useCallback(
+    (chatId: string, outcome: TurnFinishOutcome) => {
+      const queued = queuedByChatRef.current[chatId];
+      if (!queued) return;
+      const next = { ...queuedByChatRef.current };
+      delete next[chatId];
+      queuedByChatRef.current = next;
+      setQueuedByChat(next);
+
+      if (outcome === "done" && activeChatIdRef.current === chatId) {
+        setPendingQueuedSend(queued);
+        return;
+      }
+      restoreQueuedToDraft(chatId, queued);
+      if (outcome === "done") {
+        showToast("Ответ готов — отложенный вопрос сохранён в черновике", "default", 3200);
+      } else if (outcome === "error") {
+        showToast("Отправка из очереди отменена из-за ошибки ответа", "warn", 3200);
+      }
+    },
+    [activeChatIdRef, restoreQueuedToDraft, showToast],
+  );
+
   const session = useChatSession({
     msgs: history.msgs,
     setMsgs: history.setMsgs,
@@ -199,6 +250,7 @@ export function useChatWorkspace(userId: string | null) {
     setChat: setDraft,
     config,
     showToast,
+    onTurnFinished: handleTurnFinished,
   });
   isChatBusyRef.current = session.isChatBusy;
 
@@ -287,6 +339,9 @@ export function useChatWorkspace(userId: string | null) {
       setPendingQuoteState(loadedQuote);
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
+      queuedByChatRef.current = {};
+      setQueuedByChat({});
+      setPendingQueuedSend(null);
     }
 
     void Promise.all([chatApi.list(), folderApi.list()])
@@ -317,6 +372,13 @@ export function useChatWorkspace(userId: string | null) {
       session.detach(deletedChatId);
       clearChatDraft(deletedChatId, { userId });
       clearChatQuote(deletedChatId, { userId });
+      if (queuedByChatRef.current[deletedChatId]) {
+        const next = { ...queuedByChatRef.current };
+        delete next[deletedChatId];
+        queuedByChatRef.current = next;
+        setQueuedByChat(next);
+      }
+      setPendingQueuedSend((prev) => (prev?.chatId === deletedChatId ? null : prev));
       if (wasActive) {
         workspaceSwitchGenRef.current += 1;
         ensureChatPromiseRef.current = null;
@@ -411,6 +473,7 @@ export function useChatWorkspace(userId: string | null) {
     return buildContextEstimate(chatTokens, modelContextWindow, documentTokens);
   }, [historyTokens, composedMessage, contextTokens, modelContextWindow, documentTokens]);
 
+  const queuedTurn = history.activeChatId ? queuedByChat[history.activeChatId] ?? null : null;
   const overLimit = composedLength > config.message_max_length;
   const canSend =
     !composerBusy &&
@@ -418,6 +481,15 @@ export function useChatWorkspace(userId: string | null) {
     !documents.hasUploading &&
     !overLimit &&
     (draft.trim().length > 0 || documents.readyPending.length > 0);
+  const canQueue =
+    composerBusy &&
+    Boolean(history.activeChatId) &&
+    !creatingChat &&
+    !documents.hasUploading &&
+    documents.readyPending.length === 0 &&
+    !overLimit &&
+    !queuedTurn &&
+    draft.trim().length > 0;
 
   const startNewChat = useCallback(() => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -607,6 +679,71 @@ export function useChatWorkspace(userId: string | null) {
     () => session.stop(history.activeChatId),
     [history.activeChatId, session.stop],
   );
+  const queueCurrentDraft = useCallback(() => {
+    const chatId = activeChatIdRef.current;
+    if (!canQueue || !chatId) return;
+    const queued: QueuedTurn = {
+      chatId,
+      draft: draftRef.current.trim(),
+      quote: pendingQuoteRef.current,
+    };
+    const next = { ...queuedByChatRef.current, [chatId]: queued };
+    queuedByChatRef.current = next;
+    setQueuedByChat(next);
+    setDraft("");
+    clearPendingQuote();
+    clearChatDraft(chatId, { userId });
+    clearChatQuote(chatId, { userId });
+  }, [activeChatIdRef, canQueue, clearPendingQuote, setDraft, userId]);
+
+  const cancelQueuedTurn = useCallback(() => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId) return;
+    const queued = queuedByChatRef.current[chatId];
+    if (!queued) return;
+    const next = { ...queuedByChatRef.current };
+    delete next[chatId];
+    queuedByChatRef.current = next;
+    setQueuedByChat(next);
+    if (draftRef.current.trim() === "" && pendingQuoteRef.current === "") {
+      setDraft(queued.draft);
+      if (queued.quote) setPendingQuote(queued.quote);
+    }
+  }, [activeChatIdRef, setDraft, setPendingQuote]);
+
+  useEffect(() => {
+    if (!pendingQueuedSend) return;
+    const queued = pendingQueuedSend;
+    setPendingQueuedSend(null);
+    if (
+      activeChatIdRef.current !== queued.chatId ||
+      session.isChatBusy(queued.chatId)
+    ) {
+      restoreQueuedToDraft(queued.chatId, queued);
+      return;
+    }
+    setFocusMessageId(null);
+    const payloadText = composeMessageWithQuote(queued.quote, queued.draft);
+    void session.send(payloadText, {
+      preserveDraft: true,
+      ensureChatId: ensureActiveChatId,
+      onSent: (chatId) => {
+        documents.promoteEphemeralChat(chatId);
+      },
+      onSendFailed: handleSendFailed,
+      onUsage: handleUsage,
+    });
+  }, [
+    activeChatIdRef,
+    documents.promoteEphemeralChat,
+    ensureActiveChatId,
+    handleSendFailed,
+    handleUsage,
+    pendingQueuedSend,
+    restoreQueuedToDraft,
+    session.isChatBusy,
+    session.send,
+  ]);
 
   return {
     config,
@@ -635,6 +772,10 @@ export function useChatWorkspace(userId: string | null) {
     clearFocusMessage,
     overLimit,
     canSend,
+    queuedTurn,
+    canQueue,
+    queueCurrentDraft,
+    cancelQueuedTurn,
     documents,
     previewDoc,
     setPreviewDoc,

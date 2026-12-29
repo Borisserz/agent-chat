@@ -65,6 +65,13 @@ function readSelectionRect(range: Range): DOMRect | null {
   return rects.length > 0 ? rects[0] : null;
 }
 
+function isCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(pointer: coarse)").matches === true
+  );
+}
+
 function QuoteGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -179,6 +186,7 @@ export const QuotePopover = memo(function QuotePopover({
         width: measuredWidth,
         height: measuredHeight,
       },
+      preferBelow: isCoarsePointer(),
     });
     setPopover({
       text: rawText,
@@ -205,6 +213,7 @@ export const QuotePopover = memo(function QuotePopover({
         width: actualWidth,
         height: actualHeight,
       },
+      preferBelow: isCoarsePointer(),
     });
     if (
       Math.abs(coords.left - popover.left) > 0.5 ||

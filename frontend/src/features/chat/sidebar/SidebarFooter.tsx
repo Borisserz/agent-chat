@@ -28,22 +28,35 @@ export function SidebarFooter({
   onSignOut,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
     if (collapsed) setOpen(false);
   }, [collapsed]);
 
-  useMenuDismiss({ open, onClose: closeMenu, menuRef: rootRef });
+  useMenuDismiss({
+    open,
+    onClose: closeMenu,
+    menuRef,
+    excludeRefs: [triggerBtnRef],
+    triggerRef: triggerBtnRef,
+    manageFocus: true,
+  });
 
   const displayName = currentUser?.name || "Профиль";
   const displaySub = currentUser?.role === "admin" ? "Администратор" : `v${releaseVersion}`;
 
   return (
-    <div className="sidebar-foot" ref={rootRef}>
+    <div className="sidebar-foot">
       {open ? (
-        <div className="sidebar-profile-menu" role="menu" aria-label="Меню профиля">
+        <div
+          ref={menuRef}
+          className="sidebar-profile-menu"
+          role="menu"
+          aria-label="Меню профиля"
+        >
           <button
             type="button"
             role="menuitem"
@@ -109,6 +122,7 @@ export function SidebarFooter({
       ) : null}
 
       <button
+        ref={triggerBtnRef}
         type="button"
         className={`sidebar-profile-btn${open ? " is-open" : ""}`}
         onClick={() => setOpen((v) => !v)}

@@ -14,6 +14,7 @@ type Props = {
   initialFocusRef?: RefObject<HTMLElement | null>;
   closeButtonRef?: RefObject<HTMLButtonElement | null>;
   title: string;
+  titleBadge?: ReactNode;
   eyebrow?: string;
   subtitle?: string;
   size?: DialogSize;
@@ -33,6 +34,7 @@ export function DialogShell({
   initialFocusRef,
   closeButtonRef,
   title,
+  titleBadge,
   eyebrow,
   subtitle,
   size = "md",
@@ -75,6 +77,7 @@ export function DialogShell({
               <h2 id={titleId} className="ui-dialog-title" title={title}>
                 {title}
               </h2>
+              {titleBadge}
               {subtitle ? <p className="ui-dialog-subtitle">{subtitle}</p> : null}
             </div>
             {headerActions ? (

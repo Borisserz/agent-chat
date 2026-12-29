@@ -423,10 +423,20 @@
   color: var(--ink);
 }
 
-.admin-row-btn.is-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+.admin-row-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.admin-row-btn.is-danger {
   color: var(--danger);
+  border-color: color-mix(in oklch, var(--danger) 30%, var(--border));
+}
+
+.admin-row-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  color: var(--on-danger);
 }
 
 /* Level 3 — Full-width transcript */
@@ -535,7 +545,7 @@
   color: var(--ink);
 }
 
-/* Usage KPIs, distribution SVG bars & sortable table */
+/* Usage KPIs, distribution bar & sortable table */
 .admin-section-top {
   display: flex;
   align-items: center;
@@ -565,22 +575,20 @@
   border-radius: 999px;
 }
 
-.admin-legend-dot.is-accent,
-.admin-dist-svg .is-accent {
+.admin-legend-dot.is-accent {
   background: var(--accent);
-  fill: var(--accent);
 }
 
-.admin-legend-dot.is-ok,
-.admin-dist-svg .is-ok {
+.admin-legend-dot.is-ok {
   background: var(--ok);
-  fill: var(--ok);
 }
 
-.admin-legend-dot.is-muted,
-.admin-dist-svg .is-muted {
+.admin-legend-dot.is-muted {
   background: var(--muted-2);
-  fill: var(--muted-2);
+}
+
+.admin-legend-dot.is-prompt {
+  background: var(--ink-2);
 }
 
 .admin-stat-grid {
@@ -644,16 +652,26 @@
   color: var(--ink);
 }
 
-.admin-dist-svg {
-  display: block;
+.admin-dist-bar {
+  display: flex;
   width: 100%;
   height: 7px;
   overflow: hidden;
   border-radius: 999px;
+  background: var(--surface-3);
 }
 
-.admin-dist-track {
-  fill: var(--surface-3);
+.admin-dist-seg {
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.admin-dist-seg.is-prompt {
+  background: var(--ink-2);
+}
+
+.admin-dist-seg.is-completion {
+  background: var(--ok);
 }
 
 .admin-dist-legend {
@@ -962,7 +980,17 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 0.5rem;
-  align-items: center;
+  align-items: end;
+}
+
+.admin-saved-model-add-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+  min-width: 0;
 }
 
 /* General settings rows + pill switch */

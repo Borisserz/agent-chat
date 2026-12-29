@@ -4,6 +4,7 @@ import type { ChatStreamEvent } from "../src/api/sse.ts";
 import {
   createChatStreamStore,
   type ChatStreamApi,
+  type TurnFinishOutcome,
 } from "../src/features/chat/lib/chatStreamStore.ts";
 import type { ChatMsg, ChatSendRequest, DocumentPublic } from "../src/types/chat.ts";
 
@@ -24,6 +25,7 @@ function abortError(): DOMException {
 function makeHarness(overrides?: {
   api?: Partial<ChatStreamApi>;
   readStream?: (response: Response, onEvent: (event: ChatStreamEvent) => void) => Promise<void>;
+  onTurnFinished?: (chatId: string, outcome: TurnFinishOutcome) => void;
 }) {
   let activeChatId: string | null = null;
   let activeMsgs: ChatMsg[] = [];
@@ -67,6 +69,7 @@ function makeHarness(overrides?: {
     showToast: (message, tone) => {
       toasts.push({ message, tone });
     },
+    onTurnFinished: overrides?.onTurnFinished,
   });
 
   return {
@@ -518,5 +521,80 @@ describe("chat/lib/chatStreamStore", () => {
     assert.equal(h.store.isChatBusy("eph-1"), false);
     assert.deepEqual(msgsInsideOnSendFailed, []);
     assert.equal(remainingInsideOnSendFailed, 0);
+  });
+
+  it("fires onTurnFinished with exact outcome after clearing busy state (done, aborted, error, and skips on detach)", async () => {
+    const events: Array<{ chatId: string; outcome: TurnFinishOutcome; busyDuringCallback: boolean }> = [];
+    let followUpSent = false;
+
+    const hDone = makeHarness({
+      api: {
+        send: async (payload) => {
+          if (payload.message === "Второй") followUpSent = true;
+          return new Response("");
+        },
+      },
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "message", content: "ok" });
+        onEvent({ type: "done" });
+      },
+      onTurnFinished: (chatId, outcome) => {
+        events.push({ chatId, outcome, busyDuringCallback: hDone.store.isChatBusy(chatId) });
+        if (outcome === "done" && !followUpSent) {
+          void hDone.store.send("Второй", { preserveDraft: true });
+        }
+      },
+    });
+    hDone.setActiveChatId("c-q");
+    await hDone.store.send("Первый");
+    await Promise.resolve();
+    assert.equal(events[0].outcome, "done");
+    assert.equal(events[0].busyDuringCallback, false);
+    assert.equal(followUpSent, true);
+
+    const abortOutcomes: TurnFinishOutcome[] = [];
+    const streamGate = deferred<void>();
+    const hAbort = makeHarness({
+      readStream: async () => streamGate.promise,
+      onTurnFinished: (_chatId, outcome) => {
+        abortOutcomes.push(outcome);
+      },
+    });
+    hAbort.setActiveChatId("c-abort");
+    const abortSend = hAbort.store.send("Стоп");
+    await Promise.resolve();
+    hAbort.store.stop("c-abort");
+    streamGate.reject(abortError());
+    await abortSend;
+    assert.deepEqual(abortOutcomes, ["aborted"]);
+
+    const errOutcomes: TurnFinishOutcome[] = [];
+    const hErr = makeHarness({
+      readStream: async (_res, onEvent) => {
+        onEvent({ type: "error", detail: "fail" });
+      },
+      onTurnFinished: (_chatId, outcome) => {
+        errOutcomes.push(outcome);
+      },
+    });
+    hErr.setActiveChatId("c-err");
+    await hErr.store.send("Ошибка");
+    assert.deepEqual(errOutcomes, ["error"]);
+
+    const detachOutcomes: TurnFinishOutcome[] = [];
+    const detachGate = deferred<void>();
+    const hDetach = makeHarness({
+      readStream: async () => detachGate.promise,
+      onTurnFinished: (_chatId, outcome) => {
+        detachOutcomes.push(outcome);
+      },
+    });
+    hDetach.setActiveChatId("c-detach");
+    const detachSend = hDetach.store.send("Уйти");
+    await Promise.resolve();
+    hDetach.store.detach("c-detach");
+    detachGate.reject(abortError());
+    await detachSend;
+    assert.deepEqual(detachOutcomes, []);
   });
 });
