@@ -86,11 +86,30 @@ def test_build_home_greeting_retries_unparsed_reply(monkeypatch) -> None:
 
 def test_build_home_greeting_falls_back_when_model_fails(monkeypatch) -> None:
     clear_greeting_cache()
+    calls = 0
 
     def boom(settings, prompt, **kwargs):
+        nonlocal calls
+        calls += 1
         raise RuntimeError("model down")
 
     monkeypatch.setattr("app.services.greeting.complete_provider_text", boom)
     greeting = build_home_greeting("user-2", "Ilya", 8)
     assert greeting["title"] == "Доброе утро"
     assert greeting["source"] == "fallback"
+    assert calls == 1
+
+    # Failure cooldown skips outbound LLM until cache is cleared.
+    second = build_home_greeting("user-2", "Ilya", 8, fresh=True)
+    assert second["source"] == "fallback"
+    assert calls == 1
+
+
+def test_parse_greeting_reply_ignores_earlier_non_greeting_braces() -> None:
+    raw = 'Reasoning: {step: 1} then {"title": "Добрый вечер, Борис", "subtitle": "Поехали?"}'
+    parsed = parse_greeting_reply(raw)
+    assert parsed == {
+        "title": "Добрый вечер, Борис",
+        "subtitle": "Поехали?",
+        "source": "model",
+    }

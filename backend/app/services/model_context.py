@@ -131,30 +131,20 @@ def _props_window(payload: Any) -> int | None:
     return _positive_int(payload.get("n_ctx"))
 
 
-_WINDOW_FIELDS = (
-    "loaded_context_length",
-    "n_ctx",
-    "max_model_len",
-    "context_length",
-    "context_window",
-)
+_WINDOW_FIELDS = provider.CONTEXT_WINDOW_FIELDS
 
 
 def _model_window(rows: Any, name: str) -> int | None:
     if not isinstance(rows, list):
         return None
+    needle = name.lower()
     for item in rows:
         if not isinstance(item, dict):
             continue
         model_id = str(item.get("id") or item.get("name") or "").strip()
-        if model_id.lower() != name.lower():
+        if model_id.lower() != needle:
             continue
-        meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
-        for source in (item, meta):
-            for field in _WINDOW_FIELDS:
-                found = _positive_int(source.get(field))
-                if found is not None:
-                    return found
+        return provider.extract_context_window(item)
     return None
 
 
@@ -198,7 +188,7 @@ def inspect_provider_model(
             timeout=max(8.0, probe.model_health_timeout_seconds),
         )
     except _PROVIDER_ERRORS:
-        return False, None, discover_server_window(probe)
+        return False, None, None
     rows = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(rows, list) or not rows:
         return True, None, discover_server_window(probe)
@@ -217,9 +207,11 @@ def inspect_provider_model(
         found = True
         window = _model_window([item] if isinstance(item, dict) else [], model_id)
         break
+    if not found:
+        return True, False, None
     if window is None:
         window = discover_server_window(probe)
-    return True, found, window
+    return True, True, window
 
 
 def fill_missing_context_lengths(settings: RuntimeSettings, models: list[dict[str, Any]]) -> None:

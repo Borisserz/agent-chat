@@ -290,6 +290,7 @@ export const ThreadFindBar = memo(function ThreadFindBar({
       className={styles.bar}
       role="search"
       aria-label="Поиск в текущем чате"
+      data-thread-find-bar="open"
     >
       <IconSearch size={14} className={styles.searchIcon} />
       <input

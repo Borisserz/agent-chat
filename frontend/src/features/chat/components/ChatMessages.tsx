@@ -19,10 +19,11 @@ type Props = {
   onFocusComplete?: () => void;
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
-  onRetry?: (promptText: string) => void;
+  onRetry?: (promptText: string, attachments?: DocumentPublic[]) => void;
   onPreviewDocument?: (doc: DocumentPublic) => void;
   userName?: string | null;
   greetingEpoch?: number;
+  greetingReady?: boolean;
 };
 
 type RowProps = {
@@ -32,9 +33,10 @@ type RowProps = {
   focused: boolean;
   busy: boolean;
   prevUserText: string | null;
+  prevUserAttachments: DocumentPublic[];
   onCopied?: () => void;
   onReusePrompt?: (text: string) => void;
-  onRetry?: (promptText: string) => void;
+  onRetry?: (promptText: string, attachments?: DocumentPublic[]) => void;
   onPreviewDocument?: (doc: DocumentPublic) => void;
 };
 
@@ -104,6 +106,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   focused,
   busy,
   prevUserText,
+  prevUserAttachments,
   onCopied,
   onReusePrompt,
   onRetry,
@@ -203,12 +206,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
           {msg.error ? (
             <div className="msg-error-block">
               <p className="err">{msg.error}</p>
-              {onRetry && prevUserText ? (
+              {onRetry && (prevUserText || prevUserAttachments.length > 0) ? (
                 <button
                   type="button"
                   className="msg-retry-btn"
                   disabled={busy}
-                  onClick={() => onRetry(prevUserText)}
+                  onClick={() => onRetry(prevUserText ?? "", prevUserAttachments)}
                 >
                   <IconRotateCcw size={13} />
                   <span>Повторить</span>
@@ -248,10 +251,12 @@ export const ChatMessages = memo(function ChatMessages({
   onPreviewDocument,
   userName = null,
   greetingEpoch = 0,
+  greetingReady = true,
 }: Props) {
   const [greeting, setGreeting] = useState(() => homeGreeting(userName));
   const modelGreetingRef = useRef(false);
   const greetingNameRef = useRef(userName);
+  const consumedEpochRef = useRef(greetingEpoch);
 
   useEffect(() => {
     if (greetingNameRef.current !== userName) {
@@ -263,13 +268,15 @@ export const ChatMessages = memo(function ChatMessages({
       setGreeting(homeGreeting(userName));
       return;
     }
-    if (msgs.length > 0) return;
+    if (!greetingReady || msgs.length > 0) return;
     if (!modelGreetingRef.current) {
       setGreeting(homeGreeting(userName));
     }
+    const wantsFresh = greetingEpoch > consumedEpochRef.current;
+    consumedEpochRef.current = greetingEpoch;
     const controller = new AbortController();
     void systemApi
-      .greeting(new Date().getHours(), controller.signal, greetingEpoch > 0)
+      .greeting(new Date().getHours(), controller.signal, wantsFresh)
       .then((next) => {
         if (
           next.source === "model" &&
@@ -286,7 +293,7 @@ export const ChatMessages = memo(function ChatMessages({
         // Keep the current greeting if the model is unavailable.
       });
     return () => controller.abort();
-  }, [greetingEpoch, msgs.length, userName]);
+  }, [greetingEpoch, greetingReady, msgs.length, userName]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const prevFirstIdRef = useRef<string | null>(null);
   const scrolledFocusIdRef = useRef<string | null>(null);
@@ -363,6 +370,7 @@ export const ChatMessages = memo(function ChatMessages({
   }
 
   let lastUserText: string | null = null;
+  let lastUserAttachments: DocumentPublic[] = [];
 
   return (
     <div className="messages" ref={messagesRef}>
@@ -376,7 +384,11 @@ export const ChatMessages = memo(function ChatMessages({
 
       {msgs.map((m, idx) => {
         const prevUserText = m.role === "bot" ? lastUserText : null;
-        if (m.role === "user") lastUserText = m.text;
+        const prevUserAttachments = m.role === "bot" ? lastUserAttachments : [];
+        if (m.role === "user") {
+          lastUserText = m.text;
+          lastUserAttachments = m.attachments ?? [];
+        }
         return (
           <ChatMessageRow
             key={m.id}
@@ -386,6 +398,7 @@ export const ChatMessages = memo(function ChatMessages({
             focused={m.id === focusMessageId}
             busy={busy}
             prevUserText={prevUserText}
+            prevUserAttachments={prevUserAttachments}
             onCopied={onCopied}
             onReusePrompt={onReusePrompt}
             onRetry={onRetry}

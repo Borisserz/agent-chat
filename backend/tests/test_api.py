@@ -641,7 +641,7 @@ def test_greeting_endpoint_and_profile_rename(client: TestClient, monkeypatch) -
     assert len(prompts) == cached_calls
     fresh = client.get("/api/greeting", params={"hour": 16, "fresh": True})
     assert fresh.status_code == 200
-    assert len(prompts) == cached_calls + 3
+    assert len(prompts) == cached_calls + 2
     assert "Что разберём?" in prompts[-1]
 
 

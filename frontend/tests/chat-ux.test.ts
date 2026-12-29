@@ -22,6 +22,7 @@ import {
   computeQuotePopoverCoords,
   formatAsBlockquote,
   formatUserFoldPreview,
+  mergeQueuedIntoDraft,
   parseUserMessageSegments,
 } from "../src/features/chat/lib/quoteText.ts";
 import {
@@ -167,6 +168,24 @@ describe("features/chat/lib/quoteText", () => {
       "Мой вопрос\n\n> Строка 1\n> Строка 2\n\n",
     );
     assert.equal(appendQuoteToDraft("Остаётся", "   "), "Остаётся");
+  });
+
+  it("merges queued turns into empty or non-empty drafts without dropping user input", () => {
+    assert.deepEqual(
+      mergeQueuedIntoDraft("", "", { draft: "Отложенный вопрос", quote: "Цитата" }),
+      { draft: "Отложенный вопрос", quote: "Цитата" },
+    );
+    assert.deepEqual(
+      mergeQueuedIntoDraft("Уже пишу", "Текущая цитата", {
+        draft: "Отложенный",
+        quote: "Старая цитата",
+      }),
+      { draft: "Уже пишу\n\n> Старая цитата\n\nОтложенный", quote: "Текущая цитата" },
+    );
+    assert.deepEqual(
+      mergeQueuedIntoDraft("Уже пишу", "", { draft: "Уже пишу", quote: "" }),
+      { draft: "Уже пишу", quote: "" },
+    );
   });
 
   it("composes pinned quote with draft text cleanly on send", () => {

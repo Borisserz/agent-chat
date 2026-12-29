@@ -25,7 +25,11 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
   const promptDraftRef = useRef(currentUser?.system_prompt ?? "");
   const savedNameRef = useRef(currentUser?.name ?? "");
   const savedPromptRef = useRef(currentUser?.system_prompt ?? "");
+  const inFlightNameRef = useRef<string | null>(null);
+  const inFlightPromptRef = useRef<string | null>(null);
+  const signedOutRef = useRef(false);
   const onUserUpdatedRef = useRef(onUserUpdated);
+  const showToastRef = useRef(showToast);
   const [signingOutAll, setSigningOutAll] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(currentUser?.name ?? "");
@@ -38,6 +42,7 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
   savedNameRef.current = currentUser?.name ?? "";
   savedPromptRef.current = currentUser?.system_prompt ?? "";
   onUserUpdatedRef.current = onUserUpdated;
+  showToastRef.current = showToast;
 
   useEffect(() => {
     setNameDraft(currentUser?.name ?? "");
@@ -54,17 +59,41 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
 
   useEffect(() => {
     return () => {
+      if (signedOutRef.current) return;
       const nextName = nameDraftRef.current.trim();
       const nextPrompt = promptDraftRef.current.trim();
       const payload: { name?: string; system_prompt?: string } = {};
-      if (nextName && nextName !== savedNameRef.current) payload.name = nextName;
-      if (nextPrompt !== savedPromptRef.current) payload.system_prompt = nextPrompt;
+      if (
+        nextName &&
+        nextName !== savedNameRef.current &&
+        nextName !== inFlightNameRef.current
+      ) {
+        payload.name = nextName;
+      }
+      if (
+        nextPrompt !== savedPromptRef.current &&
+        nextPrompt !== inFlightPromptRef.current
+      ) {
+        payload.system_prompt = nextPrompt;
+      }
       if (!payload.name && payload.system_prompt === undefined) return;
       void authApi
         .updateProfile(payload)
-        .then((updated) => onUserUpdatedRef.current?.(updated))
-        .catch(() => {
-          // The next profile open will show the last saved values.
+        .then((updated) => {
+          savedNameRef.current = updated.name;
+          savedPromptRef.current = updated.system_prompt ?? "";
+          onUserUpdatedRef.current?.(updated);
+        })
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+            return;
+          }
+          showToastRef.current(
+            getErrorMessage(err, "Не удалось сохранить изменения профиля"),
+            "danger",
+            3600,
+          );
         });
     };
   }, []);
@@ -100,13 +129,16 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
       return;
     }
     setSavingName(true);
+    inFlightNameRef.current = nextName;
     try {
       const updated = await authApi.updateProfile({ name: nextName });
+      savedNameRef.current = updated.name;
       onUserUpdated?.(updated);
     } catch (err) {
       handleAuthError(err, "Не удалось сохранить имя");
       setNameDraft(currentUser.name);
     } finally {
+      if (inFlightNameRef.current === nextName) inFlightNameRef.current = null;
       setSavingName(false);
       setEditingName(false);
     }
@@ -119,13 +151,16 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
       return;
     }
     setSavingPrompt(true);
+    inFlightPromptRef.current = nextPrompt;
     try {
       const updated = await authApi.updateProfile({ system_prompt: nextPrompt });
+      savedPromptRef.current = updated.system_prompt ?? "";
       onUserUpdated?.(updated);
     } catch (err) {
       handleAuthError(err, "Не удалось сохранить системный промпт");
       setPromptDraft(savedPrompt);
     } finally {
+      if (inFlightPromptRef.current === nextPrompt) inFlightPromptRef.current = null;
       setSavingPrompt(false);
     }
   };
@@ -146,6 +181,7 @@ export function ProfileTab({ currentUser, onUserUpdated }: ProfileTabProps) {
     setSigningOutAll(true);
     try {
       await authApi.signoutAll();
+      signedOutRef.current = true;
       window.dispatchEvent(
         new CustomEvent(AUTH_EXPIRED_EVENT, {
           detail: { silent: true, notice: "Вы вышли на всех устройствах." },

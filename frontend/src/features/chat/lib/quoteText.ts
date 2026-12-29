@@ -33,6 +33,21 @@ export function appendReusePrompt(currentDraft: string, promptText: string): str
   return `${base}\n\n${next}`;
 }
 
+export function mergeQueuedIntoDraft(
+  existingDraft: string,
+  existingQuote: string,
+  queued: { draft: string; quote: string },
+): { draft: string; quote: string } {
+  if (existingDraft.trim() === "" && existingQuote.trim() === "") {
+    return { draft: queued.draft, quote: queued.quote };
+  }
+  const queuedComposed = composeMessageWithQuote(queued.quote, queued.draft);
+  return {
+    draft: appendReusePrompt(existingDraft, queuedComposed),
+    quote: existingQuote,
+  };
+}
+
 export type UserMessageSegment =
   | { kind: "quote"; text: string }
   | { kind: "text"; text: string };

@@ -6,14 +6,17 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from datetime import date
 
 from app.core.runtime import RuntimeSettings, get_runtime
 from app.services.provider import complete_provider_text
 
 _CACHE_TTL_SECONDS = 6 * 60 * 60
+_FAILURE_COOLDOWN_SECONDS = 60.0
 _lock = threading.Lock()
 _cache: dict[tuple[str, str, str, str], tuple[dict[str, str], float]] = {}
+_failure_until = 0.0
 
 _HELLO = {
     "morning": "Доброе утро",
@@ -27,9 +30,10 @@ _SUBTITLES = {
     "evening": ("Подведём итоги дня?", "Что ещё успеем сегодня?", "Разберём оставшееся?"),
     "night": ("Что разберём перед сном?", "Ещё один вопрос на сегодня?", "Можно спокойно добить хвосты."),
 }
-_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
+_WHITESPACE_RE = re.compile(r"\s+")
+_JSON_DECODER = json.JSONDecoder()
 
 
 def day_part(hour: int) -> str:
@@ -63,22 +67,36 @@ def fallback_greeting(name: str, hour: int, today: date | None = None) -> dict[s
 
 
 def parse_greeting_reply(raw: str) -> dict[str, str] | None:
-    match = _JSON_RE.search(raw or "")
-    if match is None:
-        return None
-    try:
-        payload = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    title = str(payload.get("title") or "").strip().strip('"')
-    subtitle = str(payload.get("subtitle") or "").strip().strip('"')
-    if not title or not subtitle or len(title) > 80 or len(subtitle) > 90:
-        return None
-    if not _CYRILLIC_RE.search(title) or not _CYRILLIC_RE.search(subtitle):
-        return None
-    return {"title": title, "subtitle": subtitle, "source": "model"}
+    text = raw or ""
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            payload, _end = _JSON_DECODER.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            idx = text.find("{", idx + 1)
+            continue
+        if isinstance(payload, dict):
+            title = str(payload.get("title") or "").strip().strip('"')
+            subtitle = str(payload.get("subtitle") or "").strip().strip('"')
+            if (
+                title
+                and subtitle
+                and len(title) <= 80
+                and len(subtitle) <= 90
+                and _CYRILLIC_RE.search(title)
+                and _CYRILLIC_RE.search(subtitle)
+            ):
+                return {"title": title, "subtitle": subtitle, "source": "model"}
+        idx = text.find("{", idx + 1)
+    return None
+
+
+def _sanitize_name(name: str) -> str:
+    cleaned = "".join(
+        " " if (ch in ("\r", "\n", "\t") or unicodedata.category(ch).startswith("C")) else ch
+        for ch in name
+    )
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 
 def _prompt(name: str, hour: int, previous: dict[str, str] | None = None) -> str:
@@ -89,7 +107,7 @@ def _prompt(name: str, hour: int, previous: dict[str, str] | None = None) -> str
         "evening": "вечер",
         "night": "ночь",
     }
-    account = name.strip() or "без имени"
+    account = _sanitize_name(name) or "без имени"
     prompt = (
         "Составь короткое приветствие для главного экрана русскоязычного чата.\n"
         f"Имя в аккаунте: {account}\n"
@@ -118,8 +136,10 @@ def _prompt(name: str, hour: int, previous: dict[str, str] | None = None) -> str
 
 
 def clear_greeting_cache() -> None:
+    global _failure_until
     with _lock:
         _cache.clear()
+        _failure_until = 0.0
 
 
 def invalidate_user_greetings(user_id: str) -> None:
@@ -136,9 +156,10 @@ def build_home_greeting(
     fresh: bool = False,
 ) -> dict[str, str]:
     """Return a model greeting for this user and hour, or a local fallback."""
+    global _failure_until
     safe_hour = min(23, max(0, hour))
     part = day_part(safe_hour)
-    key = (user_id, name.strip(), part, date.today().isoformat())
+    key = (user_id, _sanitize_name(name), part, date.today().isoformat())
     now = time.monotonic()
     previous: dict[str, str] | None = None
     with _lock:
@@ -147,26 +168,27 @@ def build_home_greeting(
             previous = cached[0]
             if not fresh and cached[1] > now:
                 return cached[0]
+        if now < _failure_until:
+            return fallback_greeting(name, safe_hour)
 
     fallback = fallback_greeting(name, safe_hour)
     settings: RuntimeSettings = get_runtime()
 
-    def generate(avoid: dict[str, str] | None) -> dict[str, str] | None:
+    parsed = None
+    avoid = previous if fresh else None
+    for _ in range(2):
         try:
             reply = complete_provider_text(
                 settings,
                 _prompt(name, safe_hour, avoid),
-                max_tokens=512,
-                timeout=20.0,
+                max_tokens=256,
+                timeout=8.0,
             )
         except Exception:
-            return None
-        return parse_greeting_reply(reply)
-
-    parsed = None
-    avoid = previous if fresh else None
-    for _ in range(3):
-        candidate = generate(avoid)
+            with _lock:
+                _failure_until = time.monotonic() + _FAILURE_COOLDOWN_SECONDS
+            return fallback
+        candidate = parse_greeting_reply(reply)
         if candidate is None:
             continue
         parsed = candidate
@@ -179,6 +201,7 @@ def build_home_greeting(
     if parsed is None:
         return fallback
     with _lock:
+        _failure_until = 0.0
         if len(_cache) > 256:
             _cache.clear()
         _cache[key] = (parsed, now + _CACHE_TTL_SECONDS)

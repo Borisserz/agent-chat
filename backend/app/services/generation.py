@@ -56,6 +56,7 @@ from app.services.generation_store import (
 from app.services.messages import (
     add_chat_message,
     align_cancelled_turn,
+    prune_dangling_tool_calls,
     replace_messages_from_checkpoint,
     sync_messages_with_checkpoint,
     upsert_streaming_bot_message,
@@ -688,8 +689,9 @@ class GenerationHub:
         try:
             async with chat_advisory_lock(chat_id):
                 async with AsyncSessionLocal() as db:
-                    snapshot = await graph.aget_state(config)
-                    current_messages = list(snapshot.values.get("messages") or [])
+                    current_messages = await prune_dangling_tool_calls(
+                        graph, config, state.previous_messages
+                    )
                     if len(current_messages) <= len(state.previous_messages):
                         if state.bound_seq is not None and generation.document_ids:
                             await unbind_documents_from_seq(
@@ -753,7 +755,7 @@ class GenerationHub:
         settings = get_runtime()
         chat_id = generation.chat_id
         thread_id = str(chat_id)
-        config = {"configurable": {"thread_id": thread_id}}
+        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
         state = _TurnState()
         try:
             async with chat_advisory_lock(chat_id):

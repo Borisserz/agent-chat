@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import urllib.error
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -11,6 +12,7 @@ from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agent.graph import build_graph
+from app.core.runtime import get_runtime
 from app.services import generation as gen_mod
 from app.services import model_context as mc
 from app.services.documents.tokens import estimate_document_tokens
@@ -232,3 +234,46 @@ async def test_stream_retries_with_smaller_documents_after_overflow() -> None:
     snapshot = await graph.aget_state(config)
     assert [m.content for m in snapshot.values["messages"]] == ["сводка", "Готово"]
     assert mc.effective_context_window(settings) == 1000
+
+
+def test_provider_and_model_context_agree_on_loaded_context_length() -> None:
+    entry = {
+        "id": "qwen-local",
+        "owned_by": "lmstudio",
+        "context_length": 131072,
+        "loaded_context_length": 32768,
+    }
+    payload = {"data": [entry]}
+    settings = replace(
+        get_runtime(),
+        model_path="http://127.0.0.1:8080/v1",
+        model_name="qwen-local",
+        model_api_key="",
+    )
+    with patch("app.services.provider._open", return_value=payload):
+        listed = mc.provider.list_provider_models(settings)
+        reachable, found, window = mc.inspect_provider_model(settings, "qwen-local")
+    assert listed["models"][0]["context_length"] == 32768
+    assert (reachable, found, window) == (True, True, 32768)
+
+
+def test_inspect_provider_model_skips_discover_on_error_or_missing() -> None:
+    settings = replace(
+        get_runtime(),
+        model_path="http://127.0.0.1:8080/v1",
+        model_name="missing-model",
+        model_api_key="",
+    )
+    with (
+        patch("app.services.provider._open", side_effect=OSError("down")),
+        patch.object(mc, "discover_server_window") as discover_mock,
+    ):
+        assert mc.inspect_provider_model(settings, "missing-model") == (False, None, None)
+        discover_mock.assert_not_called()
+
+    with (
+        patch("app.services.provider._open", return_value={"data": [{"id": "other-model"}]}),
+        patch.object(mc, "discover_server_window") as discover_mock,
+    ):
+        assert mc.inspect_provider_model(settings, "missing-model") == (True, False, None)
+        discover_mock.assert_not_called()

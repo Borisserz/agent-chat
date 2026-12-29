@@ -27,7 +27,7 @@ import {
   saveChatDraft,
   saveChatQuote,
 } from "../lib/draftStorage";
-import { composeMessageWithQuote } from "../lib/quoteText";
+import { composeMessageWithQuote, mergeQueuedIntoDraft } from "../lib/quoteText";
 import { loadOpenChat } from "../lib/openChatStorage";
 import { useChatDocuments } from "./useChatDocuments";
 import { useChatFolders } from "./useChatFolders";
@@ -72,6 +72,7 @@ export function useChatWorkspace(userId: string | null) {
   const isChatBusyRef = useRef<(chatId: string) => boolean>(() => false);
   const workspaceSwitchGenRef = useRef(0);
   const [creatingChat, setCreatingChat] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const history = useChatHistory({ userId, showToast });
   const msgsRef = useRef(history.msgs);
@@ -202,15 +203,23 @@ export function useChatWorkspace(userId: string | null) {
   const restoreQueuedToDraft = useCallback(
     (chatId: string, queued: QueuedTurn) => {
       if (activeChatIdRef.current === chatId) {
-        if (draftRef.current.trim() === "" && pendingQuoteRef.current === "") {
-          setDraft(queued.draft);
-          if (queued.quote) setPendingQuote(queued.quote);
+        const merged = mergeQueuedIntoDraft(
+          draftRef.current,
+          pendingQuoteRef.current,
+          queued,
+        );
+        setDraft(merged.draft);
+        if (merged.quote !== pendingQuoteRef.current) {
+          setPendingQuote(merged.quote);
         }
         return;
       }
-      if (loadChatDraft(chatId, { userId }).trim() === "") {
-        saveChatDraft(chatId, queued.draft, { userId });
-        if (queued.quote) saveChatQuote(chatId, queued.quote, { userId });
+      const existingDraft = loadChatDraft(chatId, { userId });
+      const existingQuote = loadChatQuote(chatId, { userId });
+      const merged = mergeQueuedIntoDraft(existingDraft, existingQuote, queued);
+      saveChatDraft(chatId, merged.draft, { userId });
+      if (merged.quote !== existingQuote) {
+        saveChatQuote(chatId, merged.quote, { userId });
       }
     },
     [activeChatIdRef, setDraft, setPendingQuote, userId],
@@ -277,7 +286,7 @@ export function useChatWorkspace(userId: string | null) {
       if (isSwitchingChat) {
         restoreDraftForChat(item.id);
       }
-      void history.openChat(item, session.getLiveChat(item.id)).then((result) => {
+      return history.openChat(item, session.getLiveChat(item.id)).then((result) => {
         if (!result) {
           if (activeChatIdRef.current === null) {
             restoreDraftForChat(null);
@@ -344,21 +353,27 @@ export function useChatWorkspace(userId: string | null) {
       setPendingQueuedSend(null);
     }
 
+    setInitialLoading(true);
     void Promise.all([chatApi.list(), folderApi.list()])
-      .then(([chats, remoteFolders]) => {
+      .then(async ([chats, remoteFolders]) => {
         if (cancelled) return;
         setHistory(chats.map(toHistoryItem));
         setFolders(sortFolders(remoteFolders.map(toHistoryFolder)));
         const savedId = loadOpenChat(userId);
         const item = chats.find((chat) => chat.id === savedId);
         if (item) {
-          openHistoryItemRef.current(toHistoryItem(item));
+          await openHistoryItemRef.current(toHistoryItem(item));
         }
       })
       .catch(() => {
         if (!cancelled) {
           setHistory([]);
           setFolders([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInitialLoading(false);
         }
       });
 
@@ -648,13 +663,16 @@ export function useChatWorkspace(userId: string | null) {
     userId,
   ]);
   const retryPrompt = useCallback(
-    (promptText: string) => {
+    (promptText: string, attachments?: DocumentPublic[]) => {
       const trimmed = promptText.trim();
-      if (!trimmed || composerBusy || creatingChat) return;
+      const validAttachments = (attachments ?? []).filter((doc) => !doc.deleted_at);
+      if ((!trimmed && validAttachments.length === 0) || composerBusy || creatingChat) return;
       if (activeChatIdRef.current && session.isChatBusy(activeChatIdRef.current)) return;
       setFocusMessageId(null);
       void session.send(trimmed, {
         preserveDraft: true,
+        documentIds: validAttachments.map((doc) => doc.id),
+        attachments: validAttachments,
         ensureChatId: ensureActiveChatId,
         onSent: (chatId) => {
           documents.promoteEphemeralChat(chatId);
@@ -705,11 +723,8 @@ export function useChatWorkspace(userId: string | null) {
     delete next[chatId];
     queuedByChatRef.current = next;
     setQueuedByChat(next);
-    if (draftRef.current.trim() === "" && pendingQuoteRef.current === "") {
-      setDraft(queued.draft);
-      if (queued.quote) setPendingQuote(queued.quote);
-    }
-  }, [activeChatIdRef, setDraft, setPendingQuote]);
+    restoreQueuedToDraft(chatId, queued);
+  }, [activeChatIdRef, restoreQueuedToDraft]);
 
   useEffect(() => {
     if (!pendingQueuedSend) return;
@@ -776,6 +791,7 @@ export function useChatWorkspace(userId: string | null) {
     canQueue,
     queueCurrentDraft,
     cancelQueuedTurn,
+    initialLoading,
     documents,
     previewDoc,
     setPreviewDoc,

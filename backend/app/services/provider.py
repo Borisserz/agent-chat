@@ -64,25 +64,34 @@ def _open(url: str, settings: RuntimeSettings, *, data: bytes | None = None, tim
         return json.loads(payload) if payload else {}
 
 
-def _context_length(item: dict[str, Any]) -> int | None:
-    for key in (
-        "context_length",
-        "context_window",
-        "max_model_len",
-        "loaded_context_length",
-        "n_ctx",
-        "max_tokens",
-    ):
-        raw = item.get(key)
-        if raw is None and isinstance(item.get("meta"), dict):
-            raw = item["meta"].get(key)
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            continue
-        if value > 0:
-            return value
+CONTEXT_WINDOW_FIELDS = (
+    "loaded_context_length",
+    "n_ctx",
+    "max_model_len",
+    "context_length",
+    "context_window",
+)
+
+
+def extract_context_window(item: dict[str, Any]) -> int | None:
+    """Return positive context window from an OpenAI/self-hosted model entry."""
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    for source in (item, meta):
+        for key in CONTEXT_WINDOW_FIELDS:
+            raw = source.get(key)
+            if isinstance(raw, bool):
+                continue
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
     return None
+
+
+def _context_length(item: dict[str, Any]) -> int | None:
+    return extract_context_window(item)
 
 
 def probe_model(settings: RuntimeSettings) -> str:

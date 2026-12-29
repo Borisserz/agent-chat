@@ -48,12 +48,17 @@ from app.services.documents.service import (
     load_chat_artifacts_summary,
 )
 from app.services.generation import GenerationHub
+from app.services.greeting import clear_greeting_cache
 from app.services.messages import (
     list_chat_messages,
     messages_to_public,
     sync_messages_with_checkpoint,
 )
-from app.services.model_context import fill_missing_context_lengths, inspect_provider_model
+from app.services.model_context import (
+    clear_model_context_cache,
+    fill_missing_context_lengths,
+    inspect_provider_model,
+)
 from app.services.provider import list_provider_models, test_provider_model
 from app.services.retention import purge_chat
 from app.services.saved_models import (
@@ -66,6 +71,7 @@ from app.services.saved_models import (
     update_saved_model,
 )
 from app.services.usage import collect_usage_for_admin, last_chat_usage
+from app.services.vision_support import clear_vision_support_cache
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -345,12 +351,21 @@ async def admin_update_settings(
         )
         settings = get_runtime()
     checkpointer = getattr(request.app.state, "checkpointer", None)
-    if checkpointer is not None and any(key in updates for key in GRAPH_KEYS):
-        request.app.state.graph = build_graph(checkpointer)
+    if any(key in updates for key in GRAPH_KEYS):
+        _clear_provider_caches()
+        if checkpointer is not None:
+            request.app.state.graph = build_graph(checkpointer)
     return _settings_public(settings)
 
 
+def _clear_provider_caches() -> None:
+    clear_model_context_cache()
+    clear_vision_support_cache()
+    clear_greeting_cache()
+
+
 def _rebuild_graph(request: Request) -> None:
+    _clear_provider_caches()
     checkpointer = getattr(request.app.state, "checkpointer", None)
     if checkpointer is not None:
         request.app.state.graph = build_graph(checkpointer)
@@ -372,6 +387,8 @@ async def admin_add_saved_model(
     _admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSavedModelPublic:
+    # Release DB connection before calling the provider over HTTP.
+    await db.rollback()
     context_window, temperature = await _verified_model_limits(
         payload.name,
         payload.context_window,
@@ -398,10 +415,12 @@ async def admin_update_saved_model(
     db: AsyncSession = Depends(get_db),
 ) -> AdminSavedModelPublic:
     current = await get_saved_model(db, model_id)
+    current_name = current.name
     context_window = payload.context_window
     if context_window is not None:
+        await db.rollback()
         context_window, _temperature = await _verified_model_limits(
-            current.name,
+            current_name,
             context_window,
             payload.temperature,
         )

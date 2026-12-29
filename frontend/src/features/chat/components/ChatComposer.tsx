@@ -288,15 +288,18 @@ export const ChatComposer = memo(function ChatComposer({
                 onAttachFiles(files);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Escape" && busy && onStop) {
-                  e.preventDefault();
-                  onStop();
-                  return;
-                }
-                if (e.key === "Escape" && !busy && hasQuote && onClearQuote) {
-                  e.preventDefault();
-                  onClearQuote();
-                  return;
+                if (e.key === "Escape") {
+                  if (document.querySelector('[data-thread-find-bar="open"]')) return;
+                  if (busy && onStop) {
+                    e.preventDefault();
+                    onStop();
+                    return;
+                  }
+                  if (!busy && hasQuote && onClearQuote) {
+                    e.preventDefault();
+                    onClearQuote();
+                    return;
+                  }
                 }
                 if (
                   e.key === "ArrowUp" &&

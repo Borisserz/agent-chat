@@ -9,6 +9,7 @@ from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
 from app.agent.emoji_filter import NO_EMOJI_SYSTEM_INSTRUCTION, strip_emojis
+from app.agent.user_context import build_user_preferences_block
 from app.core.config import get_settings
 from app.core.model_url import reachable_model_url
 from app.core.runtime import get_runtime
@@ -89,7 +90,7 @@ def build_graph(checkpointer: BaseCheckpointSaver):
             for part in (
                 NO_EMOJI_SYSTEM_INSTRUCTION,
                 settings.system_prompt.strip(),
-                active_user_system_prompt.get().strip(),
+                build_user_preferences_block(active_user_system_prompt.get()),
                 active_user_context.get().strip(),
                 active_document_context.get().strip(),
             )
@@ -98,17 +99,28 @@ def build_graph(checkpointer: BaseCheckpointSaver):
         if system_parts:
             prompt_messages = [SystemMessage(content="\n\n".join(system_parts)), *prompt_messages]
         vision_parts = active_vision_parts.get()
-        if vision_parts and prompt_messages and prompt_messages[-1].type == "human":
-            last_human = prompt_messages[-1]
-            prompt_messages = [
-                *prompt_messages[:-1],
-                HumanMessage(
-                    content=[
-                        *vision_parts,
-                        {"type": "text", "text": extract_content_text(last_human.content)},
+        if vision_parts and prompt_messages:
+            for idx in range(len(prompt_messages) - 1, -1, -1):
+                candidate = prompt_messages[idx]
+                if getattr(candidate, "type", None) != "human":
+                    continue
+                already_has_images = isinstance(candidate.content, list) and any(
+                    isinstance(part, dict) and part.get("type") == "image_url"
+                    for part in candidate.content
+                )
+                if not already_has_images:
+                    prompt_messages = [
+                        *prompt_messages[:idx],
+                        HumanMessage(
+                            content=[
+                                *vision_parts,
+                                {"type": "text", "text": extract_content_text(candidate.content)},
+                            ],
+                            id=getattr(candidate, "id", None),
+                        ),
+                        *prompt_messages[idx + 1 :],
                     ]
-                ),
-            ]
+                break
         stream = model.astream(prompt_messages)
         iterator = stream.__aiter__()
         cancelled = False
@@ -135,7 +147,12 @@ def build_graph(checkpointer: BaseCheckpointSaver):
                 piece = extract_content_text(chunk.content)
                 has_usage = bool(getattr(chunk, "usage_metadata", None))
                 has_response_meta = bool(getattr(chunk, "response_metadata", None))
-                if not piece and not has_usage and not has_response_meta:
+                has_tool_calls = bool(
+                    getattr(chunk, "tool_call_chunks", None)
+                    or getattr(chunk, "tool_calls", None)
+                    or getattr(chunk, "invalid_tool_calls", None)
+                )
+                if not piece and not has_usage and not has_response_meta and not has_tool_calls:
                     continue
                 assembled = chunk if assembled is None else assembled + chunk
         finally:
@@ -149,12 +166,16 @@ def build_graph(checkpointer: BaseCheckpointSaver):
             return {"messages": []}
         text = extract_content_text(assembled.content)
         cleaned_text = strip_emojis(text)
+        raw_tool_calls = list(getattr(assembled, "tool_calls", None) or [])
+        raw_invalid_tool_calls = list(getattr(assembled, "invalid_tool_calls", None) or [])
         if cancelled and not cleaned_text.strip():
             return {"messages": []}
-        if cleaned_text != text:
+        if cleaned_text != text or (cancelled and (raw_tool_calls or raw_invalid_tool_calls)):
             assembled = AIMessage(
                 content=cleaned_text,
                 id=getattr(assembled, "id", None),
+                tool_calls=[] if cancelled else raw_tool_calls,
+                invalid_tool_calls=[] if cancelled else raw_invalid_tool_calls,
                 usage_metadata=getattr(assembled, "usage_metadata", None),
                 response_metadata=dict(getattr(assembled, "response_metadata", None) or {}),
                 additional_kwargs=dict(getattr(assembled, "additional_kwargs", None) or {}),

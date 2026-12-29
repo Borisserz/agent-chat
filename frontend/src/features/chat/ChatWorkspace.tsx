@@ -465,6 +465,7 @@ export function ChatWorkspace({
                 onPreviewDocument={workspace.setPreviewDoc}
                 userName={currentUser?.name}
                 greetingEpoch={greetingEpoch}
+                greetingReady={!workspace.initialLoading}
               />
               <QuotePopover
                 messagesRef={messagesRef}

@@ -260,3 +260,49 @@ async def align_cancelled_turn(
     await graph.aupdate_state(config, {"messages": additions})
     aligned = await graph.aget_state(config)
     return list(aligned.values.get("messages") or [])
+
+
+async def prune_dangling_tool_calls(
+    graph: Any,
+    config: dict[str, Any],
+    previous_messages: list[Any],
+) -> list[Any]:
+    """Remove failed-turn extras from the checkpoint if any AI tool_call lacks a ToolMessage."""
+    snapshot = await graph.aget_state(config)
+    current = list(snapshot.values.get("messages") or [])
+    extras = current[len(previous_messages) :]
+    if not extras:
+        return current
+
+    has_dangling = False
+    for idx, msg in enumerate(extras):
+        tool_calls = getattr(msg, "tool_calls", None)
+        if not tool_calls:
+            continue
+        requested_ids = [
+            call.get("id")
+            for call in tool_calls
+            if isinstance(call, dict) and call.get("id")
+        ]
+        answered_ids = {
+            getattr(follow, "tool_call_id", None)
+            for follow in extras[idx + 1 :]
+            if getattr(follow, "type", None) == "tool" and getattr(follow, "tool_call_id", None)
+        }
+        if not requested_ids or any(call_id not in answered_ids for call_id in requested_ids):
+            has_dangling = True
+            break
+
+    if not has_dangling:
+        return current
+
+    removals = [
+        RemoveMessage(id=message.id)
+        for message in extras
+        if getattr(message, "id", None)
+    ]
+    if removals:
+        await graph.aupdate_state(config, {"messages": removals})
+        cleaned = await graph.aget_state(config)
+        return list(cleaned.values.get("messages") or [])
+    return list(previous_messages)
