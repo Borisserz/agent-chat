@@ -3,6 +3,7 @@
 import { readStorage, STORAGE_KEYS, writeStorage } from "./storage";
 
 export type ThemePreference = "light" | "dark" | "system";
+export type ThemeTransitionOrigin = { x: number; y: number };
 
 const THEME_CHANGED_EVENT = "agent-chat:theme";
 
@@ -12,7 +13,9 @@ export function readThemePreference(): ThemePreference {
   return "system";
 }
 
-function resolveTheme(preference: ThemePreference): "light" | "dark" {
+export function getResolvedTheme(
+  preference: ThemePreference = readThemePreference(),
+): "light" | "dark" {
   if (preference === "light" || preference === "dark") return preference;
   if (
     typeof window !== "undefined" &&
@@ -24,7 +27,7 @@ function resolveTheme(preference: ThemePreference): "light" | "dark" {
 }
 
 export function applyTheme(preference: ThemePreference = readThemePreference()): "light" | "dark" {
-  const resolved = resolveTheme(preference);
+  const resolved = getResolvedTheme(preference);
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = resolved;
     document.documentElement.style.colorScheme = resolved;
@@ -32,8 +35,16 @@ export function applyTheme(preference: ThemePreference = readThemePreference()):
   return resolved;
 }
 
+function clearRadialWipeProps(root: HTMLElement): void {
+  delete root.dataset.themeTransition;
+  root.style.removeProperty("--theme-wipe-x");
+  root.style.removeProperty("--theme-wipe-y");
+  root.style.removeProperty("--theme-wipe-r");
+}
+
 function applyThemeWithTransition(
   preference: ThemePreference = readThemePreference(),
+  origin?: ThemeTransitionOrigin,
 ): void {
   if (typeof document === "undefined") {
     applyTheme(preference);
@@ -43,20 +54,69 @@ function applyThemeWithTransition(
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const doc = document as Document & {
-    startViewTransition?: (cb: () => void) => unknown;
+    startViewTransition?: (cb: () => void) =>
+      | {
+          ready?: Promise<unknown>;
+          updateCallbackDone?: Promise<unknown>;
+          finished?: Promise<unknown>;
+        }
+      | undefined;
   };
   if (reduced || typeof doc.startViewTransition !== "function") {
     applyTheme(preference);
     return;
   }
-  doc.startViewTransition(() => {
+
+  const root = document.documentElement;
+  const useRadial =
+    Boolean(origin) &&
+    Number.isFinite(origin?.x) &&
+    Number.isFinite(origin?.y) &&
+    typeof window !== "undefined";
+
+  if (useRadial && origin) {
+    const maxR = Math.ceil(
+      Math.hypot(
+        Math.max(origin.x, window.innerWidth - origin.x),
+        Math.max(origin.y, window.innerHeight - origin.y),
+      ),
+    );
+    root.dataset.themeTransition = "radial";
+    root.style.setProperty("--theme-wipe-x", `${Math.round(origin.x)}px`);
+    root.style.setProperty("--theme-wipe-y", `${Math.round(origin.y)}px`);
+    root.style.setProperty("--theme-wipe-r", `${maxR}px`);
+  } else {
+    clearRadialWipeProps(root);
+  }
+
+  try {
+    const vt = doc.startViewTransition(() => {
+      applyTheme(preference);
+    });
+    // Suppress AbortError rejections when rapid toggles supersede an in-flight transition.
+    vt?.ready?.catch(() => {});
+    vt?.updateCallbackDone?.catch(() => {});
+    if (useRadial) {
+      Promise.resolve(vt?.finished)
+        .catch(() => {})
+        .finally(() => {
+          clearRadialWipeProps(root);
+        });
+    } else {
+      vt?.finished?.catch(() => {});
+    }
+  } catch {
+    if (useRadial) clearRadialWipeProps(root);
     applyTheme(preference);
-  });
+  }
 }
 
-export function saveThemePreference(preference: ThemePreference): ThemePreference {
+export function saveThemePreference(
+  preference: ThemePreference,
+  origin?: ThemeTransitionOrigin,
+): ThemePreference {
   writeStorage(STORAGE_KEYS.theme, preference);
-  applyThemeWithTransition(preference);
+  applyThemeWithTransition(preference, origin);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(THEME_CHANGED_EVENT));
   }

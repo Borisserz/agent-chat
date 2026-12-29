@@ -6,6 +6,7 @@ import {
   saveThemePreference,
   subscribeTheme,
   type ThemePreference,
+  type ThemeTransitionOrigin,
 } from "../../core/theme";
 
 export function useTheme() {
@@ -17,9 +18,12 @@ export function useTheme() {
     });
   }, []);
 
-  const setTheme = useCallback((next: ThemePreference) => {
-    setThemeState(saveThemePreference(next));
-  }, []);
+  const setTheme = useCallback(
+    (next: ThemePreference, origin?: ThemeTransitionOrigin) => {
+      setThemeState(saveThemePreference(next, origin));
+    },
+    [],
+  );
 
   return { theme, setTheme };
 }

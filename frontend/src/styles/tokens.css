@@ -208,6 +208,29 @@
   animation-timing-function: var(--ease-out);
 }
 
+:root[data-theme-transition="radial"]::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+
+:root[data-theme-transition="radial"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  z-index: 2;
+  animation: theme-radial-wipe 520ms var(--ease-out) both;
+}
+
+@keyframes theme-radial-wipe {
+  from {
+    clip-path: circle(0px at var(--theme-wipe-x, 50%) var(--theme-wipe-y, 50%));
+  }
+  to {
+    clip-path: circle(
+      var(--theme-wipe-r, 150vmax) at var(--theme-wipe-x, 50%) var(--theme-wipe-y, 50%)
+    );
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-micro: 0.01ms;

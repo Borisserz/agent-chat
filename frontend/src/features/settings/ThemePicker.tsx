@@ -65,7 +65,13 @@ export function ThemePicker() {
             aria-checked={active}
             tabIndex={active ? 0 : -1}
             className={`admin-theme-card${active ? " is-active" : ""}`}
-            onClick={() => setTheme(option.id)}
+            onClick={(event) => {
+              const origin =
+                event.clientX !== 0 || event.clientY !== 0
+                  ? { x: event.clientX, y: event.clientY }
+                  : undefined;
+              setTheme(option.id, origin);
+            }}
           >
             <span className={`admin-theme-preview is-${option.id}`} aria-hidden="true" />
             <strong>{option.label}</strong>

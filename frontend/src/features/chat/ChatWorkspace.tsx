@@ -18,6 +18,7 @@ import {
   IconPanelLeft,
   IconPlus,
 } from "../../shared/ui/icons";
+import { ThemePullCord } from "../../shared/theme-cord";
 import { WinterGarland, WinterSnowCanvas, WinterSnowman } from "../../shared/winter";
 import type { AuthUser } from "../../types/auth";
 import { ChatComposer } from "./components/ChatComposer";
@@ -477,6 +478,7 @@ export function ChatWorkspace({
                 >
                   <IconHelp size={17} />
                 </button>
+                <ThemePullCord placement="chat" />
               </div>
             </header>
 

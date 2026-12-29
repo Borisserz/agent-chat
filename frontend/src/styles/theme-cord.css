@@ -1,0 +1,289 @@
+/* Machined hardware pull-cord theme switcher (Light & Dark, 0% CPU at rest). */
+
+.theme-cord-slot {
+  position: relative;
+  width: 28px;
+  height: var(--topbar-h, 48px);
+  flex-shrink: 0;
+  overflow: visible;
+  z-index: 26;
+}
+
+.theme-cord-anchor {
+  position: relative;
+  width: 28px;
+  height: var(--topbar-h, 48px);
+  overflow: visible;
+}
+
+.theme-cord-anchor.is-auth {
+  position: fixed;
+  top: 0;
+  right: clamp(22px, 2.4vw, 34px);
+  width: 48px;
+  height: 148px;
+  z-index: 26;
+  pointer-events: none;
+}
+
+.theme-cord-anchor.is-auth .theme-cord-trigger,
+.theme-cord-anchor.is-auth .theme-cord-hit {
+  pointer-events: auto;
+}
+
+.theme-cord-trigger {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: visible;
+  border-radius: 999px;
+}
+
+.theme-cord-trigger:active,
+.theme-cord-anchor.is-dragging .theme-cord-trigger {
+  cursor: grabbing;
+}
+
+.theme-cord-trigger:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: none;
+}
+
+.theme-cord-trigger:focus-visible .theme-cord-focus-ring {
+  opacity: 1;
+}
+
+.theme-cord-svg {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 116px;
+  height: 196px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.theme-cord-hit {
+  cursor: grab;
+  pointer-events: all;
+}
+
+.theme-cord-anchor.is-dragging .theme-cord-hit {
+  cursor: grabbing;
+}
+
+/* Brushed metallic escutcheon & beads */
+.theme-cord-cap {
+  fill: #3a4152;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 0.75;
+}
+
+.theme-cord-wire {
+  fill: none;
+  stroke: rgba(226, 232, 240, 0.36);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.theme-cord-bead {
+  fill: url(#theme-cord-bead-dark);
+  stroke: rgba(12, 13, 17, 0.45);
+  stroke-width: 0.5;
+}
+
+.theme-cord-finial {
+  fill: url(#theme-cord-body-dark);
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 0.9;
+  transition: stroke 140ms var(--ease-out);
+}
+
+.theme-cord-groove {
+  stroke: rgba(10, 12, 18, 0.46);
+  stroke-width: 0.9;
+  stroke-linecap: round;
+}
+
+.theme-cord-groove-hi {
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 0.6;
+  stroke-linecap: round;
+}
+
+/* Indicator jewel: warm amber-ivory in Dark (pull for light), cobalt in Light (pull for dark) */
+.theme-cord-jewel {
+  fill: #f6c478;
+  transition: fill 220ms var(--ease-out);
+}
+
+.theme-cord-jewel-halo {
+  fill: rgba(246, 196, 120, 0.32);
+  transition: fill 220ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+.theme-cord-armed-ring {
+  fill: none;
+  stroke: #f6c478;
+  stroke-width: 1.2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.86);
+  transition: opacity 150ms var(--ease-out), transform 190ms var(--ease-tactile);
+}
+
+.theme-cord-anchor.is-armed .theme-cord-armed-ring {
+  opacity: 0.95;
+  transform: scale(1.16);
+}
+
+.theme-cord-anchor.is-armed .theme-cord-finial {
+  stroke: #f6c478;
+}
+
+.theme-cord-focus-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.theme-cord-ripple {
+  fill: none;
+  stroke: #f6c478;
+  stroke-width: 1.4;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.theme-cord-ripple.is-pulsing {
+  animation: theme-cord-snap 360ms var(--ease-out) forwards;
+}
+
+@keyframes theme-cord-snap {
+  from {
+    opacity: 0.72;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+/* Light theme material ramp */
+:root[data-theme="light"] .theme-cord-cap {
+  fill: #cbd2df;
+  stroke: rgba(16, 19, 26, 0.22);
+}
+
+:root[data-theme="light"] .theme-cord-wire {
+  stroke: rgba(45, 53, 69, 0.42);
+}
+
+:root[data-theme="light"] .theme-cord-bead {
+  fill: url(#theme-cord-bead-light);
+  stroke: rgba(16, 19, 26, 0.24);
+}
+
+:root[data-theme="light"] .theme-cord-finial {
+  fill: url(#theme-cord-body-light);
+  stroke: rgba(16, 19, 26, 0.26);
+}
+
+:root[data-theme="light"] .theme-cord-groove {
+  stroke: rgba(16, 19, 26, 0.26);
+}
+
+:root[data-theme="light"] .theme-cord-groove-hi {
+  stroke: rgba(255, 255, 255, 0.75);
+}
+
+:root[data-theme="light"] .theme-cord-jewel {
+  fill: #2456c6;
+}
+
+:root[data-theme="light"] .theme-cord-jewel-halo {
+  fill: rgba(36, 86, 198, 0.16);
+}
+
+:root[data-theme="light"] .theme-cord-armed-ring,
+:root[data-theme="light"] .theme-cord-ripple {
+  stroke: #2456c6;
+}
+
+:root[data-theme="light"] .theme-cord-anchor.is-armed .theme-cord-finial {
+  stroke: #2456c6;
+}
+
+/* Hover/focus/armed tooltip placed to the left so it never clips off right edge */
+.theme-cord-tip {
+  position: absolute;
+  top: 40px;
+  right: calc(100% + 10px);
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 130ms var(--ease-out), transform 150ms var(--ease-out);
+  z-index: 30;
+}
+
+.theme-cord-anchor.is-auth .theme-cord-tip {
+  top: 94px;
+}
+
+.theme-cord-anchor.is-hover .theme-cord-tip,
+.theme-cord-anchor.is-dragging .theme-cord-tip,
+.theme-cord-trigger:focus-visible + .theme-cord-tip {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.theme-cord-anchor.is-armed .theme-cord-tip {
+  border-color: color-mix(in oklch, var(--accent) 45%, var(--border-strong));
+}
+
+@media (max-width: 640px) {
+  .theme-cord-tip {
+    display: none;
+  }
+
+  .theme-cord-anchor.is-auth {
+    right: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-cord-ripple.is-pulsing {
+    animation: none;
+    opacity: 0;
+  }
+
+  .theme-cord-armed-ring,
+  .theme-cord-tip,
+  .theme-cord-finial {
+    transition: none;
+  }
+}

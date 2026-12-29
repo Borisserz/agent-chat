@@ -5,6 +5,7 @@ import { useAppConfig } from "../../shared/providers/AppConfigProvider";
 import { Button } from "../../shared/ui/Button";
 import { IconBrandMark } from "../../shared/ui/icons";
 import { Input, PasswordInput } from "../../shared/ui/Input";
+import { ThemePullCord } from "../../shared/theme-cord";
 import { WinterGarland, WinterSnowCanvas } from "../../shared/winter";
 import type { AuthMode, AuthUser } from "../../types/auth";
 import styles from "./AuthPage.module.css";
@@ -129,6 +130,7 @@ export function AuthPage({ onAuthenticated, initialNotice, onRetrySession }: Aut
       <div className={styles.authGrid} aria-hidden="true" />
       <WinterSnowCanvas scope="auth" />
       <WinterGarland placement="auth" />
+      <ThemePullCord placement="auth" />
       <section className={styles.card} aria-labelledby="auth-heading">
         <div className={styles.brand}>
           <IconBrandMark size={30} className={styles.logoMark} />
