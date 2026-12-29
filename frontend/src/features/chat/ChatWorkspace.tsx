@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type DragEvent,
 } from "react";
+import { usePresence } from "../../shared/hooks/usePresence";
 import { useToast } from "../../shared/providers/ToastProvider";
 import {
   IconArrowDown,
@@ -62,6 +63,7 @@ export function ChatWorkspace({
   const chatRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
   const stickBottom = useRef(true);
   const reuseRafRef = useRef<number | null>(null);
   const dragDepthRef = useRef(0);
@@ -133,6 +135,7 @@ export function ChatWorkspace({
     stickBottom,
     holdPosition: Boolean(workspace.focusMessageId),
   });
+  const scrollBtn = usePresence(showScrollBottom, 130);
   const handleScrollToBottom = useCallback(() => {
     workspace.clearFocusMessage();
     scrollToBottom();
@@ -261,6 +264,25 @@ export function ChatWorkspace({
   );
 
   const isEmptyHome = workspace.msgs.length === 0;
+  const fillRatio = Math.max(0, Math.min(1, workspace.contextEstimate.ratio));
+  const fillStage = fillRatio >= 0.85 ? "high" : fillRatio >= 0.7 ? "warn" : "calm";
+
+  useEffect(() => {
+    const topbar = topbarRef.current;
+    const scroller = messagesRef.current;
+    if (!topbar) return;
+    if (isEmptyHome || !scroller) {
+      topbar.style.setProperty("--topbar-scroll", "0");
+      return;
+    }
+    const syncTopbar = () => {
+      const progress = Math.min(1, Math.max(0, scroller.scrollTop / 36));
+      topbar.style.setProperty("--topbar-scroll", progress.toFixed(3));
+    };
+    syncTopbar();
+    scroller.addEventListener("scroll", syncTopbar, { passive: true });
+    return () => scroller.removeEventListener("scroll", syncTopbar);
+  }, [isEmptyHome, workspace.activeChatId]);
   const allAllowedExtensions = useMemo(
     () => getAllAllowedUploadExtensions(documents.limits),
     [documents.limits],
@@ -376,7 +398,8 @@ export function ChatWorkspace({
       <div className="shell-column">
         <main
           className="main chat-main"
-          style={{ "--chat-fill": String(workspace.contextEstimate.ratio) } as CSSProperties}
+          data-fill-stage={fillStage}
+          style={{ "--chat-fill": String(fillRatio) } as CSSProperties}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -394,7 +417,7 @@ export function ChatWorkspace({
           ) : null}
 
           <div className={`desk chat-desk${isEmptyHome ? " is-empty-home" : ""}`}>
-            <header className="chat-topbar">
+            <header ref={topbarRef} className="chat-topbar">
               <div className="chat-topbar-left">
                 {workspace.sidebarCollapsed ? (
                   <>
@@ -491,16 +514,20 @@ export function ChatWorkspace({
                 onJump={handleRailJump}
               />
 
-              {showScrollBottom ? (
+              {scrollBtn.mounted ? (
                 <div className="scroll-bottom-slot">
                   <button
                     type="button"
+                    data-state={scrollBtn.state}
                     className={`scroll-bottom-btn${workspace.composerBusy ? " is-streaming-below" : ""}`}
                     onClick={handleScrollToBottom}
                     aria-label="Прокрутить вниз"
+                    aria-hidden={scrollBtn.state === "closing" || undefined}
                     title="Прокрутить вниз"
                   >
-                    <IconArrowDown size={15} />
+                    <span className="scroll-bottom-ico" aria-hidden="true">
+                      <IconArrowDown size={15} />
+                    </span>
                     {workspace.composerBusy ? (
                       <span className="scroll-bottom-dot" aria-hidden="true" />
                     ) : null}
@@ -508,18 +535,19 @@ export function ChatWorkspace({
                 </div>
               ) : null}
 
-              {otherBusyId && !workspace.composerBusy ? (
-                <GenerationBanner
-                  chatTitle={otherBusyItem?.title ?? null}
-                  extraCount={Math.max(0, workspace.otherBusyIds.length - 1)}
-                  onOpen={
-                    otherBusyItem
-                      ? () => workspace.chatHandlers.onOpenHistory(otherBusyItem)
-                      : undefined
-                  }
-                  onStop={() => workspace.stopChat(otherBusyId)}
-                />
-              ) : null}
+              <GenerationBanner
+                open={Boolean(otherBusyId && !workspace.composerBusy)}
+                chatTitle={otherBusyItem?.title ?? null}
+                extraCount={Math.max(0, workspace.otherBusyIds.length - 1)}
+                onOpen={
+                  otherBusyItem
+                    ? () => workspace.chatHandlers.onOpenHistory(otherBusyItem)
+                    : undefined
+                }
+                onStop={() => {
+                  if (otherBusyId) workspace.stopChat(otherBusyId);
+                }}
+              />
 
               <ChatComposer
                 busy={workspace.composerBusy}

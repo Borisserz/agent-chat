@@ -1,6 +1,6 @@
 /** Command-Dock chat transcript: memoized rows, O(n) prev-user lookup, inline EmptyState. */
 
-import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { systemApi } from "../../../api";
 import { MarkdownRenderer } from "../../../shared/markdown";
 import { CopyButton } from "../../../shared/ui/CopyButton";
@@ -146,7 +146,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
       data-msg-row=""
       data-msg-id={msg.id}
       className={`msg ${msg.role}${animateEnter ? " is-enter" : ""}${isLastBot ? " is-last-bot" : ""}${focused ? " is-focus" : ""}`}
-      style={animateEnter ? ({ "--msg-delay": "0ms" } as CSSProperties) : undefined}
     >
       {msg.role === "user" ? (
         <div className="msg-user-stack">
@@ -400,8 +399,13 @@ export const ChatMessages = memo(function ChatMessages({
       {msgs.length === 0 ? (
         <div className="empty empty-hero">
           <WinterSnowman variant="hero" />
-          <h2>{greeting.title}</h2>
-          <p>{greeting.subtitle}</p>
+          <div
+            key={`${greetingEpoch}:${greeting.title}:${greeting.subtitle}`}
+            className="empty-hero-copy"
+          >
+            <h2>{greeting.title}</h2>
+            <p>{greeting.subtitle}</p>
+          </div>
         </div>
       ) : null}
 

@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { formatDateTime } from "../../../core/format";
 import { useInlineRename } from "../../../shared/hooks/useInlineRename";
+import { usePresence } from "../../../shared/hooks/usePresence";
 import { useConfirm } from "../../../shared/ui/ConfirmModal";
 import { IconChevron, IconMoreHorizontal, IconPin } from "../../../shared/ui/icons";
 import type { HistoryItem } from "../../../types/chat";
@@ -42,6 +43,10 @@ export const SidebarRow = memo(function SidebarRow({
   const { folders, chatHandlers: handlers, chatTitleMaxLength } = useSidebarStaticActions();
   const { draggingChat, startDrag, endDrag } = useSidebarDnd();
   const [menu, setMenu] = useState<RowMenuState | null>(null);
+  const lastMenuRef = useRef<RowMenuState | null>(null);
+  if (menu) lastMenuRef.current = menu;
+  const { mounted: menuMounted, state: menuState } = usePresence(Boolean(menu), 122);
+  const renderMenu = menu ?? lastMenuRef.current;
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const onRename = useCallback(
@@ -169,13 +174,15 @@ export const SidebarRow = memo(function SidebarRow({
         </>
       )}
 
-      {menu && typeof document !== "undefined"
+      {menuMounted && renderMenu && typeof document !== "undefined"
         ? createPortal(
             <div
               ref={menuRef}
               className="hist-context"
+              data-state={menuState}
               role="menu"
-              style={{ left: menu.x, top: menu.y }}
+              aria-hidden={menuState === "closing" || undefined}
+              style={{ left: renderMenu.x, top: renderMenu.y }}
             >
               <button
                 type="button"
@@ -213,15 +220,15 @@ export const SidebarRow = memo(function SidebarRow({
                 <button
                   type="button"
                   role="menuitem"
-                  aria-expanded={menu.folderOpen}
+                  aria-expanded={renderMenu.folderOpen}
                   onClick={() =>
                     setMenu((cur) => (cur ? { ...cur, folderOpen: !cur.folderOpen } : cur))
                   }
                 >
                   В папку
-                  <IconChevron size={12} className={menu.folderOpen ? "is-open" : ""} />
+                  <IconChevron size={12} className={renderMenu.folderOpen ? "is-open" : ""} />
                 </button>
-                {menu.folderOpen ? (
+                {renderMenu.folderOpen ? (
                   <div className="hist-context-folders" role="group">
                     <button
                       type="button"

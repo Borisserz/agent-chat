@@ -159,13 +159,72 @@ button:disabled {
   background: var(--bg-app);
 }
 
-.main.chat-main::before {
+.main.chat-main::before,
+.main.chat-main::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  transition: opacity 600ms var(--ease-out);
+}
+
+.main.chat-main::before {
   background: var(--bg-canopy);
+  opacity: 1;
+}
+
+.main.chat-main::after {
+  opacity: 0;
+}
+
+.main.chat-main[data-fill-stage="warn"]::before {
+  opacity: 0.28;
+}
+
+.main.chat-main[data-fill-stage="warn"]::after {
+  background: radial-gradient(
+    ellipse 90% 42% at 50% -18%,
+    color-mix(in oklch, var(--warn) 8%, transparent) 0%,
+    transparent 72%
+  );
+  opacity: 1;
+}
+
+.main.chat-main[data-fill-stage="high"]::before {
+  opacity: 0.1;
+}
+
+.main.chat-main[data-fill-stage="high"]::after {
+  background: radial-gradient(
+    ellipse 90% 42% at 50% -18%,
+    color-mix(in oklch, var(--danger) 9%, transparent) 0%,
+    transparent 72%
+  );
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .main.chat-main[data-fill-stage="warn"]::after {
+  background: radial-gradient(
+    ellipse 90% 42% at 50% -18%,
+    color-mix(in oklch, var(--warn) 11%, transparent) 0%,
+    transparent 72%
+  );
+}
+
+:root[data-theme="dark"] .main.chat-main[data-fill-stage="high"]::after {
+  background: radial-gradient(
+    ellipse 90% 42% at 50% -18%,
+    color-mix(in oklch, var(--danger) 12%, transparent) 0%,
+    transparent 72%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main.chat-main::before,
+  .main.chat-main::after {
+    transition: none;
+  }
 }
 
 .desk {
@@ -182,6 +241,7 @@ button:disabled {
 
 /* Unified 48px Topbar (aligns with 48px .sidebar-top) */
 .chat-topbar {
+  position: relative;
   height: var(--topbar-h);
   flex-shrink: 0;
   display: flex;
@@ -192,6 +252,23 @@ button:disabled {
   border-bottom: 1px solid transparent;
   transition: border-color var(--dur-fast) var(--ease-out);
   z-index: 10;
+}
+
+.chat-topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: var(--border);
+  opacity: var(--topbar-scroll, 0);
+  box-shadow: 0 1px 10px color-mix(in oklch, var(--ink) 7%, transparent);
+}
+
+:root[data-theme="dark"] .chat-topbar::after {
+  box-shadow: 0 1px 12px rgba(0, 0, 0, 0.36);
 }
 
 .desk.chat-desk:not(.is-empty-home) .chat-topbar {

@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -130,6 +131,11 @@ export const Sidebar = memo(function Sidebar({
   const [looseDropOver, setLooseDropOver] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number; currentWidth: number } | null>(null);
   const asideRef = useRef<HTMLElement>(null);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const activeBarRef = useRef<HTMLSpanElement>(null);
+  const prevActiveIdRef = useRef<string | null>(null);
+  const barVisibleRef = useRef(false);
+  const glideTimerRef = useRef<number | null>(null);
   const historyRef = useRef(history);
   historyRef.current = history;
   const initialOpenFoldersRef = useRef(openFolders);
@@ -237,6 +243,82 @@ export const Sidebar = memo(function Sidebar({
   const pinned = useMemo(() => history.filter((h) => h.pinned), [history]);
   const loose = useMemo(() => history.filter((h) => !h.pinned && !h.folderId), [history]);
   const dateGroups = useMemo(() => groupByDate(loose), [loose]);
+  const hasSearchQuery = Boolean(search.query.trim());
+
+  const syncActiveBar = useCallback((allowGlide: boolean) => {
+    const stackEl = stackRef.current;
+    const barEl = activeBarRef.current;
+    if (!stackEl || !barEl) {
+      barVisibleRef.current = false;
+      return;
+    }
+    const activeRow = stackEl.querySelector<HTMLElement>(".hist-row.is-active");
+    if (!activeRow || activeRow.closest(".hist-group:not(.is-open)")) {
+      barEl.classList.remove("is-visible", "is-gliding");
+      barVisibleRef.current = false;
+      return;
+    }
+    const stackRect = stackEl.getBoundingClientRect();
+    const rowRect = activeRow.getBoundingClientRect();
+    if (rowRect.height < 8) {
+      barEl.classList.remove("is-visible", "is-gliding");
+      barVisibleRef.current = false;
+      return;
+    }
+    const x = Math.round(rowRect.left - stackRect.left);
+    const y = Math.round(rowRect.top - stackRect.top + (rowRect.height - 20) / 2);
+    const reduced =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+    if (glideTimerRef.current !== null) {
+      window.clearTimeout(glideTimerRef.current);
+      glideTimerRef.current = null;
+    }
+    if (allowGlide && barVisibleRef.current && !reduced) {
+      barEl.classList.add("is-gliding");
+      glideTimerRef.current = window.setTimeout(() => {
+        glideTimerRef.current = null;
+        barEl.classList.remove("is-gliding");
+      }, 240);
+    } else {
+      barEl.classList.remove("is-gliding");
+    }
+    barEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    barEl.classList.add("is-visible");
+    barVisibleRef.current = true;
+  }, []);
+
+  useLayoutEffect(() => {
+    const activeChanged = prevActiveIdRef.current !== activeChatId;
+    prevActiveIdRef.current = activeChatId;
+    if (hasSearchQuery) {
+      barVisibleRef.current = false;
+      return;
+    }
+    syncActiveBar(activeChanged);
+  }, [activeChatId, hasSearchQuery, history, folders, openFolders, initialLoading, syncActiveBar]);
+
+  useEffect(() => {
+    if (hasSearchQuery) return;
+    const stackEl = stackRef.current;
+    if (!stackEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      syncActiveBar(false);
+    });
+    observer.observe(stackEl);
+    return () => observer.disconnect();
+  }, [hasSearchQuery, initialLoading, syncActiveBar]);
+
+  useEffect(
+    () => () => {
+      if (glideTimerRef.current !== null) {
+        window.clearTimeout(glideTimerRef.current);
+        glideTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (openFolders === initialOpenFoldersRef.current) return;
@@ -450,7 +532,8 @@ export const Sidebar = memo(function Sidebar({
             </div>
           ) : (
             <SidebarDndProvider value={dndValue}>
-              <div className="hist-stack">
+              <div ref={stackRef} className="hist-stack">
+                <span ref={activeBarRef} className="hist-active-indicator" aria-hidden="true" />
                 {history.length === 0 ? (
                   <p className="sidebar-history-empty">Пока пусто — начните первый диалог.</p>
                 ) : null}

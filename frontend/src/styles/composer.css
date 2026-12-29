@@ -189,6 +189,24 @@
   }
 }
 
+.generation-banner-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  flex-shrink: 0;
+  z-index: 7;
+  animation: generation-slot-in var(--dur-base) var(--ease-out) both;
+}
+
+.generation-banner-slot[data-state="closing"] {
+  pointer-events: none;
+  animation: generation-slot-out 180ms var(--ease-exit) both;
+}
+
+.generation-banner-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
 .generation-banner {
   display: flex;
   align-items: center;
@@ -202,9 +220,61 @@
   background: var(--sheet);
   font-size: 0.82rem;
   color: var(--ink-2);
-  flex-shrink: 0;
-  z-index: 7;
   box-shadow: var(--inset-highlight, none), var(--shadow-card);
+  animation: generation-banner-in var(--dur-base) var(--ease-out) both;
+}
+
+.generation-banner-slot[data-state="closing"] .generation-banner {
+  animation: generation-banner-out var(--dur-exit) var(--ease-exit) both;
+}
+
+@keyframes generation-slot-in {
+  from {
+    grid-template-rows: 0fr;
+  }
+  to {
+    grid-template-rows: 1fr;
+  }
+}
+
+@keyframes generation-slot-out {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+
+@keyframes generation-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes generation-banner-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .generation-banner-slot,
+  .generation-banner-slot[data-state="closing"],
+  .generation-banner,
+  .generation-banner-slot[data-state="closing"] .generation-banner {
+    animation: none;
+  }
 }
 
 .generation-banner-copy {
@@ -432,30 +502,84 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.3rem;
+  gap: 0;
   min-width: 1.75rem;
   height: 1.75rem;
-  padding: 0;
+  padding: 0 0.25rem;
   border: none;
   border-radius: 999px;
   background: transparent;
   font: inherit;
   cursor: pointer;
   outline: none;
-  transition: background var(--dur-fast) var(--ease-out);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    padding var(--dur-base) var(--ease-out),
+    gap var(--dur-base) var(--ease-out);
 }
 
 .context-ring.has-pct {
+  gap: 0.28rem;
   padding: 0 0.5rem 0 0.3rem;
   background: var(--surface-2);
 }
 
+.context-ring-pct-wrap {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-columns var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.context-ring-pct-wrap.is-shown {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.context-ring-pct-inner {
+  overflow: hidden;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
 .context-ring-pct {
+  display: inline-flex;
+  align-items: center;
   font-family: var(--mono);
   font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
   color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.odometer-col {
+  display: inline-block;
+  height: 1.15em;
+  overflow: hidden;
+  line-height: 1.15em;
+}
+
+.odometer-strip {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+  transition: transform 320ms var(--ease-out);
+}
+
+.odometer-digit {
+  display: block;
+  height: 1.15em;
+  line-height: 1.15em;
+  text-align: center;
+}
+
+.odometer-unit {
+  line-height: 1.15em;
 }
 
 .context-ring.is-mid .context-ring-pct {
@@ -506,44 +630,160 @@
 
 .context-ring-tip {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
   right: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  width: max-content;
-  max-width: min(300px, calc(100dvw - 2rem));
-  padding: 0.34rem 0.6rem;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--bg-app);
+  gap: 0.5rem;
+  width: 224px;
+  max-width: min(260px, calc(100dvw - 2rem));
+  padding: 0.65rem 0.72rem;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--sheet);
+  color: var(--ink);
   font-size: 0.72rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: normal;
-  overflow-wrap: break-word;
   text-align: left;
-  line-height: 1.38;
+  line-height: 1.35;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(4px);
-  box-shadow: var(--shadow-card);
+  transform: translateY(4px) scale(0.98);
+  transform-origin: bottom right;
+  box-shadow: var(--inset-highlight, none), var(--shadow-lift);
   transition:
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
   z-index: 20;
 }
 
-.context-ring-tip-sub {
-  opacity: 0.78;
-  font-size: 0.69rem;
+.context-ring-tip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.context-ring-tip-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.context-ring-tip-pct {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.context-ring.is-mid .context-ring-tip-pct {
+  color: var(--warn);
+}
+
+.context-ring.is-high .context-ring-tip-pct {
+  color: var(--danger);
+}
+
+.context-ring-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  gap: 1px;
+}
+
+.context-ring-seg {
+  height: 100%;
+  min-width: 0;
+  transition: width var(--dur-slow) var(--ease-out);
+}
+
+.context-ring-seg.is-chat {
+  background: var(--accent);
+}
+
+.context-ring-seg.is-docs {
+  background: var(--ok);
+}
+
+.context-ring-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+}
+
+.context-ring-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.71rem;
+  line-height: 1.3;
+}
+
+.context-ring-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.context-ring-swatch.is-chat {
+  background: var(--accent);
+}
+
+.context-ring-swatch.is-docs {
+  background: var(--ok);
+}
+
+.context-ring-swatch.is-free {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.context-ring-row-label {
+  color: var(--muted);
+}
+
+.context-ring-row-val {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  text-align: right;
+}
+
+.context-ring-tip-foot {
+  padding-top: 0.38rem;
+  border-top: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-align: right;
 }
 
 .context-ring:hover .context-ring-tip,
 .context-ring:focus-visible .context-ring-tip,
 .context-ring.is-open .context-ring-tip {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-ring,
+  .context-ring-pct-wrap,
+  .odometer-strip,
+  .context-ring-fill,
+  .context-ring-seg,
+  .context-ring-tip {
+    transition: none;
+  }
 }
 
 /* Single morphing Send <-> Stop button + crisp 1.5px GPU arc ring */

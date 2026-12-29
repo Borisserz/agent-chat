@@ -11,7 +11,9 @@
   min-height: 0;
   overflow: hidden;
   contain: layout style;
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    width var(--dur-slow) var(--ease-out),
+    border-color var(--dur-slow) var(--ease-out);
   z-index: var(--z-sidebar);
 }
 
@@ -71,13 +73,16 @@
   opacity: 1;
   transform: translateX(0);
   transition:
-    opacity var(--dur-fast) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
     transform var(--dur-slow) var(--ease-out);
 }
 
 .sidebar.is-collapsed .sidebar-inner {
   opacity: 0;
   transform: translateX(-8px);
+  transition:
+    opacity var(--dur-fast) var(--ease-exit),
+    transform var(--dur-slow) var(--ease-out);
 }
 
 /* Mobile / Tablet overlay drawer */
@@ -313,11 +318,38 @@
 }
 
 .hist-stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
   padding: 0.15rem 0 0.65rem;
   flex: 1;
+}
+
+/* Single gliding 2px accent bar tracking the active chat row */
+.hist-active-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transform: translate3d(0, 0, 0);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.hist-active-indicator.is-visible {
+  opacity: 0.92;
+}
+
+.hist-active-indicator.is-gliding {
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
 }
 
 .hist-loose-zone {
@@ -952,7 +984,13 @@
   display: flex;
   flex-direction: column;
   gap: 0.08rem;
-  animation: context-menu-in var(--dur-micro) var(--ease-out);
+  transform-origin: top center;
+  animation: context-menu-in 148ms var(--ease-out) both;
+}
+
+.hist-context[data-state="closing"] {
+  pointer-events: none;
+  animation: context-menu-out 122ms var(--ease-exit) both;
 }
 
 @keyframes context-menu-in {
@@ -963,6 +1001,17 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes context-menu-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.98);
   }
 }
 
@@ -1131,7 +1180,35 @@
   flex-direction: column;
   gap: 0.08rem;
   z-index: var(--z-overlay);
-  animation: context-menu-in var(--dur-micro) var(--ease-out);
+  transform-origin: bottom center;
+  animation: profile-menu-in 148ms var(--ease-out) both;
+}
+
+.sidebar-profile-menu[data-state="closing"] {
+  pointer-events: none;
+  animation: profile-menu-out 122ms var(--ease-exit) both;
+}
+
+@keyframes profile-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes profile-menu-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(3px) scale(0.98);
+  }
 }
 
 .sidebar-profile-item {
@@ -1200,4 +1277,20 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar-inner,
+  .hist-active-indicator,
+  .hist-active-indicator.is-gliding {
+    transition: none;
+  }
+
+  .hist-context,
+  .hist-context[data-state="closing"],
+  .sidebar-profile-menu,
+  .sidebar-profile-menu[data-state="closing"] {
+    animation: none;
+  }
 }

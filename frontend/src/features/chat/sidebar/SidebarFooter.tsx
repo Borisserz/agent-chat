@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getInitials } from "../../../core/format";
+import { usePresence } from "../../../shared/hooks/usePresence";
 import { IconChevron, IconLogOut, IconSettings, IconShield } from "../../../shared/ui/icons";
 import type { AuthUser } from "../../../types/auth";
 import { useMenuDismiss } from "./useMenuDismiss";
@@ -28,6 +29,7 @@ export function SidebarFooter({
   onSignOut,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const { mounted: menuMounted, state: menuState } = usePresence(open, 122);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerBtnRef = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(() => setOpen(false), []);
@@ -50,12 +52,14 @@ export function SidebarFooter({
 
   return (
     <div className="sidebar-foot">
-      {open ? (
+      {menuMounted ? (
         <div
           ref={menuRef}
           className="sidebar-profile-menu"
+          data-state={menuState}
           role="menu"
           aria-label="Меню профиля"
+          aria-hidden={menuState === "closing" || undefined}
         >
           <button
             type="button"
