@@ -322,7 +322,14 @@ export function UsageSection({ onError, onSelectUser }: Props) {
             </div>
 
             <div className="admin-table-wrap">
-              <table className="admin-data-table">
+              <table className="admin-data-table is-usage">
+                <colgroup>
+                  <col className="admin-col-user" />
+                  <col className="admin-col-share" />
+                  <col className="admin-col-num" />
+                  <col className="admin-col-num" />
+                  <col className="admin-col-num" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th aria-sort={ariaSort("name")}>
@@ -409,8 +416,8 @@ export function UsageSection({ onError, onSelectUser }: Props) {
                                 {getInitials(user.name, user.email)}
                               </span>
                               <div className="admin-user-meta">
-                                <span className="admin-user-name">{user.name}</span>
-                                <span className="admin-user-email">{user.email}</span>
+                                <span className="admin-user-name" title={user.name}>{user.name}</span>
+                                <span className="admin-user-email" title={user.email}>{user.email}</span>
                               </div>
                             </div>
                           </td>

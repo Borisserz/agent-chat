@@ -3,7 +3,7 @@
 import { formatDateShort, formatUserRole, getInitials } from "../../core/format";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
-import { IconRefresh } from "../../shared/ui/icons";
+import { IconChevron, IconRefresh } from "../../shared/ui/icons";
 import { SkeletonRows } from "../../shared/ui/Skeleton";
 import type { AdminUser } from "../../types/admin";
 import { chatCountLabel } from "./adminFormat";
@@ -76,15 +76,23 @@ export function ArchiveUsersTable({
             }
           />
         ) : (
-          <table className="admin-data-table">
+          <table className="admin-data-table is-users">
+            <colgroup>
+              <col className="admin-col-user" />
+              <col className="admin-col-role" />
+              <col className="admin-col-created" />
+              <col className="admin-col-active" />
+              <col className="admin-col-chats" />
+              <col className="admin-col-go" />
+            </colgroup>
             <thead>
               <tr>
                 <th>Пользователь</th>
                 <th>Роль</th>
-                <th>Создан</th>
+                <th className="admin-col-created">Создан</th>
                 <th>Активность</th>
                 <th>Чаты</th>
-                <th className="is-right">Действие</th>
+                <th className="is-right admin-col-go" aria-label="Открыть" />
               </tr>
             </thead>
             <tbody>
@@ -103,12 +111,12 @@ export function ArchiveUsersTable({
                       </span>
                       <div className="admin-user-meta">
                         <span className="admin-user-name-row">
-                          <span className="admin-user-name">{user.name}</span>
+                          <span className="admin-user-name" title={user.name}>{user.name}</span>
                           {!user.is_active ? (
                             <Badge tone="danger">Отключён</Badge>
                           ) : null}
                         </span>
-                        <span className="admin-user-email">{user.email}</span>
+                        <span className="admin-user-email" title={user.email}>{user.email}</span>
                       </div>
                     </div>
                   </td>
@@ -117,29 +125,33 @@ export function ArchiveUsersTable({
                       {formatUserRole(user.role)}
                     </Badge>
                   </td>
-                  <td className="admin-td-muted admin-td-num">
+                  <td className="admin-col-created admin-td-muted admin-td-num">
                     {formatDateShort(user.created_at)}
                   </td>
                   <td className="admin-td-muted admin-td-num">
                     {user.last_active_at ? formatDateShort(user.last_active_at) : "—"}
                   </td>
                   <td className="admin-td-num" title={`Всего: ${user.chat_count}`}>
-                    <span className="admin-chats-stat">
-                      {activeCount} {chatCountLabel(activeCount)}
-                    </span>
-                    {user.deleted_chat_count > 0 ? (
-                      <span className="admin-archive-stat">
-                        +{user.deleted_chat_count} архив
+                    <div className="admin-chats-stack">
+                      <span className="admin-chats-stat">
+                        {activeCount} {chatCountLabel(activeCount)}
                       </span>
-                    ) : null}
+                      {user.deleted_chat_count > 0 ? (
+                        <span className="admin-archive-stat">
+                          +{user.deleted_chat_count} архив
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="is-right" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
-                      className="admin-row-btn"
+                      className="admin-row-chev-btn"
                       onClick={() => onSelectUser(user.id)}
+                      aria-label={`Открыть чаты пользователя ${user.name}`}
+                      title="Открыть чаты"
                     >
-                      Чаты →
+                      <IconChevron size={15} aria-hidden="true" />
                     </button>
                   </td>
                 </tr>

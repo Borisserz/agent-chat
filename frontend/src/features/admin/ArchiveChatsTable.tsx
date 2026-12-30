@@ -121,7 +121,12 @@ export function ArchiveChatsTable({
             }
           />
         ) : (
-          <table className="admin-data-table">
+          <table className="admin-data-table is-chats">
+            <colgroup>
+              <col className="admin-col-chat" />
+              <col className="admin-col-updated" />
+              <col className="admin-col-actions" />
+            </colgroup>
             <thead>
               <tr>
                 <th>Чат</th>
@@ -138,7 +143,7 @@ export function ArchiveChatsTable({
                 >
                   <td>
                     <div className="admin-chat-cell">
-                      <span className="admin-chat-cell-title">{chat.title}</span>
+                      <span className="admin-chat-cell-title" title={chat.title}>{chat.title}</span>
                       {(chat.document_count ?? 0) > 0 ? (
                         <span
                           className="admin-chat-files-pill"
