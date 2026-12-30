@@ -378,10 +378,6 @@ export const ThreadFindBar = memo(function ThreadFindBar({
           {counterLabel}
         </span>
       ) : null}
-      <span className={styles.kbdHint} aria-hidden="true">
-        <kbd className={styles.kbd}>⇧↵</kbd>
-        <kbd className={styles.kbd}>↵</kbd>
-      </span>
       <span className={styles.divider} aria-hidden="true" />
       <button
         type="button"
