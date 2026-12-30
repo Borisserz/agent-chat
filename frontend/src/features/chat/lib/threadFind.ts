@@ -52,6 +52,14 @@ export function findTextMatches(text: string, query: string): TextMatchSpan[] {
   return spans;
 }
 
+export function indexOfMatchInMessage(
+  matches: Array<{ messageId: string | null }>,
+  messageId: string | null,
+): number {
+  if (!messageId) return -1;
+  return matches.findIndex((match) => match.messageId === messageId);
+}
+
 export function stepMatchIndex(current: number, total: number, delta: 1 | -1): number {
   if (total <= 0) return -1;
   if (current < 0 || current >= total) {
@@ -129,7 +137,75 @@ export function isCssHighlightSupported(): boolean {
   return getHighlightApi() !== null;
 }
 
+const FIND_MARKER_ATTR = "data-thread-find-marker";
+
+let markerMatch: ThreadFindDomMatch | null = null;
+let markerScroller: HTMLElement | null = null;
+
+function markerHost(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  return document.body;
+}
+
+function clearFindMarkers(): void {
+  markerHost()
+    ?.querySelectorAll(`[${FIND_MARKER_ATTR}]`)
+    .forEach((node) => node.remove());
+}
+
+function paintFindMarkers(): void {
+  clearFindMarkers();
+  const host = markerHost();
+  const match = markerMatch;
+  if (!host || !match?.node.isConnected) return;
+  const maxLen = match.node.data.length;
+  const start = Math.min(Math.max(0, match.start), maxLen);
+  const end = Math.min(Math.max(start, match.end), maxLen);
+  if (end <= start) return;
+  const range = match.node.ownerDocument.createRange();
+  range.setStart(match.node, start);
+  range.setEnd(match.node, end);
+  for (const rect of range.getClientRects()) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const marker = match.node.ownerDocument.createElement("div");
+    marker.setAttribute(FIND_MARKER_ATTR, "");
+    marker.className = "thread-find-marker";
+    marker.style.left = `${rect.left}px`;
+    marker.style.top = `${rect.top}px`;
+    marker.style.width = `${rect.width}px`;
+    marker.style.height = `${rect.height}px`;
+    host.appendChild(marker);
+  }
+}
+
+function onMarkerViewportChange(): void {
+  if (markerMatch) paintFindMarkers();
+}
+
+export function clearFindMarker(): void {
+  markerMatch = null;
+  if (markerScroller) {
+    markerScroller.removeEventListener("scroll", onMarkerViewportChange);
+    markerScroller = null;
+  }
+  if (typeof window !== "undefined") {
+    window.removeEventListener("resize", onMarkerViewportChange);
+  }
+  clearFindMarkers();
+}
+
+export function showFindMarker(match: ThreadFindDomMatch | null): void {
+  clearFindMarker();
+  if (!match?.node.isConnected) return;
+  markerMatch = match;
+  markerScroller = match.node.parentElement?.closest<HTMLElement>(".messages") ?? null;
+  markerScroller?.addEventListener("scroll", onMarkerViewportChange, { passive: true });
+  window.addEventListener("resize", onMarkerViewportChange);
+  paintFindMarkers();
+}
+
 export function clearFindHighlights(): void {
+  clearFindMarker();
   const api = getHighlightApi();
   if (!api) return;
   try {
@@ -229,8 +305,16 @@ export function revealDomMatch(match: ThreadFindDomMatch): void {
     match.detailsEl.open = true;
   }
   if (openedNow && typeof window !== "undefined") {
-    window.requestAnimationFrame(() => scrollMatchRangeToCenter(match));
+    window.requestAnimationFrame(() => {
+      scrollMatchRangeToCenter(match);
+      showFindMarker(match);
+    });
   } else {
     scrollMatchRangeToCenter(match);
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => showFindMarker(match));
+    } else {
+      showFindMarker(match);
+    }
   }
 }

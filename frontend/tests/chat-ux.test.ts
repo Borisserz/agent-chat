@@ -28,6 +28,7 @@ import {
 import {
   findTextMatches,
   formatMatchCounter,
+  indexOfMatchInMessage,
   stepMatchIndex,
 } from "../src/features/chat/lib/threadFind.ts";
 import type { ChatMsg, ChatSendRequest } from "../src/types/chat.ts";
@@ -333,6 +334,17 @@ describe("features/chat/lib/threadFind", () => {
     assert.deepEqual(findTextMatches("Hello world", ""), []);
     assert.deepEqual(findTextMatches("Hello world", "   "), []);
     assert.deepEqual(findTextMatches("", "abc"), []);
+  });
+
+  it("picks the first match that belongs to the opened search message", () => {
+    assert.equal(
+      indexOfMatchInMessage(
+        [{ messageId: "a" }, { messageId: "b" }, { messageId: "b" }],
+        "b",
+      ),
+      1,
+    );
+    assert.equal(indexOfMatchInMessage([{ messageId: "a" }], "missing"), -1);
   });
 
   it("cycles match indices with clean wrap-around and formats counters", () => {

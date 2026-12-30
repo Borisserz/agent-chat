@@ -57,6 +57,12 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   const pendingQuoteRef = useRef(pendingQuote);
   pendingQuoteRef.current = pendingQuote;
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
+  const [searchReveal, setSearchReveal] = useState<{
+    messageId: string;
+    query: string;
+    nonce: number;
+  } | null>(null);
+  const searchRevealNonceRef = useRef(0);
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [contextBaseline, setContextBaseline] = useState<number | null>(null);
   const [contextDocBaseline, setContextDocBaseline] = useState(0);
@@ -278,7 +284,7 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   );
 
   const openHistoryItem = useCallback(
-    (item: HistoryItem, target?: { messageId?: string | null }) => {
+    (item: HistoryItem, target?: { messageId?: string | null; query?: string }) => {
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
         setSidebarCollapsed(true);
       }
@@ -296,7 +302,20 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
       setContextTokens(null);
       setPreviewDoc(null);
       setDocsDrawerOpen(false);
-      setFocusMessageId(target?.messageId ?? null);
+      const searchQuery = target?.query?.trim() ?? "";
+      const searchMessageId = target?.messageId ?? null;
+      if (searchMessageId && searchQuery) {
+        searchRevealNonceRef.current += 1;
+        setSearchReveal({
+          messageId: searchMessageId,
+          query: searchQuery,
+          nonce: searchRevealNonceRef.current,
+        });
+        setFocusMessageId(null);
+      } else {
+        setSearchReveal(null);
+        setFocusMessageId(searchMessageId);
+      }
       if (isSwitchingChat) {
         restoreDraftForChat(item.id);
       }
@@ -656,6 +675,7 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   );
 
   const clearFocusMessage = useCallback(() => setFocusMessageId(null), []);
+  const clearSearchReveal = useCallback(() => setSearchReveal(null), []);
   const focusMessage = useCallback((messageId: string | null) => {
     if (!messageId) return;
     setFocusMessageId(null);
@@ -856,6 +876,8 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
     focusMessageId,
     focusMessage,
     clearFocusMessage,
+    searchReveal,
+    clearSearchReveal,
     overLimit,
     canSend,
     queuedTurn,

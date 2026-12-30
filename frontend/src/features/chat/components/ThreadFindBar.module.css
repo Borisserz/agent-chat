@@ -6,7 +6,7 @@
 }
 
 :global(::highlight(thread-find-active)) {
-  background-color: color-mix(in oklch, var(--accent) 44%, transparent);
+  background-color: color-mix(in oklch, var(--accent) 55%, transparent);
   color: inherit;
 }
 

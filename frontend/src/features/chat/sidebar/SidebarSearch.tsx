@@ -13,7 +13,10 @@ type Props = {
   error?: boolean;
   onRetry?: () => void;
   maxLength: number;
-  onOpenHistory: (item: HistoryItem, target?: { messageId?: string | null }) => void;
+  onOpenHistory: (
+    item: HistoryItem,
+    target?: { messageId?: string | null; query?: string },
+  ) => void;
 };
 
 export function SidebarSearchInput({
@@ -118,7 +121,7 @@ export function SidebarSearchResults({
                     title: hit.title,
                     savedAt: Date.parse(hit.created_at) || Date.now(),
                   },
-                  { messageId: hit.message_id },
+                  { messageId: hit.message_id, query },
                 )
               }
               title={snippet}

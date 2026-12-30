@@ -207,15 +207,9 @@ export function ChatWorkspace({
     focusComposerEnd();
   }, [workspace.cancelQueuedTurn, focusComposerEnd]);
 
-  const handleFindJump = useCallback(
-    (messageId: string | null, needsPulse: boolean) => {
-      stickBottom.current = false;
-      if (needsPulse && messageId) {
-        workspace.focusMessage(messageId);
-      }
-    },
-    [workspace.focusMessage],
-  );
+  const handleFindJump = useCallback((_messageId: string | null, _needsPulse: boolean) => {
+    stickBottom.current = false;
+  }, []);
 
   const generatingSet = useMemo(() => new Set(workspace.busyChatIds), [workspace.busyChatIds]);
   const sidebarActions = useMemo(
@@ -489,6 +483,8 @@ export function ChatWorkspace({
                 msgs={workspace.msgs}
                 chatKey={workspace.activeChatId}
                 onJumpToMatch={handleFindJump}
+                reveal={workspace.searchReveal}
+                onRevealHandled={workspace.clearSearchReveal}
               />
               <ChatMessages
                 msgs={workspace.msgs}

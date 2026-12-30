@@ -17,7 +17,9 @@ import {
   clearFindHighlights,
   collectDomMatches,
   formatMatchCounter,
+  indexOfMatchInMessage,
   revealDomMatch,
+  showFindMarker,
   stepMatchIndex,
   type ThreadFindDomMatch,
 } from "../lib/threadFind";
@@ -28,6 +30,14 @@ type Props = {
   msgs: ChatMsg[];
   chatKey: string | null;
   onJumpToMatch?: (messageId: string | null, needsPulse: boolean) => void;
+  reveal?: ThreadFindReveal | null;
+  onRevealHandled?: () => void;
+};
+
+export type ThreadFindReveal = {
+  messageId: string;
+  query: string;
+  nonce: number;
 };
 
 function ArrowUpIcon() {
@@ -77,6 +87,8 @@ export const ThreadFindBar = memo(function ThreadFindBar({
   msgs,
   chatKey,
   onJumpToMatch,
+  reveal = null,
+  onRevealHandled,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -98,6 +110,9 @@ export const ThreadFindBar = memo(function ThreadFindBar({
   hasMessagesRef.current = hasMessages;
   const onJumpToMatchRef = useRef(onJumpToMatch);
   onJumpToMatchRef.current = onJumpToMatch;
+  const preferredMessageIdRef = useRef<string | null>(null);
+  const onRevealHandledRef = useRef(onRevealHandled);
+  onRevealHandledRef.current = onRevealHandled;
 
   const cancelReindexTimer = useCallback(() => {
     if (reindexTimerRef.current !== null) {
@@ -141,15 +156,18 @@ export const ThreadFindBar = memo(function ThreadFindBar({
     (matches: ThreadFindDomMatch[], idx: number, shouldReveal: boolean) => {
       matchesRef.current = matches;
       const total = matches.length;
-      const nextIdx = total > 0 ? Math.min(Math.max(idx, 0), total - 1) : -1;
+      const nextIdx = total > 0 && idx >= 0 ? Math.min(idx, total - 1) : -1;
       activeIndexRef.current = nextIdx;
       setMatchCount(total);
       setActiveIndex(nextIdx);
 
-      const highlighted = applyFindHighlights(matches, nextIdx);
+      applyFindHighlights(matches, nextIdx);
+      if (nextIdx >= 0) {
+        showFindMarker(matches[nextIdx]);
+      }
       if (shouldReveal && nextIdx >= 0) {
         const match = matches[nextIdx];
-        onJumpToMatchRef.current?.(match.messageId, !highlighted);
+        onJumpToMatchRef.current?.(match.messageId, false);
         revealDomMatch(match);
       }
     },
@@ -168,13 +186,30 @@ export const ThreadFindBar = memo(function ThreadFindBar({
         return;
       }
       const matches = collectDomMatches(root, searchQuery);
+      const preferredId = preferredMessageIdRef.current;
+      const preferredIdx = indexOfMatchInMessage(matches, preferredId);
+      if (preferredId && preferredIdx < 0) {
+        const targetReady = Boolean(root.querySelector(`[data-msg-id="${CSS.escape(preferredId)}"]`));
+        if (!targetReady) {
+          activateMatch(matches, -1, false);
+          return;
+        }
+        preferredMessageIdRef.current = null;
+        onRevealHandledRef.current?.();
+      }
       const targetIdx =
         matches.length === 0
           ? -1
-          : opts.resetIndex
-            ? 0
-            : Math.min(Math.max(activeIndexRef.current, 0), matches.length - 1);
-      activateMatch(matches, targetIdx, opts.shouldReveal);
+          : preferredIdx >= 0
+            ? preferredIdx
+            : opts.resetIndex
+              ? 0
+              : Math.min(Math.max(activeIndexRef.current, 0), matches.length - 1);
+      if (preferredIdx >= 0) {
+        preferredMessageIdRef.current = null;
+        onRevealHandledRef.current?.();
+      }
+      activateMatch(matches, targetIdx, preferredIdx >= 0 ? true : opts.shouldReveal);
     },
     [activateMatch, messagesRef],
   );
@@ -237,6 +272,13 @@ export const ThreadFindBar = memo(function ThreadFindBar({
     close();
     setQuery("");
   }, [chatKey, close]);
+
+  useEffect(() => {
+    if (!reveal?.query.trim() || !reveal.messageId) return;
+    preferredMessageIdRef.current = reveal.messageId;
+    setQuery(reveal.query);
+    setOpen(true);
+  }, [reveal]);
 
   useEffect(() => {
     if (!hasMessages && open) {

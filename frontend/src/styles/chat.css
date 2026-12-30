@@ -216,6 +216,15 @@
   }
 }
 
+.thread-find-marker {
+  position: fixed;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--accent) 34%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--accent) 78%, white);
+}
+
 .msg.is-focus {
   background: transparent;
   box-shadow: none;

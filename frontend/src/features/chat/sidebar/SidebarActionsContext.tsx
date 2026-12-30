@@ -4,7 +4,10 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { HistoryFolder, HistoryItem } from "../../../types/chat";
 
 export type ChatRowHandlers = {
-  onOpenHistory: (item: HistoryItem, target?: { messageId?: string | null }) => void;
+  onOpenHistory: (
+    item: HistoryItem,
+    target?: { messageId?: string | null; query?: string },
+  ) => void;
   onTogglePin: (chatId: string) => void;
   onRenameChat: (chatId: string, title: string) => void;
   onMoveToFolder: (chatId: string, folderId: string | null) => void;
