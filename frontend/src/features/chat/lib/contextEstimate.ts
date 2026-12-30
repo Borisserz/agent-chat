@@ -62,6 +62,34 @@ export function estimateMessagesTokens(msgs: ChatMsg[]): number {
   return tokens;
 }
 
+/**
+ * Local size of the prompt that the last provider count measured.
+ * The newest assistant reply is not part of that prompt.
+ */
+export function estimateMeasuredPromptTokens(
+  msgs: ChatMsg[],
+  personalPromptTokens = 0,
+): number {
+  const last = msgs[msgs.length - 1];
+  const measured = last?.role === "bot" ? msgs.slice(0, -1) : msgs;
+  return estimateMessagesTokens(measured) + Math.max(0, personalPromptTokens);
+}
+
+/**
+ * Keep the provider prompt size and add only the local growth since that measurement.
+ * A larger local history estimate must not replace the real prompt count.
+ */
+export function projectContextTokens(
+  serverPromptTokens: number | null,
+  localTokens: number,
+  baselineLocalTokens: number | null,
+): number {
+  const local = Math.max(0, localTokens);
+  if (serverPromptTokens == null || baselineLocalTokens == null) return local;
+  const growth = Math.max(0, local - Math.max(0, baselineLocalTokens));
+  return Math.max(0, serverPromptTokens) + growth;
+}
+
 export function buildContextEstimate(
   chatTokens: number,
   maxTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,

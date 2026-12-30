@@ -10,8 +10,10 @@ import type { DocumentPublic, HistoryItem } from "../../../types/chat";
 import { sortFolders, toHistoryFolder, toHistoryItem } from "../lib/chatMappers";
 import {
   buildContextEstimate,
+  estimateMeasuredPromptTokens,
   estimateMessagesTokens,
   estimateTextTokens,
+  projectContextTokens,
   turnDocumentBudget,
 } from "../lib/contextEstimate";
 import {
@@ -56,6 +58,9 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   pendingQuoteRef.current = pendingQuote;
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [contextTokens, setContextTokens] = useState<number | null>(null);
+  const [contextBaseline, setContextBaseline] = useState<number | null>(null);
+  const [contextDocBaseline, setContextDocBaseline] = useState(0);
+  const [contextDocBaselineReady, setContextDocBaselineReady] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<DocumentPublic | null>(null);
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const [queuedByChat, setQueuedByChat] = useState<Record<string, QueuedTurn>>({});
@@ -466,19 +471,34 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   const modelContextWindow = config.model_context_window ?? 40_000;
   const maxVisionImages = documents.limits.maxVisionImages;
   const messageCount = history.msgs.length;
+  const localHistoryTokens = historyTokens + personalPromptTokens;
+  const usedHistoryTokens = useMemo(() => {
+    if (contextTokens == null || contextBaseline == null || !contextDocBaselineReady) {
+      return localHistoryTokens;
+    }
+    return Math.max(
+      0,
+      projectContextTokens(contextTokens, localHistoryTokens, contextBaseline) - contextDocBaseline,
+    );
+  }, [
+    contextBaseline,
+    contextDocBaseline,
+    contextDocBaselineReady,
+    contextTokens,
+    localHistoryTokens,
+  ]);
   const effectiveMaxDocTokens = useMemo(
     () =>
       turnDocumentBudget(
         effectiveDocumentContextBudget(documents.limits.maxContextTokens, modelContextWindow),
         modelContextWindow,
-        historyTokens + personalPromptTokens,
+        usedHistoryTokens,
         messageCount,
       ),
     [
       documents.limits.maxContextTokens,
       modelContextWindow,
-      historyTokens,
-      personalPromptTokens,
+      usedHistoryTokens,
       messageCount,
     ],
   );
@@ -492,6 +512,30 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
     [documents.allDocuments, effectiveMaxDocTokens, maxVisionImages],
   );
   const documentTokens = documentSummary.cappedTotal;
+  const historyMsgsRef = useRef(history.msgs);
+  historyMsgsRef.current = history.msgs;
+  const personalPromptTokensRef = useRef(personalPromptTokens);
+  personalPromptTokensRef.current = personalPromptTokens;
+
+  useEffect(() => {
+    setContextDocBaselineReady(false);
+    if (contextTokens == null) {
+      setContextBaseline(null);
+      setContextDocBaseline(0);
+      return;
+    }
+    setContextBaseline(
+      estimateMeasuredPromptTokens(historyMsgsRef.current, personalPromptTokensRef.current),
+    );
+  }, [contextTokens, history.activeChatId]);
+
+  useEffect(() => {
+    if (contextTokens == null || contextDocBaselineReady) return;
+    if (!documents.documentsHydrated) return;
+    setContextDocBaseline(documentTokens);
+    setContextDocBaselineReady(true);
+  }, [contextTokens, contextDocBaselineReady, documents.documentsHydrated, documentTokens]);
+
   const composedMessage = useMemo(
     () => composeMessageWithQuote(pendingQuote, draft),
     [pendingQuote, draft],
@@ -500,17 +544,25 @@ export function useChatWorkspace(userId: string | null, userSystemPrompt = "") {
   const contextEstimate = useMemo(() => {
     const draftTokens = composedMessage ? estimateTextTokens(composedMessage) : 0;
     const localChatTokens = historyTokens + personalPromptTokens + draftTokens;
-    // Avoid double-counting server context_tokens when documents are present in context.
-    const chatTokens =
-      !composedMessage && contextTokens != null && documentTokens === 0
-        ? Math.max(contextTokens, historyTokens + personalPromptTokens)
-        : localChatTokens;
-    return buildContextEstimate(chatTokens, modelContextWindow, documentTokens);
+    if (contextTokens == null || contextBaseline == null) {
+      return buildContextEstimate(localChatTokens, modelContextWindow, documentTokens);
+    }
+    // Provider prompt_tokens already includes the dialog, system text, and files from that request.
+    const projected = projectContextTokens(contextTokens, localChatTokens, contextBaseline);
+    const extraDocs = contextDocBaselineReady
+      ? Math.max(0, documentTokens - contextDocBaseline)
+      : 0;
+    const total = projected + extraDocs;
+    const docsShown = Math.min(documentTokens, total);
+    return buildContextEstimate(total - docsShown, modelContextWindow, docsShown);
   }, [
     historyTokens,
     personalPromptTokens,
     composedMessage,
     contextTokens,
+    contextBaseline,
+    contextDocBaseline,
+    contextDocBaselineReady,
     modelContextWindow,
     documentTokens,
   ]);

@@ -17,7 +17,9 @@ import {
 } from "../src/features/chat/lib/chatScroll.ts";
 import {
   estimateChatContext,
+  estimateMeasuredPromptTokens,
   estimateTextTokens,
+  projectContextTokens,
   turnDocumentBudget,
 } from "../src/features/chat/lib/contextEstimate.ts";
 import {
@@ -195,6 +197,18 @@ describe("chat/lib/contextEstimate & menuPosition", () => {
     assert.equal(turnDocumentBudget(24_000, 40_000, 0, 0), 24_000);
     assert.equal(turnDocumentBudget(24_000, 40_000, 20_000, 2), 15_840);
     assert.equal(turnDocumentBudget(24_000, 40_000, 39_000, 10), 0);
+  });
+
+  it("keeps the provider prompt count when the local history estimate is higher", () => {
+    const msgs = [
+      { id: "1", role: "user" as const, text: "а".repeat(260) },
+      { id: "2", role: "bot" as const, text: "ответ" },
+    ];
+    const baseline = estimateMeasuredPromptTokens(msgs);
+    assert.equal(baseline, 100);
+    assert.equal(projectContextTokens(31249, 44225, 40000), 35474);
+    assert.equal(projectContextTokens(31249, 40000, 40000), 31249);
+    assert.equal(projectContextTokens(null, 44225, 40000), 44225);
   });
 
   it("clamps context menu coordinates inside viewport", () => {

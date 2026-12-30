@@ -217,6 +217,15 @@
 }
 
 .msg.is-focus {
+  background: transparent;
+  box-shadow: none;
+}
+
+.msg.user.is-focus .msg-body,
+.msg.user.is-focus .msg-intent-fold,
+.msg.user.is-focus .msg-attachments,
+.msg.bot.is-focus .msg-md,
+.msg.bot.is-focus .msg-error-block {
   border-radius: 12px;
   background-color: color-mix(in oklch, var(--accent) 9%, transparent);
   box-shadow:
@@ -225,8 +234,18 @@
   animation: msg-focus-pulse 1.8s var(--ease-out) both;
 }
 
+.msg.bot.is-focus .msg-md,
+.msg.bot.is-focus .msg-error-block {
+  width: fit-content;
+  max-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .msg.is-focus {
+  .msg.user.is-focus .msg-body,
+  .msg.user.is-focus .msg-intent-fold,
+  .msg.user.is-focus .msg-attachments,
+  .msg.bot.is-focus .msg-md,
+  .msg.bot.is-focus .msg-error-block {
     animation: none;
   }
 }

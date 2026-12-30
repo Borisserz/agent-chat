@@ -178,9 +178,7 @@ export function createChatStreamStore(deps: ChatStreamStoreDeps) {
           const tokens =
             typeof event.prompt_tokens === "number" && event.prompt_tokens > 0
               ? event.prompt_tokens
-              : typeof event.total_tokens === "number" && event.total_tokens > 0
-                ? event.total_tokens
-                : null;
+              : null;
           if (tokens !== null && isCurrentRun(chatId, controller)) {
             onUsage?.(chatId, tokens);
           }

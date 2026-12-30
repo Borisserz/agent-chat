@@ -49,6 +49,7 @@ export function useChatDocuments({
   onDocumentRemoved,
 }: Deps) {
   const [chatDocuments, setChatDocuments] = useState<DocumentPublic[]>([]);
+  const [documentsHydrated, setDocumentsHydrated] = useState(true);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const { createPreview, revokePreview, revokeAll } = useAttachmentPreviews();
 
@@ -137,10 +138,14 @@ export function useChatDocuments({
       if (!controller.signal.aborted && loadSeqRef.current === seq && activeChatIdRef.current === chatId) {
         chatDocumentsRef.current = docs;
         setChatDocuments(docs);
+        setDocumentsHydrated(true);
       }
       return docs;
     } catch {
       if (listAbortRef.current === controller) listAbortRef.current = null;
+      if (!controller.signal.aborted && loadSeqRef.current === seq && activeChatIdRef.current === chatId) {
+        setDocumentsHydrated(true);
+      }
       return null;
     }
   }, [abortListRequest, activeChatIdRef]);
@@ -151,6 +156,7 @@ export function useChatDocuments({
     loadSeqRef.current += 1;
     chatDocumentsRef.current = docs;
     setChatDocuments(docs);
+    setDocumentsHydrated(true);
   }, [abortListRequest, activeChatIdRef]);
 
   const clearForChatSwitch = useCallback(() => {
@@ -163,6 +169,7 @@ export function useChatDocuments({
     updatePending(() => []);
     chatDocumentsRef.current = [];
     setChatDocuments([]);
+    setDocumentsHydrated(false);
   }, [abortAllUploads, abortListRequest, cleanupEphemeralChat, revokeAll, updatePending]);
 
   const promoteEphemeralChat = useCallback((chatId: string) => {
@@ -463,6 +470,7 @@ export function useChatDocuments({
     limits,
     chatDocuments,
     allDocuments,
+    documentsHydrated,
     pending,
     readyPending,
     hasUploading,
