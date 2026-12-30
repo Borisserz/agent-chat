@@ -7,7 +7,7 @@ RUN npm ci \
   && sha256sum package-lock.json | awk '{print $1}' > node_modules/.package-lock.sha256
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && chmod +x /usr/local/bin/docker-entrypoint.sh
 
 COPY . .
 
